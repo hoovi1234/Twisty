@@ -90,7 +90,6 @@ public static class UIKit
         rt.sizeDelta = rectSize / s;
         rt.localPosition = new Vector3(localPos.x, localPos.y, localPos.z - LabelLift);
 
-        GlassTheme.ApplyWeightStyle(tmp);
         GlassTheme.Configure(tmp.renderer);
         tmp.text = text ?? string.Empty;
         return tmp;

@@ -1,0 +1,381 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using GorillaNetworking;
+using Twisty.Ai;
+using Twisty.Config;
+using Twisty.Players;
+using Twisty.Recording;
+using UnityEngine;
+
+namespace Twisty.UI;
+
+/// <summary>
+/// Desktop (monitor) window, drawn with IMGUI and toggled with <see cref="Settings.DesktopToggleKey"/> (F2):
+/// join a room by code or disconnect, browse players with their full flag reasons, ask the AI, configure the AI
+/// endpoint, and control recording. Keys are read from IMGUI events, which works with either Unity input backend.
+/// </summary>
+public sealed class DesktopMenu : MonoBehaviour
+{
+    private enum Tab { Lobby, Players, Ai, Record }
+    private static readonly string[] TabNames = { "Lobby", "Players", "AI", "Record" };
+    private static readonly string[] ButtonNames = { "None", "X", "A", "L stick", "R stick" };
+
+    private const int WindowId = 0x7457;   // "tW"
+    private const float BaseHeight = 1080f;
+
+    private bool _open;
+    private Tab _tab;
+    private Rect _rect = new(40, 40, 560, 600);
+    private Vector2 _scroll;
+    private Vector2 _answerScroll;
+    private string _roomCode = "";
+    private string _lobbyStatus = "";
+    private string _question = "";
+    private string _lobbyQuestion = "";
+    private string _aiUrl = "", _aiKey = "", _aiModel = "", _ffmpeg = "", _folder = "";
+    private bool _fieldsLoaded;
+    private string? _selectedKey;
+    private bool _prevCursorVisible;
+    private CursorLockMode _prevCursorLock;
+
+    private GUIStyle? _wrap;
+    private GUIStyle? _bold;
+
+    private void OnGUI()
+    {
+        try
+        {
+            Event e = Event.current;
+            KeyCode toggle = Settings.DesktopToggleKey != null ? Settings.DesktopToggleKey.Value : KeyCode.F2;
+            if (e.type == EventType.KeyDown && e.keyCode == toggle)
+            {
+                SetOpen(!_open);
+                e.Use();
+            }
+            if (!_open)
+                return;
+
+            EnsureStyles();
+            LoadFields();
+
+            // Scale with the window height so the menu stays readable on large monitors.
+            float scale = Mathf.Max(1f, Screen.height / BaseHeight);
+            Matrix4x4 old = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+            _rect = GUILayout.Window(WindowId, _rect, DrawWindow, "Twisty " + Constants.Version + "   (" + toggle + " to hide)");
+            GUI.matrix = old;
+        }
+        catch (Exception ex)
+        {
+            Log.Once("DesktopMenu.OnGUI", ex);
+        }
+    }
+
+    private void SetOpen(bool open)
+    {
+        if (open == _open)
+            return;
+        _open = open;
+        if (open)
+        {
+            _prevCursorVisible = Cursor.visible;
+            _prevCursorLock = Cursor.lockState;
+            Cursor.visible = true;
+            Cursor.lockState = CursorLockMode.None;
+            _fieldsLoaded = false;
+        }
+        else
+        {
+            Cursor.visible = _prevCursorVisible;
+            Cursor.lockState = _prevCursorLock;
+        }
+    }
+
+    private void EnsureStyles()
+    {
+        if (_wrap != null)
+            return;
+        _wrap = new GUIStyle(GUI.skin.label) { wordWrap = true, richText = false };
+        _bold = new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, richText = false };
+    }
+
+    private void LoadFields()
+    {
+        if (_fieldsLoaded)
+            return;
+        _fieldsLoaded = true;
+        _aiUrl = Settings.AiUrl.Value;
+        _aiKey = Settings.AiApiKey.Value;
+        _aiModel = Settings.AiModel.Value;
+        _ffmpeg = Settings.FfmpegPath.Value;
+        _folder = Settings.RecordingFolder.Value;
+    }
+
+    private void DrawWindow(int id)
+    {
+        _tab = (Tab)GUILayout.Toolbar((int)_tab, TabNames);
+        GUILayout.Space(6);
+        switch (_tab)
+        {
+            case Tab.Lobby: DrawLobby(); break;
+            case Tab.Players: DrawPlayers(); break;
+            case Tab.Ai: DrawAi(); break;
+            case Tab.Record: DrawRecord(); break;
+        }
+        GUI.DragWindow(new Rect(0, 0, 10000, 22));
+    }
+
+    // ------------------------------------------------------------------ lobby
+
+    private void DrawLobby()
+    {
+        NetworkSystem? ns = NetworkSystem.Instance;
+        bool inRoom = ns != null && ns.InRoom;
+        GUILayout.Label(inRoom
+            ? "In room " + ns!.RoomName + "  -  " + ns.RoomPlayerCount + " players"
+            : "Not in a room", _bold);
+
+        GUILayout.Space(8);
+        GUILayout.Label("Room code");
+        GUILayout.BeginHorizontal();
+        _roomCode = GUILayout.TextField(_roomCode, 12, GUILayout.Width(220)).ToUpperInvariant();
+        if (GUILayout.Button("Join", GUILayout.Width(90)))
+            _lobbyStatus = Lobby.Join(_roomCode);
+        GUI.enabled = inRoom;
+        if (GUILayout.Button("Disconnect", GUILayout.Width(110)))
+            _lobbyStatus = Lobby.Disconnect();
+        GUI.enabled = true;
+        GUILayout.EndHorizontal();
+
+        if (_lobbyStatus.Length > 0)
+            GUILayout.Label(_lobbyStatus, _wrap);
+        GUILayout.Space(8);
+        GUILayout.Label("Joins through the game's own join-by-code (the same as typing the code on the computer). "
+            + "Codes are letters and digits only.", _wrap);
+    }
+
+    // ------------------------------------------------------------------ players
+
+    private void DrawPlayers()
+    {
+        PlayerTracker? tracker = PlayerTracker.Instance;
+        IReadOnlyList<PlayerInfo> players = tracker != null ? tracker.Players : Array.Empty<PlayerInfo>();
+        if (players.Count == 0)
+        {
+            GUILayout.Label("No other players.");
+            return;
+        }
+
+        float t = Time.time;
+        PlayerInfo? selected = null;
+        _scroll = GUILayout.BeginScrollView(_scroll, GUILayout.Height(170));
+        foreach (PlayerInfo p in players)
+        {
+            string key = AiClient.KeyFor(p);
+            if (key == _selectedKey)
+                selected = p;
+            string line = string.Format(CultureInfo.InvariantCulture, "{0,-12}  {1,-10}  {2,3} fps  {3,5} m/s  {4}",
+                p.DisplayName, p.Platform.Short, p.HasPacket ? p.Fps : 0, p.SpeedPeak.Get(t) >= 0f ? p.SpeedPeak.Get(t).ToString("0.0", CultureInfo.InvariantCulture) : "-",
+                p.Level == Severity.Clean ? "clean" : TabletLayout.SeverityLabel(p.Level).ToLowerInvariant());
+            if (GUILayout.Toggle(key == _selectedKey, line, GUI.skin.button))
+                _selectedKey = key;
+        }
+        GUILayout.EndScrollView();
+
+        if (selected == null)
+        {
+            GUILayout.Label("Pick a player.");
+            return;
+        }
+
+        var inv = CultureInfo.InvariantCulture;
+        GUILayout.Label(selected.DisplayName + (selected.IsMaster ? "  (master)" : ""), _bold);
+        GUILayout.Label(string.Format(inv, "Platform {0} via {1}", selected.Platform.Short, selected.Platform.Source), _wrap);
+        if (selected.HasPacket)
+        {
+            GUILayout.Label(string.Format(inv, "FPS {0} / avg {1} / min {2}   Ping {3} ms", selected.Fps, selected.AvgFps, selected.MinFps, selected.Ping));
+            GUILayout.Label(string.Format(inv, "Speed {0:0.0} m/s (peak 10 s {1:0.0})   Reach {2:0.00} m (peak {3:0.00})",
+                selected.SpeedNow, selected.SpeedPeak.Get(t), selected.ReachNow, selected.ReachPeak.Get(t)));
+        }
+        if (AccountAge.Get(selected.UserId, out DateTime created) == AccountAge.State.Ready)
+            GUILayout.Label("Account created " + created.ToString("yyyy-MM-dd", inv));
+
+        for (int i = 0; i < SuspicionInfo.All.Length; i++)
+        {
+            Suspicion flag = SuspicionInfo.All[i];
+            if (selected.HasFlag(flag))
+                GUILayout.Label("• " + SuspicionInfo.Label(flag) + ": " + selected.GetReason(flag), _wrap);
+        }
+
+        GUILayout.BeginHorizontal();
+        bool muted = Moderation.IsMuted(selected);
+        GUI.enabled = Moderation.CanModerate(selected);
+        if (GUILayout.Button(muted ? "Unmute" : "Mute"))
+            Moderation.SetMuted(selected, !muted);
+        GUI.enabled = true;
+        if (GUILayout.Button("Show on tablet") && tracker != null)
+            tracker.Selected = selected;
+        GUILayout.EndHorizontal();
+
+        GUILayout.Space(6);
+        GUILayout.Label("Ask the AI about " + selected.DisplayName + " (optional question)");
+        GUILayout.BeginHorizontal();
+        _question = GUILayout.TextField(_question, 300);
+        if (GUILayout.Button("Ask", GUILayout.Width(70)))
+            AiClient.AskAboutPlayer(selected, _question);
+        GUILayout.EndHorizontal();
+        DrawAnswer(AiClient.Get(AiClient.KeyFor(selected)));
+    }
+
+    // ------------------------------------------------------------------ AI
+
+    private void DrawAi()
+    {
+        GUILayout.Label("OpenAI-compatible endpoint", _bold);
+        GUILayout.Label("Base URL (e.g. https://api.openai.com/v1, http://localhost:11434/v1)");
+        _aiUrl = GUILayout.TextField(_aiUrl, 300);
+        GUILayout.Label("API key (stored in plain text in the BepInEx config; empty for local servers)");
+        _aiKey = GUILayout.PasswordField(_aiKey, '*', 300);
+        GUILayout.Label("Model");
+        _aiModel = GUILayout.TextField(_aiModel, 120);
+
+        bool dirty = _aiUrl != Settings.AiUrl.Value || _aiKey != Settings.AiApiKey.Value || _aiModel != Settings.AiModel.Value;
+        GUI.enabled = dirty;
+        if (GUILayout.Button(dirty ? "Save" : "Saved"))
+        {
+            Settings.AiUrl.Value = _aiUrl.Trim();
+            Settings.AiApiKey.Value = _aiKey.Trim();
+            Settings.AiModel.Value = _aiModel.Trim();
+        }
+        GUI.enabled = true;
+
+        GUILayout.Space(10);
+        GUILayout.Label("Ask about the whole lobby", _bold);
+        GUILayout.Label("Sends every player's name, numbers and flags (no user IDs or room code) to the endpoint above.", _wrap);
+        GUILayout.BeginHorizontal();
+        _lobbyQuestion = GUILayout.TextField(_lobbyQuestion, 300);
+        if (GUILayout.Button("Ask", GUILayout.Width(70)))
+            AiClient.AskAboutLobby(_lobbyQuestion);
+        GUILayout.EndHorizontal();
+        DrawAnswer(AiClient.Get(AiClient.LobbyKey));
+    }
+
+    private void DrawAnswer(AiClient.Answer? answer)
+    {
+        if (answer == null)
+            return;
+        string text = answer.State switch
+        {
+            AiClient.State.Asking => "Asking... (" + (int)(Time.unscaledTime - answer.AskedAt) + " s)",
+            _ => answer.Text,
+        };
+        _answerScroll = GUILayout.BeginScrollView(_answerScroll, GUILayout.Height(150));
+        GUILayout.Label(text, _wrap);
+        GUILayout.EndScrollView();
+    }
+
+    // ------------------------------------------------------------------ record
+
+    private void DrawRecord()
+    {
+        Recorder? rec = Recorder.Instance;
+        if (rec == null)
+        {
+            GUILayout.Label("Recorder not running.");
+            return;
+        }
+
+        if (rec.IsRecording)
+        {
+            int secs = (int)(Time.unscaledTime - rec.StartedAt);
+            GUILayout.Label(string.Format(CultureInfo.InvariantCulture, "RECORDING  {0}:{1:00}{2}", secs / 60, secs % 60,
+                rec.VideoActive && rec.DroppedFrames > 0 ? "   (" + rec.DroppedFrames + " frames dropped)" : ""), _bold);
+        }
+        if (GUILayout.Button(rec.IsRecording ? "Stop recording" : "Start recording", GUILayout.Height(32)))
+            rec.Toggle();
+
+        GUI.enabled = !rec.IsRecording;
+        Settings.RecordLog.Value = GUILayout.Toggle(Settings.RecordLog.Value, " Evidence log (JSON lines: positions, speed, FPS, flags)");
+        Settings.RecordVideo.Value = GUILayout.Toggle(Settings.RecordVideo.Value, " Video (desktop view, needs ffmpeg, no audio)");
+        GUI.enabled = true;
+
+        GUILayout.Label("Controller button that toggles recording");
+        Settings.RecordButton.Value = GUILayout.Toolbar(Settings.RecordButton.Value, ButtonNames);
+
+        GUILayout.Label("ffmpeg executable (under Proton use a Windows build, e.g. C:\\ffmpeg\\bin\\ffmpeg.exe)", _wrap);
+        GUILayout.BeginHorizontal();
+        _ffmpeg = GUILayout.TextField(_ffmpeg, 300);
+        if (_ffmpeg != Settings.FfmpegPath.Value && GUILayout.Button("Save", GUILayout.Width(70)))
+            Settings.FfmpegPath.Value = _ffmpeg.Trim();
+        GUILayout.EndHorizontal();
+
+        GUILayout.Label("Folder (empty = BepInEx/Twisty/Recordings)");
+        GUILayout.BeginHorizontal();
+        _folder = GUILayout.TextField(_folder, 300);
+        if (_folder != Settings.RecordingFolder.Value && GUILayout.Button("Save", GUILayout.Width(70)))
+            Settings.RecordingFolder.Value = _folder.Trim();
+        if (GUILayout.Button("Open", GUILayout.Width(70)))
+        {
+            string folder = Recorder.Folder;
+            Directory.CreateDirectory(folder);
+            Application.OpenURL(new Uri(Path.GetFullPath(folder)).AbsoluteUri);
+        }
+        GUILayout.EndHorizontal();
+
+        if (rec.LastLogPath != null)
+            GUILayout.Label("Last log: " + rec.LastLogPath, _wrap);
+        if (rec.LastVideoPath != null)
+            GUILayout.Label("Last video: " + rec.LastVideoPath, _wrap);
+        if (!string.IsNullOrEmpty(rec.LastError))
+            GUILayout.Label("Problem: " + rec.LastError, _wrap);
+    }
+}
+
+/// <summary>Join by code and disconnect, through the game's own networking calls.</summary>
+internal static class Lobby
+{
+    internal static string Join(string code)
+    {
+        code = (code ?? "").Trim().ToUpperInvariant();
+        if (code.Length == 0)
+            return "Enter a room code.";
+        for (int i = 0; i < code.Length; i++)
+        {
+            if (!char.IsLetterOrDigit(code[i]) || code[i] > 127)
+                return "Room codes are letters and digits only.";
+        }
+
+        PhotonNetworkController? controller = PhotonNetworkController.Instance;
+        if (controller == null)
+            return "The game's network controller is not ready yet.";
+        try
+        {
+            controller.AttemptToJoinSpecificRoom(code, JoinType.Solo);
+            return "Joining " + code + "...";
+        }
+        catch (Exception ex)
+        {
+            Log.Once("Lobby.Join", ex);
+            return "Join failed: " + ex.Message;
+        }
+    }
+
+    internal static string Disconnect()
+    {
+        NetworkSystem? ns = NetworkSystem.Instance;
+        if (ns == null || !ns.InRoom)
+            return "Not in a room.";
+        try
+        {
+            _ = ns.ReturnToSinglePlayer();
+            return "Disconnecting...";
+        }
+        catch (Exception ex)
+        {
+            Log.Once("Lobby.Disconnect", ex);
+            return "Disconnect failed: " + ex.Message;
+        }
+    }
+}

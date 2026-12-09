@@ -1,4 +1,5 @@
 using BepInEx.Configuration;
+using UnityEngine;
 
 namespace Twisty.Config;
 
@@ -13,6 +14,9 @@ public static class Settings
     private const string EnvironmentSection = "Environment";
     private const string TabletSection = "Tablet";
     private const string ThemeSection = "Theme";
+    private const string DesktopSection = "Desktop";
+    private const string AiSection = "AI";
+    private const string RecordingSection = "Recording";
 
     // Nametags
     public static ConfigEntry<bool> NametagsEnabled = null!;
@@ -42,6 +46,24 @@ public static class Settings
     // Theme
     public static ConfigEntry<string> AccentColor = null!;
     public static ConfigEntry<int> TextWeight = null!;
+
+    // Desktop window
+    public static ConfigEntry<KeyCode> DesktopToggleKey = null!;
+
+    // AI (OpenAI-compatible chat completions)
+    public static ConfigEntry<string> AiUrl = null!;
+    public static ConfigEntry<string> AiApiKey = null!;
+    public static ConfigEntry<string> AiModel = null!;
+
+    // Recording
+    public static ConfigEntry<int> RecordButton = null!;
+    public static ConfigEntry<bool> RecordLog = null!;
+    public static ConfigEntry<bool> RecordVideo = null!;
+    public static ConfigEntry<string> FfmpegPath = null!;
+    public static ConfigEntry<string> RecordingFolder = null!;
+    public static ConfigEntry<int> VideoFps = null!;
+    public static ConfigEntry<int> VideoHeight = null!;
+    public static ConfigEntry<int> VideoFlip = null!;
 
     private static bool s_initialized;
 
@@ -108,6 +130,36 @@ public static class Settings
             "Accent colour of the glass UI and laser, as #RRGGBB. The tablet's THEME page changes it.");
         TextWeight = cfg.Bind(ThemeSection, "TextWeight", 1,
             new ConfigDescription("UI text thickness: 0 = normal, 1 = bold, 2 = heavy.",
+                new AcceptableValueRange<int>(0, 2)));
+
+        DesktopToggleKey = cfg.Bind(DesktopSection, "ToggleKey", KeyCode.F2,
+            "Key that shows or hides the desktop window (the game window must have focus).");
+
+        AiUrl = cfg.Bind(AiSection, "Url", "",
+            "OpenAI-compatible API base URL, e.g. https://api.openai.com/v1 or http://localhost:11434/v1. "
+            + "\"/chat/completions\" is added unless the URL already ends with it. Empty = AI off.");
+        AiApiKey = cfg.Bind(AiSection, "ApiKey", "",
+            "API key, sent as a Bearer token. Stored in plain text in this file. Leave empty for local servers that need none.");
+        AiModel = cfg.Bind(AiSection, "Model", "gpt-4o-mini",
+            "Model name sent with each request.");
+
+        RecordButton = cfg.Bind(RecordingSection, "Button", 0,
+            new ConfigDescription("Controller button that starts/stops recording: 0 none, 1 X, 2 A, 3 left stick click, 4 right stick click.",
+                new AcceptableValueRange<int>(0, 4)));
+        RecordLog = cfg.Bind(RecordingSection, "Log", true,
+            "Record an evidence log (players' positions, speed, FPS, flags) as JSON lines.");
+        RecordVideo = cfg.Bind(RecordingSection, "Video", true,
+            "Record the desktop view to an MP4 with ffmpeg.");
+        FfmpegPath = cfg.Bind(RecordingSection, "FfmpegPath", "ffmpeg",
+            "ffmpeg executable. On Linux under Proton use a Windows build, e.g. C:\\ffmpeg\\bin\\ffmpeg.exe.");
+        RecordingFolder = cfg.Bind(RecordingSection, "Folder", "",
+            "Where recordings go. Empty = BepInEx/Twisty/Recordings.");
+        VideoFps = cfg.Bind(RecordingSection, "VideoFps", 30,
+            new ConfigDescription("Video frame rate.", new AcceptableValueRange<int>(10, 60)));
+        VideoHeight = cfg.Bind(RecordingSection, "VideoHeight", 720,
+            new ConfigDescription("Video height in pixels (width follows the window's aspect ratio).", new AcceptableValueRange<int>(240, 2160)));
+        VideoFlip = cfg.Bind(RecordingSection, "VideoFlip", 0,
+            new ConfigDescription("Vertical flip of the video: 0 auto, 1 flip, 2 don't flip. Change this if videos come out upside down.",
                 new AcceptableValueRange<int>(0, 2)));
     }
 }

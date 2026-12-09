@@ -47,6 +47,8 @@ public class Plugin : BaseUnityPlugin
         AddComponentSafe<NametagManager>(_root);
         AddComponentSafe<TabletController>(_root);
         AddComponentSafe<LaserPointer>(_root);
+        AddComponentSafe<Recording.Recorder>(_root);
+        AddComponentSafe<DesktopMenu>(_root);
 
         Twisty.Log.Info($"{Constants.Name} {Constants.Version} initialized.");
     }

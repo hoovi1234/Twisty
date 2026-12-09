@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Twisty.Ai;
 using Twisty.Config;
 using Twisty.Environment;
 using Twisty.Players;
@@ -414,8 +415,8 @@ internal sealed class InspectPage : TabletPage
     {
         Suspicion.BannableFps, Suspicion.ZeroFps, Suspicion.NonVanillaPacket, Suspicion.GameReport,
         Suspicion.LowFps, Suspicion.FpsMismatch, Suspicion.Teleport, Suspicion.Speed, Suspicion.LongArms, Suspicion.FarTag,
-        Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam,
-        Suspicion.ModProperties, Suspicion.BadName, Suspicion.NoUserId,
+        Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam, Suspicion.CosmeticMod,
+        Suspicion.ModProperties, Suspicion.RareCosmetic, Suspicion.BadName, Suspicion.NoUserId,
     };
 
     private readonly GameObject _filled;
@@ -464,6 +465,19 @@ internal sealed class InspectPage : TabletPage
     private PlayerInfo? _detailFor;
     private int _detailVersion = int.MinValue;
     private int _detailShownIndex = -1;
+
+    private readonly GlassButton _askAi;
+    private readonly GameObject _aiMenu;
+    private readonly TextMeshPro _aiTitle;
+    private readonly TextMeshPro _aiBody;
+    private readonly TextMeshPro _aiPage;
+    private readonly List<string> _aiPages = new();
+    private bool _aiOpen;
+    private int _aiPageIndex;
+    private int _aiShownStamp = -1;
+    private int _aiShownPage = -1;
+    private PlayerInfo? _aiFor;
+    private const int AiPageChars = 220;
 
     private readonly GameObject _reportMenu;
     private readonly TextMeshPro _reportCaption;
@@ -556,12 +570,16 @@ internal sealed class InspectPage : TabletPage
         float sevY = sourceY - 0.012f;
         _severity = TabletLayout.Text(fg, "Severity", L, sevY, 0.09f, 0.010f, 0.58f, TextAlignmentOptions.Left, GlassTheme.Good);
         _score = TabletLayout.Text(fg, "Score", L + 0.092f, sevY, 0.06f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim);
-        _flagCount = TabletLayout.Text(fg, "FlagCount", R - 0.08f, sevY, 0.08f, 0.010f, 0.5f, TextAlignmentOptions.Right, GlassTheme.TextDim);
+        _flagCount = TabletLayout.Text(fg, "FlagCount", R - 0.046f, sevY, 0.046f, 0.010f, 0.5f, TextAlignmentOptions.Right, GlassTheme.TextDim);
         // DETAILS: every active flag, one at a time, with its full reason and what it means.
         float detailsLeft = L + 0.156f;
-        float detailsRight = R - 0.084f;
-        _details = TabletLayout.Button(fg, "Details", "DETAILS", (detailsLeft + detailsRight) * 0.5f, sevY,
-            detailsRight - detailsLeft, 0.012f, OpenDetails, 0.5f);
+        const float detailsW = 0.036f;
+        _details = TabletLayout.Button(fg, "Details", "DETAILS", detailsLeft + detailsW * 0.5f, sevY,
+            detailsW, 0.012f, OpenDetails, 0.5f);
+        // ASK AI: verdict from the configured OpenAI-compatible endpoint.
+        float askLeft = detailsLeft + detailsW + G;
+        float askW = R - 0.046f - 0.004f - askLeft;
+        _askAi = TabletLayout.Button(fg, "AskAi", "ASK AI", askLeft + askW * 0.5f, sevY, askW, 0.012f, OpenAi, 0.5f);
 
         // Flag lines.
         float lineTop = sevY - 0.010f;
@@ -638,6 +656,28 @@ internal sealed class InspectPage : TabletPage
         _detailWhat.alignment = TextAlignmentOptions.Left;
         _detailMenu.SetActive(false);
 
+        // ---- AI answer (same area) ----
+        _aiMenu = UIKit.Panel(f, "AiMenu", new Vector3(0f, (menuTop + menuBottom) * 0.5f, TabletLayout.ZContent),
+            new Vector2(menuW, menuH), GlassTone.Dark, 0.008f);
+        Transform am = _aiMenu.transform;
+        const float againW = 0.036f;
+        TabletLayout.Button(am, "Close", "CLOSE", navRight - navCloseW * 0.5f, capLocalY, navCloseW, navH, CloseOverlay, 0.5f);
+        float aNextX = navRight - navCloseW - G - arrowW * 0.5f;
+        TabletLayout.Button(am, "Next", ">", aNextX, capLocalY, arrowW, navH, () => StepAiPage(+1), 0.7f);
+        float aPageLeft = aNextX - arrowW * 0.5f - pageW;
+        _aiPage = TabletLayout.Text(am, "Page", aPageLeft, capLocalY, pageW, navH, 0.5f, TextAlignmentOptions.Center, GlassTheme.TextDim);
+        float aPrevX = aPageLeft - arrowW * 0.5f;
+        TabletLayout.Button(am, "Prev", "<", aPrevX, capLocalY, arrowW, navH, () => StepAiPage(-1), 0.7f);
+        float againX = aPrevX - arrowW * 0.5f - G - againW * 0.5f;
+        TabletLayout.Button(am, "Again", "ASK AGAIN", againX, capLocalY, againW, navH, AskAiNow, 0.45f);
+        _aiTitle = TabletLayout.Text(am, "Title", mL, capLocalY, againX - againW * 0.5f - 0.004f - mL, navH, 0.55f,
+            TextAlignmentOptions.Left, GlassTheme.Text, "AI");
+        const float bodyH = 0.036f;
+        float bodyTop = capLocalY - navH * 0.5f - 0.003f;
+        _aiBody = TabletLayout.Paragraph(am, "Body", 0f, bodyTop - bodyH * 0.5f, mInner, bodyH, 0.45f, GlassTheme.Text, "");
+        _aiBody.alignment = TextAlignmentOptions.TopLeft;
+        _aiMenu.SetActive(false);
+
         // ---- empty state ----
         _emptyGroup = new GameObject("Empty");
         Transform e = _emptyGroup.transform;
@@ -698,11 +738,40 @@ internal sealed class InspectPage : TabletPage
         Owner.RefreshNow(force: false);
     }
 
-    /// <summary>0 = flags visible, 1 = report menu, 2 = flag details. Pass refresh=false when called from Refresh.</summary>
+    private void OpenAi()
+    {
+        SetOverlay(3, refresh: false);
+        PlayerInfo? info = PlayerTracker.Instance?.Selected;
+        // Ask on open unless a fresh answer (under a minute old) is already there.
+        AiClient.Answer? existing = info != null ? AiClient.Get(AiClient.KeyFor(info)) : null;
+        if (info != null && (existing == null || existing.State == AiClient.State.Failed || Time.unscaledTime - existing.AskedAt > 60f))
+            AiClient.AskAboutPlayer(info, null);
+        Owner.RefreshNow(force: false);
+    }
+
+    private void AskAiNow()
+    {
+        PlayerInfo? info = PlayerTracker.Instance?.Selected;
+        if (info != null)
+            AiClient.AskAboutPlayer(info, null);
+        Owner.RefreshNow(force: false);
+    }
+
+    private void StepAiPage(int dir)
+    {
+        _aiPageIndex += dir;
+        Owner.RefreshNow(force: false);
+    }
+
+    /// <summary>0 = flags, 1 = report menu, 2 = flag details, 3 = AI answer. Pass refresh=false when called from Refresh.</summary>
     private void SetOverlay(int mode, bool refresh)
     {
         _reportOpen = mode == 1;
         _detailsOpen = mode == 2;
+        _aiOpen = mode == 3;
+        _aiPageIndex = 0;
+        _aiShownStamp = -1;
+        TabletLayout.SetActive(_aiMenu, _aiOpen);
         TabletLayout.SetActive(_reportMenu, _reportOpen);
         TabletLayout.SetActive(_detailMenu, _detailsOpen);
         TabletLayout.SetActive(_flagsGroup, mode == 0);
@@ -743,18 +812,19 @@ internal sealed class InspectPage : TabletPage
         if (info == null)
         {
             _bound = null;
-            if (_reportOpen || _detailsOpen)
+            if (_reportOpen || _detailsOpen || _aiOpen)
                 SetOverlay(0, refresh: false);
             return;
         }
 
         bool rebind = force || !ReferenceEquals(info, _bound);
-        if (rebind && !ReferenceEquals(info, _bound) && (_reportOpen || _detailsOpen))
+        if (rebind && !ReferenceEquals(info, _bound) && (_reportOpen || _detailsOpen || _aiOpen))
             SetOverlay(0, refresh: false);   // a menu never carries over to another player
 
         RefreshModeration(info, rebind);
         RefreshJoined(info, rebind);
         RefreshDetails(info, rebind);
+        RefreshAi(info, rebind);
 
         if (!rebind && info.Version == _version)
             return;
@@ -822,7 +892,7 @@ internal sealed class InspectPage : TabletPage
         else if (total == 1)
             _flagCount.SetText("1 FLAG");
         else if (total > FlagLines)
-            _flagCount.SetText("{0} FLAGS ({1} SHOWN)", total, FlagLines);
+            _flagCount.SetText("{0} FLAGS", total);
         else
             _flagCount.SetText("{0} FLAGS", total);
     }
@@ -877,6 +947,65 @@ internal sealed class InspectPage : TabletPage
                     _reportButtons[i].Interactable = !sent;
                 }
             }
+        }
+    }
+
+    /// <summary>AI answer view: the cached answer for the selected player, split into pages that fit the panel.</summary>
+    private void RefreshAi(PlayerInfo info, bool force)
+    {
+        if (!_aiOpen)
+            return;
+        if (!force && ReferenceEquals(info, _aiFor) && AiClient.Stamp == _aiShownStamp && _aiPageIndex == _aiShownPage
+            && AiClient.Get(AiClient.KeyFor(info))?.State != AiClient.State.Asking)
+            return;
+
+        bool contentChanged = force || !ReferenceEquals(info, _aiFor) || AiClient.Stamp != _aiShownStamp;
+        _aiFor = info;
+        _aiShownStamp = AiClient.Stamp;
+
+        AiClient.Answer? answer = AiClient.Get(AiClient.KeyFor(info));
+        string name = info.DisplayName.Length > 0 ? info.DisplayName : "PLAYER";
+        if (answer == null || answer.State == AiClient.State.Asking)
+        {
+            int secs = answer != null ? (int)(Time.unscaledTime - answer.AskedAt) : 0;
+            _aiTitle.SetText("AI ON " + name);
+            _aiBody.SetText("Asking the AI... " + secs + "s");
+            TabletLayout.SetColor(_aiBody, GlassTheme.TextDim);
+            _aiPage.SetText("");
+            _aiShownPage = _aiPageIndex;
+            return;
+        }
+
+        if (contentChanged)
+        {
+            _aiPages.Clear();
+            SplitPages(answer.Text, AiPageChars, _aiPages);
+            _aiTitle.SetText("AI ON " + name);
+            TabletLayout.SetColor(_aiBody, answer.State == AiClient.State.Failed ? GlassTheme.Warn : GlassTheme.Text);
+        }
+        int count = Mathf.Max(1, _aiPages.Count);
+        _aiPageIndex = (_aiPageIndex % count + count) % count;
+        _aiShownPage = _aiPageIndex;
+        _aiBody.SetText(_aiPages.Count > 0 ? _aiPages[_aiPageIndex] : "-");
+        _aiPage.SetText("{0}/{1}", _aiPageIndex + 1, count);
+    }
+
+    /// <summary>Splits <paramref name="text"/> into pages of at most <paramref name="max"/> characters at word breaks.</summary>
+    private static void SplitPages(string text, int max, List<string> pages)
+    {
+        text = (text ?? "").Replace("\r", "").Trim();
+        int start = 0;
+        while (start < text.Length)
+        {
+            int len = Math.Min(max, text.Length - start);
+            if (start + len < text.Length)
+            {
+                int cut = text.LastIndexOf(' ', start + len, len);
+                if (cut > start + max / 2)
+                    len = cut - start;
+            }
+            pages.Add(text.Substring(start, len).Trim());
+            start += len;
         }
     }
 
@@ -1177,9 +1306,37 @@ internal sealed class SettingsPage : TabletPage
         _fpsValue = Stepper(RootT, "LowFps", "LOW-FPS THRESHOLD", L, capY, stepY, halfW, btnH, () => StepFps(-1), () => StepFps(+1));
         _sizeValue = Stepper(RootT, "Size", "TABLET SIZE", L + halfW + 0.010f, capY, stepY, halfW, btnH, () => StepSize(-1), () => StepSize(+1));
 
-        // Controls hint.
-        TabletLayout.Text(RootT, "Hint", L, TabletLayout.ContentBottom + 0.006f, TabletLayout.InnerWidth, 0.010f, 0.5f,
-            TextAlignmentOptions.Center, GlassTheme.TextDim, "Y / B: open or close tablet     |     laser + trigger: select player");
+        // Recording: controller button binding (left half) and a REC toggle (right half).
+        float recY = TabletLayout.ContentBottom + btnH * 0.5f + 0.002f;
+        const float arrowW = 0.026f;
+        TabletLayout.Button(RootT, "RecBtnMinus", "-", L + arrowW * 0.5f, recY, arrowW, btnH, () => StepRecordButton(-1), 1.0f);
+        TabletLayout.Button(RootT, "RecBtnPlus", "+", L + halfW - arrowW * 0.5f, recY, arrowW, btnH, () => StepRecordButton(+1), 1.0f);
+        float recValueW = halfW - 2f * (arrowW + G);
+        var recPanel = UIKit.Panel(RootT, "RecBtnValue", new Vector3(L + halfW * 0.5f, recY, TabletLayout.ZContent),
+            new Vector2(recValueW, btnH), GlassTone.Dark, 0.008f);
+        _recButtonValue = TabletLayout.Text(recPanel.transform, "Label", -recValueW * 0.5f + 0.004f, 0f, recValueW - 0.008f, btnH, 0.6f,
+            TextAlignmentOptions.Center, GlassTheme.Text);
+        _rec = TabletLayout.Button(RootT, "Rec", "REC", L + halfW + 0.010f + halfW * 0.5f, recY, halfW, btnH, ToggleRecording, 0.65f);
+    }
+
+    private readonly TextMeshPro _recButtonValue;
+    private readonly GlassButton _rec;
+    private int _shownRecButton = -1;
+    private int _shownRecSecs = -2;
+
+    private void StepRecordButton(int dir)
+    {
+        var entry = Settings.RecordButton;
+        if (entry == null)
+            return;
+        entry.Value = ((entry.Value + dir) % 5 + 5) % 5;
+        Owner.RefreshNow(force: false);
+    }
+
+    private void ToggleRecording()
+    {
+        Recording.Recorder.Instance?.Toggle();
+        Owner.RefreshNow(force: false);
     }
 
     internal static TextMeshPro Stepper(Transform parent, string name, string caption, float left, float capY, float y, float w, float h,
@@ -1246,6 +1403,22 @@ internal sealed class SettingsPage : TabletPage
         {
             _shownSize = size;
             _sizeValue.SetText("{0}%", Mathf.Round(size * 100f));
+        }
+
+        int recButton = Settings.RecordButton != null ? Settings.RecordButton.Value : 0;
+        if (force || recButton != _shownRecButton)
+        {
+            _shownRecButton = recButton;
+            _recButtonValue.SetText("REC BUTTON: " + Recording.Recorder.ButtonName(recButton));
+        }
+
+        Recording.Recorder? rec = Recording.Recorder.Instance;
+        int secs = rec != null && rec.IsRecording ? (int)(Time.unscaledTime - rec.StartedAt) : -1;
+        if (force || secs != _shownRecSecs)
+        {
+            _shownRecSecs = secs;
+            _rec.Toggled = secs >= 0;
+            _rec.SetLabel(secs >= 0 ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "STOP REC {0}:{1:00}", secs / 60, secs % 60) : "REC");
         }
     }
 
@@ -1398,7 +1571,8 @@ internal sealed class ThemePage : TabletPage
         if (force || weight != _shownWeight)
         {
             _shownWeight = weight;
-            _weightValue.SetText(WeightNames[Mathf.Clamp(weight, 0, WeightNames.Length - 1)]);
+            // A raster font has a single weight; say so instead of pretending the stepper works.
+            _weightValue.SetText(GlassTheme.SupportsDilate ? WeightNames[Mathf.Clamp(weight, 0, WeightNames.Length - 1)] : "PIXEL FONT");
         }
     }
 }

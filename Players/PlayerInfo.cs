@@ -24,6 +24,8 @@ public enum Suspicion
     TagSpam = 1 << 13,
     NameSpam = 1 << 14,
     ColorSpam = 1 << 15,
+    CosmeticMod = 1 << 16,
+    RareCosmetic = 1 << 17,
 }
 
 public enum Severity
@@ -86,17 +88,18 @@ public static class SuspicionInfo
         Suspicion.Teleport, Suspicion.Speed, Suspicion.LongArms, Suspicion.ModProperties,
         Suspicion.BadName, Suspicion.NoUserId, Suspicion.GameReport, Suspicion.FarTag,
         Suspicion.BannableFps, Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam,
+        Suspicion.CosmeticMod, Suspicion.RareCosmetic,
     };
 
-    public const int Count = 16;
+    public const int Count = 18;
 
     public static Severity SeverityOf(Suspicion flag) => flag switch
     {
         Suspicion.BannableFps or Suspicion.ZeroFps or Suspicion.NonVanillaPacket or Suspicion.GameReport => Severity.Likely,
         Suspicion.LowFps or Suspicion.FpsMismatch or Suspicion.Teleport or Suspicion.Speed
             or Suspicion.LongArms or Suspicion.FarTag or Suspicion.TagSpam or Suspicion.NameSpam
-            or Suspicion.ColorSpam => Severity.Suspicious,
-        Suspicion.ModProperties or Suspicion.BadName or Suspicion.NoUserId => Severity.Info,
+            or Suspicion.ColorSpam or Suspicion.CosmeticMod => Severity.Suspicious,
+        Suspicion.ModProperties or Suspicion.BadName or Suspicion.NoUserId or Suspicion.RareCosmetic => Severity.Info,
         _ => Severity.Clean,
     };
 
@@ -127,6 +130,8 @@ public static class SuspicionInfo
         Suspicion.TagSpam => "TAG SPAM",
         Suspicion.NameSpam => "NAME SPAM",
         Suspicion.ColorSpam => "COLOUR SPAM",
+        Suspicion.CosmeticMod => "COSMETIC MOD",
+        Suspicion.RareCosmetic => "RARE COSMETIC",
         _ => "",
     };
 
@@ -146,6 +151,8 @@ public static class SuspicionInfo
         Suspicion.TagSpam => "Many tags in a very short time. Tag-aura and tag-all mods do this; a big pile-up rarely gets this many.",
         Suspicion.NameSpam => "The name changed several times within a minute. Name changers in mod menus do this.",
         Suspicion.ColorSpam => "The colour keeps changing many times a second. Rainbow mods do this; the colour buttons on the computer are far slower.",
+        Suspicion.CosmeticMod => "Wearing a cosmetic their account does not own. Other players see it hidden, so this is a cosmetic unlocker. A purchase made during this session can also cause it.",
+        Suspicion.RareCosmetic => "The account owns a staff or special cosmetic (for example the admin stick or a badge). Ownership comes from the game's servers, so it is real; this is information, not cheating.",
         Suspicion.ModProperties => "The player's room properties contain keys the normal game never uses. Usually other, often harmless, mods.",
         Suspicion.BadName => "The raw name is longer than 12 characters or uses symbols the normal name entry cannot produce.",
         Suspicion.NoUserId => "The player has no account ID in the room, which the normal game always provides.",
@@ -373,4 +380,52 @@ public sealed class PlayerInfo
     internal readonly float[] ColorChangeTimes = { -999f, -999f, -999f, -999f, -999f, -999f, -999f, -999f, -999f, -999f };
     internal int ColorChangeHead;
     internal float ColorSpamUntil = -1f;
+
+    // Cosmetics scan.
+    internal float NextCosmeticScan;
+    internal string? CosmeticModItem;
+
+    /// <summary>Latest synced speed, m/s scaled to normal player size (-1 until a packet arrives).</summary>
+    public float SpeedNow = -1f;
+    /// <summary>Highest scaled speed in the last 10 s.</summary>
+    public readonly PeakWindow SpeedPeak = new();
+    /// <summary>Latest hand reach from the head, metres at normal player size (-1 until measured).</summary>
+    public float ReachNow = -1f;
+    /// <summary>Highest reach in the last 10 s.</summary>
+    public readonly PeakWindow ReachPeak = new();
+}
+
+/// <summary>Maximum of a value over the last ~10 s, kept in ten one-second buckets. No allocations.</summary>
+public sealed class PeakWindow
+{
+    private readonly float[] _max = new float[10];
+    private readonly int[] _second = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+
+    public void Add(float value, float now)
+    {
+        int sec = (int)now;
+        int i = sec % _max.Length;
+        if (_second[i] != sec)
+        {
+            _second[i] = sec;
+            _max[i] = value;
+        }
+        else if (value > _max[i])
+        {
+            _max[i] = value;
+        }
+    }
+
+    /// <summary>Peak over the last 10 s, or -1 when nothing was recorded.</summary>
+    public float Get(float now)
+    {
+        int sec = (int)now;
+        float best = -1f;
+        for (int i = 0; i < _max.Length; i++)
+        {
+            if (_second[i] >= 0 && sec - _second[i] < _max.Length && _max[i] > best)
+                best = _max[i];
+        }
+        return best;
+    }
 }

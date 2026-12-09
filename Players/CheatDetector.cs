@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Text;
+using GorillaNetworking;
 using Twisty.Config;
 using Twisty.Utilities;
 using UnityEngine;
@@ -117,6 +118,13 @@ public static class CheatDetector
                 teleported = true;
                 RegisterTeleport(info, jump, now);
             }
+        }
+
+        if (rig != null)
+        {
+            float scaled = rig.LatestVelocity().magnitude / scale;
+            info.SpeedNow = scaled;
+            info.SpeedPeak.Add(scaled, now);
         }
 
         if (movementWarm && !teleported && (packedFields & SpeedExemptMask) == 0 && rig != null)
@@ -316,6 +324,92 @@ public static class CheatDetector
         EvaluateProperties(info, now);
         EvaluateName(info);
         EvaluateUserId(info, now);
+        EvaluateCosmetics(info, now);
+    }
+
+    // Staff / special cosmetics (PlayFab item IDs). Names come from the game's catalog when it has them.
+    private static readonly string[] RareCosmeticIds = { "LBAAK.", "LBAAD.", "LBAGS.", "LBADE." };
+    private static readonly string[] RareCosmeticFallbackNames = { "ADMIN STICK", "ADMIN BADGE", "ILLUSTRATOR BADGE", "FINGER PAINTER BADGE" };
+    private const float CosmeticScanInterval = 2f;
+    private const float CosmeticGraceSeconds = 8f;
+
+    /// <summary>
+    /// Every 2 s: compares the cosmetics the player says they wear (<c>cosmeticSet</c>, client-controlled) with
+    /// the game's own ownership check (<c>IsItemAllowed</c>, which uses the server-provided inventory, temporary
+    /// and auto-granted items, starter sets and store try-on). Also notes staff cosmetics the account owns.
+    /// </summary>
+    private static void EvaluateCosmetics(PlayerInfo info, float now)
+    {
+        if (now < info.NextCosmeticScan)
+            return;
+        info.NextCosmeticScan = now + CosmeticScanInterval;
+
+        VRRig rig = info.Rig;
+        if (rig == null || !rig.InitializedCosmetics || now - info.TrackedSince < CosmeticGraceSeconds || !CosmeticsController.hasInstance)
+            return;
+
+        // Wearing something not owned.
+        string? unowned = null;
+        CosmeticsController.CosmeticItem[]? items = rig.cosmeticSet != null ? rig.cosmeticSet.items : null;
+        if (items != null)
+        {
+            for (int i = 0; i < items.Length; i++)
+            {
+                CosmeticsController.CosmeticItem item = items[i];
+                if (item.isNullItem || string.IsNullOrEmpty(item.itemName) || rig.IsItemAllowed(item.itemName))
+                    continue;
+                unowned = item.itemName;
+                break;
+            }
+        }
+        if (unowned == null)
+        {
+            info.ClearFlag(Suspicion.CosmeticMod);
+            info.CosmeticModItem = null;
+        }
+        else if (!string.Equals(unowned, info.CosmeticModItem, StringComparison.Ordinal))
+        {
+            info.CosmeticModItem = unowned;
+            info.SetFlag(Suspicion.CosmeticMod, TextUtil.Clean("Wears unowned " + CosmeticName(unowned, unowned), MaxReasonLength));
+        }
+
+        // Staff / special cosmetics owned.
+        HashSet<string>? owned = rig._playerOwnedCosmetics;
+        string? rare = null;
+        if (owned != null)
+        {
+            for (int i = 0; i < RareCosmeticIds.Length; i++)
+            {
+                if (owned.Contains(RareCosmeticIds[i]))
+                {
+                    rare = CosmeticName(RareCosmeticIds[i], RareCosmeticFallbackNames[i]);
+                    break;
+                }
+            }
+        }
+        if (rare == null)
+            info.ClearFlag(Suspicion.RareCosmetic);
+        else
+            info.SetFlag(Suspicion.RareCosmetic, TextUtil.Clean("Owns " + rare, MaxReasonLength));
+    }
+
+    private static string CosmeticName(string id, string fallback)
+    {
+        try
+        {
+            CosmeticsController.CosmeticItem item = CosmeticsController.instance.GetItemFromDict(id);
+            if (!item.isNullItem)
+            {
+                string name = !string.IsNullOrEmpty(item.overrideDisplayName) ? item.overrideDisplayName : item.displayName;
+                if (!string.IsNullOrEmpty(name))
+                    return name.ToUpperInvariant();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Once("CheatDetector.CosmeticName", ex);
+        }
+        return fallback;
     }
 
     private static void EvaluateLowFps(PlayerInfo info, float now, bool fresh)
@@ -489,6 +583,8 @@ public static class CheatDetector
         float reach = Mathf.Max(
             (root.InverseTransformPoint(left.position) - h).magnitude,
             (root.InverseTransformPoint(right.position) - h).magnitude);
+        info.ReachNow = reach;
+        info.ReachPeak.Add(reach, now);
 
         bool flagged = info.HasFlag(Suspicion.LongArms);
         if (reach > LongArmsRatio)

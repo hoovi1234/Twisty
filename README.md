@@ -2,10 +2,12 @@
 
 A client-side player checker for Gorilla Tag (BepInEx 5). It shows nametags above every player, flags signs of cheating, and adds a hand tablet in a translucent red "liquid glass" style. The tablet also lets you force the time of day and the weather, for you only.
 
-Twisty only reads data unless you act. It sends no RPCs and no custom properties, and it adds no colliders to the world. Two things do reach the network, both through the game's own systems:
+Twisty only reads data unless you act. It sends no RPCs and no custom properties, and it adds no colliders to the world. These things do reach the network:
 
 - **Report** and **Mute** on the Inspect page send exactly what the stump scoreboard buttons send. Nothing is sent until you press them.
 - **Joined** looks up the selected player's account creation date with PlayFab's `GetAccountInfo`, once per player per session.
+- **Join** and **Disconnect** in the desktop window use the game's own join-by-code and leave calls.
+- **Ask AI** sends the player's (or the whole lobby's) display names, numbers and flag reasons to the OpenAI-compatible endpoint **you** configure. User IDs and the room code are not sent. Nothing is sent until you ask, and nothing at all if no URL is set.
 
 ## Features
 
@@ -17,11 +19,17 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, the game's own anti-cheat reports, and more (see below).
 - **Hand tablet** with five pages:
   - **Players**: everyone in the room at a glance.
-  - **Inspect**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below).
+  - **Inspect**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below), and **ASK AI** for a verdict from your AI endpoint (see [AI](#ai)).
   - **World**: time of day and weather.
-  - **Settings**.
+  - **Settings**, including the record button binding and a **REC** toggle.
   - **Theme**: accent colour (12 presets plus a fine hue stepper in 15° steps) and text weight (normal / bold / heavy). Changes apply instantly and are saved.
 - **Bold text** by default, for readability. Set the weight on the Theme page.
+- **Desktop window** (press **F2** with the game window focused) with four tabs:
+  - **Lobby**: join a room by code, or disconnect.
+  - **Players**: every player with full stats and flag reasons, plus mute, "show on tablet" and ask the AI (with your own question).
+  - **AI**: set the endpoint URL, API key and model, and ask about the whole lobby.
+  - **Record**: start or stop recording, choose the outputs, set the ffmpeg path and folder, and bind a controller button.
+- **Recording**: an evidence log and/or a video, started and stopped together (see [Recording](#recording)).
 - **Selection laser**: point at a player and pull the trigger to inspect them.
 - **Time & weather override**: pick any time-of-day slot and clear skies or rain. Only your own view changes, and turning the override off returns to normal server time.
 
@@ -34,6 +42,8 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 | Fingertip of the other hand | Tap tablet buttons. You feel a short vibration when a press registers. |
 | **LASER** button in the tablet header | Turns the selection laser on or off. The laser comes from the hand that isn't holding the tablet. |
 | **Trigger** on the laser hand | Selects the player the laser is pointing at and opens their Inspect page. |
+| Record button (off by default) | Starts or stops recording. Bind **X**, **A**, left stick click or right stick click on the tablet's Settings page or in the desktop window. |
+| **F2** (keyboard) | Shows or hides the desktop window. Change it with `Desktop.ToggleKey`. |
 
 ## Report and mute
 
@@ -67,6 +77,8 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 | Tag spam | Suspicious | 4 tags within 1.5 s, the pattern of tag-aura and tag-all mods. Stays on for 30 s. |
 | Name spam | Suspicious | 3 name changes within 60 s, typical of mod-menu name changers. Stays on for 60 s. |
 | Colour spam | Suspicious | 10 colour changes within 3 s, typical of rainbow mods. The colour buttons on the computer are much slower. Stays on for 30 s. |
+| Cosmetic mod | Suspicious | Wearing a cosmetic the account does not own, checked with the game's own ownership test (inventory from the game's servers, temporary and auto-granted items, starter sets, store try-on). Other players see such items hidden, so this points to a cosmetic unlocker. A purchase made during the session can cause a false positive. |
+| Rare cosmetic | Info | The account owns a staff or special cosmetic, such as the admin stick or a badge. Ownership comes from the game's servers, so it is real. This is information, not cheating. |
 | Mod properties | Info | The player's Photon custom properties contain keys the vanilla game never uses. These usually come from other (often harmless) mods. You can turn this check off. |
 | Odd name | Info | The raw nickname is longer than 12 characters or has characters that aren't letters or digits, which the vanilla name entry can't produce. |
 | No user ID | Info | The player has no PlayFab user ID in the room. |
@@ -78,6 +90,27 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 3. **Weak hints**: the platform queue of a ranked room, FPS above 125 (PC), and ranked tiers. If none of them applies, the player is assumed to be on Quest, shown as `QUEST?`.
 
 **Pico players look the same as Quest players.** Twisty shows Pico only if the session property says so. A Quest build sideloaded on a Pico headset reports itself as Quest.
+
+## AI
+
+**ASK AI** on the Inspect page, or the desktop window, asks a large language model for a verdict on a player: **LIKELY CHEATING**, **SUSPICIOUS**, **PROBABLY CLEAN** or **NOT ENOUGH DATA**, followed by a short reason. It is given the player's platform, account age, FPS, ping, speed and hand reach (now and 10-second peak), how long they have been observed, and every active flag with its reason and explanation.
+
+Any server that speaks the OpenAI chat-completions API works: OpenAI, OpenRouter, a local Ollama or LM Studio, and others. In the desktop window, on the AI tab, set:
+
+- **Base URL**, for example `https://api.openai.com/v1` or `http://localhost:11434/v1` (`/chat/completions` is added for you).
+- **API key**. It is stored in **plain text** in the BepInEx config file. Leave it empty for local servers that need none.
+- **Model**, for example `gpt-4o-mini`.
+
+The AI only sees these numbers, not the game, so treat its answer like a flag: a second opinion, not proof.
+
+## Recording
+
+One toggle starts and stops both outputs. Use the **REC** button on the tablet's Settings page, the desktop window, or a bound controller button. While recording, the tablet header shows `REC m:ss`. Files go to `BepInEx/Twisty/Recordings` (change it with `Recording.Folder`).
+
+- **Evidence log** (`twisty-<date>.jsonl`): four lines a second. Each line has every player's name, user ID, actor number, platform, position, speed, reach, FPS, ping and active flags with reasons.
+- **Video** (`twisty-<date>.mp4`): the desktop view at 30 fps and 720p by default (`Recording.VideoFps`, `Recording.VideoHeight`), encoded to H.264 by [ffmpeg](https://ffmpeg.org/). There is no audio. You need ffmpeg installed. On Linux under Proton, point `Recording.FfmpegPath` at a **Windows** build, for example `C:\ffmpeg\bin\ffmpeg.exe` inside the Proton prefix. If a video comes out upside down, set `Recording.VideoFlip` to 1 or 2.
+
+If ffmpeg cannot start, the log still records, and the desktop window's Record tab shows the problem.
 
 ## Install
 
@@ -94,6 +127,9 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **Environment**: forced time slot and forced weather. These are remembered between sessions.
 - **Tablet**: tablet scale and haptics.
 - **Theme**: `AccentColor` (`#RRGGBB`, default `#EB2B36`) and `TextWeight` (0 normal, 1 bold, 2 heavy; default 1).
+- **Desktop**: `ToggleKey` (default `F2`).
+- **AI**: `Url`, `ApiKey` (plain text) and `Model`.
+- **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight` and `VideoFlip`.
 
 ## Building
 

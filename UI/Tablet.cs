@@ -685,6 +685,8 @@ internal sealed class TabletHeader
     private readonly TextMeshPro _count;
     private readonly GlassButton _laser;
     private readonly GlassButton[] _tabs;
+    private readonly TextMeshPro _subtitle;
+    private int _recSecsShown = -2;
 
     private string? _roomShown;
     private int _countShown = int.MinValue;
@@ -704,7 +706,7 @@ internal sealed class TabletHeader
         // Wordmark + subtitle.
         TabletLayout.Text(root, "Wordmark", L, y + 0.004f, 0.10f, 0.018f, 1.35f, TextAlignmentOptions.Left,
             GlassTheme.Text, "TWISTY");
-        TabletLayout.Text(root, "Subtitle", L, y - 0.0095f, 0.10f, 0.010f, 0.5f, TextAlignmentOptions.Left,
+        _subtitle = TabletLayout.Text(root, "Subtitle", L, y - 0.0095f, 0.10f, 0.010f, 0.5f, TextAlignmentOptions.Left,
             GlassTheme.TextDim, "PLAYER CHECK");
 
         // LASER toggle: the hand-UI button that controls the laser.
@@ -741,6 +743,24 @@ internal sealed class TabletHeader
 
     public void Refresh(bool force)
     {
+        // Subtitle doubles as the recording indicator.
+        Recording.Recorder? rec = Recording.Recorder.Instance;
+        int recSecs = rec != null && rec.IsRecording ? (int)(Time.unscaledTime - rec.StartedAt) : -1;
+        if (force || recSecs != _recSecsShown)
+        {
+            _recSecsShown = recSecs;
+            if (recSecs < 0)
+            {
+                _subtitle.SetText("PLAYER CHECK");
+                _subtitle.color = GlassTheme.TextDim;
+            }
+            else
+            {
+                _subtitle.SetText(string.Format(System.Globalization.CultureInfo.InvariantCulture, "REC {0}:{1:00}", recSecs / 60, recSecs % 60));
+                _subtitle.color = GlassTheme.Bad;
+            }
+        }
+
         bool laser = TabletController.LaserEnabled;
         if (force || laser != _laserShown)
         {

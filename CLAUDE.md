@@ -20,6 +20,9 @@ Twisty is a client-side BepInEx 5 mod for Gorilla Tag (Unity, `net472`, C# `late
 - Theme colours: use `GlassTheme` tones and `Text` / `TextDim`; accent-derived colours update live through `GlassTheme.ApplyAccent`. Danger / Ok / Warn and the FPS colours are status colours and must not follow the accent.
 - New detection: add a `Suspicion` bit and update `SuspicionInfo` (`All`, `Count`, `SeverityOf`, `Label`, `Describe`), the Inspect page's `DisplayOrder`, and the README flag table. A detection is a signal, not proof; keep thresholds conservative.
 - Report and mute go through the game's own scoreboard code (`Players/Moderation.cs`); don't send custom RPCs or Photon properties. The README states exactly what reaches the network; keep it accurate.
+- The desktop window (`UI/DesktopMenu.cs`) is IMGUI and reads keys from `Event.current`, not `UnityEngine.Input`; keep it that way so it works with either input backend.
+- `Ai/AiClient.cs` must not send user IDs or the room code; the README promises that.
+- Recording (`Recording/Recorder.cs`): video frames go GPU readback → background thread → ffmpeg stdin. Never block the main thread on ffmpeg (stopping is finished on a background thread). Players on Linux run the game under Proton, so ffmpeg is a Windows executable there.
 
 ## Releases
 

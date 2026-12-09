@@ -112,6 +112,7 @@ public static class GlassTheme
     private static bool s_ready;
     private static float s_firstTryTime = -1f;
     private static bool s_searchedAllFonts;
+    private static float s_nextTwinSearch;
 
     private static int s_layer;
     private static bool s_layerLocked;
@@ -187,7 +188,7 @@ public static class GlassTheme
 
             EnsureGlassTexture();
             s_ready = true;
-            Twisty.Log.Info($"[GlassTheme] ready: font '{s_font.name}', layer {Layer}, shader {s_shaderKind}, text scale {TextUnitScale:0.000}");
+            Twisty.Log.Info($"[GlassTheme] ready: font '{s_font.name}' ({(SupportsDilate ? "SDF, text weight available" : "raster, single weight")}), layer {Layer}, text scale {TextUnitScale:0.000}");
             return true;
         }
         catch (Exception ex)
@@ -434,28 +435,16 @@ public static class GlassTheme
             ApplyTextStyle(s_tabletTextMaterial);
 
         // Thicker faces need more mesh padding; rebuild every label that uses our materials.
-        bool dilate = SupportsDilate;
         ForEachLabel(t =>
         {
-            if (!dilate)
-                ApplyWeightStyle(t);
             t.havePropertiesChanged = true;
             t.ForceMeshUpdate(true);
         });
         RaiseThemeChanged();
     }
 
-    /// <summary>
-    /// For fonts whose shader cannot dilate (non-SDF), weight falls back to TMP's bold style (added, never removed).
-    /// Called for every new label; a no-op for SDF fonts, where the shared material carries the weight.
-    /// </summary>
-    internal static void ApplyWeightStyle(TextMeshPro t)
-    {
-        if (!SupportsDilate && s_textWeight > 0)
-            t.fontStyle |= FontStyles.Bold;
-    }
-
-    private static bool SupportsDilate => s_textMaterial != null && s_textMaterial.HasProperty(ShaderUtilities.ID_FaceDilate);
+    /// <summary>True when the UI font can change weight (an SDF font). Raster fonts always draw at one weight.</summary>
+    internal static bool SupportsDilate => s_textMaterial != null && s_textMaterial.HasProperty(ShaderUtilities.ID_FaceDilate);
 
     /// <summary>Parses "#RRGGBB" or "RRGGBB" (case-insensitive).</summary>
     internal static bool TryParseHex(string? hex, out Color color)
@@ -910,6 +899,23 @@ public static class GlassTheme
         TextMeshPro? nameText = local != null ? local.playerText1 : null;
         if (nameText != null && nameText.font != null)
         {
+            // The nametag font is a raster (bitmap) font, which cannot be made bold. The game also ships the
+            // same face as an SDF font; use that when it is loaded so text weight works and the look stays.
+            if (IsSdf(nameText.fontSharedMaterial))
+            {
+                sourceMaterial = nameText.fontSharedMaterial;
+                return nameText.font;
+            }
+            if (now >= s_nextTwinSearch)
+            {
+                s_nextTwinSearch = now + 1f;
+                TMP_FontAsset? twin = FindSdfTwin();
+                if (twin != null)
+                    return twin;   // sourceMaterial stays null: use the twin's own material
+            }
+            // Give the twin a few seconds to load before settling for the raster font.
+            if (now - s_firstTryTime < 6f)
+                return null;
             sourceMaterial = nameText.fontSharedMaterial;
             return nameText.font;
         }
@@ -943,6 +949,25 @@ public static class GlassTheme
             }
         }
         return null;
+    }
+
+    private static bool IsSdf(Material? m) => m != null && m.HasProperty(ShaderUtilities.ID_FaceDilate);
+
+    /// <summary>The game's "UtopiumPixel SDF" font asset (not the outlined variant), if loaded. Slow; call rarely.</summary>
+    private static TMP_FontAsset? FindSdfTwin()
+    {
+        TMP_FontAsset[] all = Resources.FindObjectsOfTypeAll<TMP_FontAsset>();
+        TMP_FontAsset? outlined = null;
+        for (int i = 0; i < all.Length; i++)
+        {
+            TMP_FontAsset f = all[i];
+            if (f == null || f.material == null || !IsSdf(f.material) || f.name.IndexOf("UtopiumPixel SDF", StringComparison.OrdinalIgnoreCase) < 0)
+                continue;
+            if (f.name.IndexOf("Outlined", StringComparison.OrdinalIgnoreCase) < 0)
+                return f;
+            outlined ??= f;
+        }
+        return outlined;
     }
 
     private static void BuildTextMaterial(TMP_FontAsset font, Material? sourceMaterial)
