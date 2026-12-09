@@ -75,12 +75,22 @@ public class Plugin : BaseUnityPlugin
         {
             Twisty.Log.Once("plugin.env.tick", ex);
         }
+
+        try
+        {
+            Network.Lobby.Tick();
+        }
+        catch (Exception ex)
+        {
+            Twisty.Log.Once("plugin.lobby.tick", ex);
+        }
     }
 
     private void OnDestroy()
     {
         Run(HarmonyPatches.Unpatch, "plugin.destroy.unpatch");
         Run(EnvironmentController.Shutdown, "plugin.destroy.env");
+        Run(Media.MediaControl.Shutdown, "plugin.destroy.media");
         Run(GlassTheme.Dispose, "plugin.destroy.theme");
 
         if (_root != null)

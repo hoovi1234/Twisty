@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using Twisty.Ai;
 using Twisty.Config;
 using Twisty.Environment;
+using Twisty.Media;
+using Twisty.Network;
 using Twisty.Players;
 using TMPro;
 using UnityEngine;
@@ -1092,7 +1094,10 @@ internal sealed class InspectPage : TabletPage
 // WORLD
 // =============================================================================================================
 
-/// <summary>Client-side time of day and weather overrides.</summary>
+/// <summary>
+/// Client-side time of day and weather overrides, lobby hop / disconnect, and media controls.
+/// One row each, captioned on the left, above a status strip of what the game shows now.
+/// </summary>
 internal sealed class WorldPage : TabletPage
 {
     private readonly TextMeshPro _timeValue;
@@ -1102,59 +1107,119 @@ internal sealed class WorldPage : TabletPage
     private readonly GlassButton _forceWeather;
     private readonly TextMeshPro _nowTime;
     private readonly TextMeshPro _nowWeather;
+    private readonly GlassButton _hop;
+    private readonly GlassButton _disconnect;
+    private readonly TextMeshPro _lobbyValue;
+    private readonly GlassButton _prev;
+    private readonly GlassButton _playPause;
+    private readonly GlassButton _next;
+    private readonly TextMeshPro _mediaLine;
 
     private int _shownIndex = int.MinValue;
     private int _shownFlags = -1;
     private string? _shownNowTime;
     private string? _shownNowWeather;
     private int _shownAvailable = -1;
+    private int _shownLobby = int.MinValue;
+    private MediaState? _shownMedia;
+
+    // Lobby value codes for _shownLobby; zero and up are the room's player count.
+    private const int LobbyHopping = -1, LobbyJoining = -2, LobbySolo = -3;
 
     public WorldPage(TabletController owner, Transform parent) : base(owner, parent, "WorldPage")
     {
         const float L = TabletLayout.Left;
         const float R = TabletLayout.Right;
         const float G = TabletLayout.Gap;
-        const float rowH = 0.022f;
+        const float rowH = 0.019f;
+        const float rowStep = rowH + 0.005f;
+        const float capW = 0.040f;
         const float toggleW = 0.090f;
         const float arrowW = 0.026f;
-        float groupRight = R - toggleW - 0.010f; // left control group ends here; toggles sit on the right
+        const float segGap = 0.002f;
+        const float groupLeft = L + capW;
+        float groupRight = R - toggleW - 0.008f; // left control group ends here; toggles sit on the right
         float toggleX = R - toggleW * 0.5f;
+        float segW = (groupRight - groupLeft - segGap) * 0.5f;
+        float rowY = TabletLayout.ContentTop - 0.002f - rowH * 0.5f;
 
         // TIME OF DAY
-        float capY = TabletLayout.ContentTop - 0.005f;
-        TabletLayout.Text(RootT, "TimeCaption", L, capY, 0.12f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "TIME OF DAY");
-        float timeY = capY - 0.005f - rowH * 0.5f - 0.002f;
-        TabletLayout.Button(RootT, "Prev", "<", L + arrowW * 0.5f, timeY, arrowW, rowH, () => StepTime(-1), 0.9f);
-        TabletLayout.Button(RootT, "Next", ">", groupRight - arrowW * 0.5f, timeY, arrowW, rowH, () => StepTime(+1), 0.9f);
-        float valueLeft = L + arrowW + G;
+        Caption("TimeCaption", rowY, "TIME");
+        TabletLayout.Button(RootT, "Prev", "<", groupLeft + arrowW * 0.5f, rowY, arrowW, rowH, () => StepTime(-1), 0.9f);
+        TabletLayout.Button(RootT, "Next", ">", groupRight - arrowW * 0.5f, rowY, arrowW, rowH, () => StepTime(+1), 0.9f);
+        float valueLeft = groupLeft + arrowW + G;
         float valueW = groupRight - arrowW - G - valueLeft;
-        var valuePanel = UIKit.Panel(RootT, "TimeValue", new Vector3(valueLeft + valueW * 0.5f, timeY, TabletLayout.ZContent),
-            new Vector2(valueW, rowH), GlassTone.Dark, 0.008f);
-        _timeValue = TabletLayout.Text(valuePanel.transform, "Label", -valueW * 0.5f + 0.004f, 0f, valueW - 0.008f, rowH, 0.75f,
-            TextAlignmentOptions.Center, GlassTheme.Text);
-        _forceTime = TabletLayout.Button(RootT, "ForceTime", "FORCE TIME", toggleX, timeY, toggleW, rowH, ToggleForceTime, 0.6f);
+        _timeValue = ValueBox("TimeValue", valueLeft, rowY, valueW, rowH, 0.75f);
+        _forceTime = TabletLayout.Button(RootT, "ForceTime", "FORCE TIME", toggleX, rowY, toggleW, rowH, ToggleForceTime, 0.6f);
 
         // WEATHER
-        float wCapY = timeY - rowH * 0.5f - 0.009f;
-        TabletLayout.Text(RootT, "WeatherCaption", L, wCapY, 0.12f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "WEATHER");
-        float weatherY = wCapY - 0.005f - rowH * 0.5f - 0.002f;
-        const float segGap = 0.002f;
-        float segW = (groupRight - L - segGap) * 0.5f;
-        _clear = TabletLayout.Button(RootT, "Clear", "CLEAR", L + segW * 0.5f, weatherY, segW, rowH, () => SetRain(false), 0.65f);
-        _rain = TabletLayout.Button(RootT, "Rain", "RAIN", groupRight - segW * 0.5f, weatherY, segW, rowH, () => SetRain(true), 0.65f);
-        _forceWeather = TabletLayout.Button(RootT, "ForceWeather", "FORCE WEATHER", toggleX, weatherY, toggleW, rowH, ToggleForceWeather, 0.6f);
+        rowY -= rowStep;
+        Caption("WeatherCaption", rowY, "WEATHER");
+        _clear = TabletLayout.Button(RootT, "Clear", "CLEAR", groupLeft + segW * 0.5f, rowY, segW, rowH, () => SetRain(false), 0.65f);
+        _rain = TabletLayout.Button(RootT, "Rain", "RAIN", groupRight - segW * 0.5f, rowY, segW, rowH, () => SetRain(true), 0.65f);
+        _forceWeather = TabletLayout.Button(RootT, "ForceWeather", "FORCE WEATHER", toggleX, rowY, toggleW, rowH, ToggleForceWeather, 0.6f);
+
+        // LOBBY: hop to another public room or leave; the right column shows the room state.
+        rowY -= rowStep;
+        Caption("LobbyCaption", rowY, "LOBBY");
+        _hop = TabletLayout.Button(RootT, "Hop", "HOP", groupLeft + segW * 0.5f, rowY, segW, rowH, HopLobby, 0.65f);
+        _disconnect = TabletLayout.Button(RootT, "Disconnect", "DISCONNECT", groupRight - segW * 0.5f, rowY, segW, rowH,
+            DisconnectLobby, 0.6f);
+        _lobbyValue = ValueBox("LobbyValue", R - toggleW, rowY, toggleW, rowH, 0.6f);
+
+        // MEDIA: previous / play-pause / next for the desktop's media player, then what is playing.
+        rowY -= rowStep;
+        Caption("MediaCaption", rowY, "MEDIA");
+        const float playW = 0.050f;
+        _prev = TabletLayout.Button(RootT, "MediaPrev", "<<", groupLeft + arrowW * 0.5f, rowY, arrowW, rowH,
+            () => SendMedia(MediaCommand.Previous), 0.7f);
+        float playX = groupLeft + arrowW + G + playW * 0.5f;
+        _playPause = TabletLayout.Button(RootT, "MediaPlay", "PLAY", playX, rowY, playW, rowH,
+            () => SendMedia(MediaCommand.PlayPause), 0.55f);
+        float nextX = playX + playW * 0.5f + G + arrowW * 0.5f;
+        _next = TabletLayout.Button(RootT, "MediaNext", ">>", nextX, rowY, arrowW, rowH, () => SendMedia(MediaCommand.Next), 0.7f);
+        float lineLeft = nextX + arrowW * 0.5f + G;
+        _mediaLine = ValueBox("MediaLine", lineLeft, rowY, R - lineLeft, rowH, 0.55f, TextAlignmentOptions.Left);
 
         // Status strip: what the game is showing right now.
-        const float stripH = 0.022f;
-        float stripY = TabletLayout.ContentBottom + stripH * 0.5f + 0.004f;
-        var strip = UIKit.Panel(RootT, "Status", new Vector3(0f, stripY, TabletLayout.ZContent),
-            new Vector2(TabletLayout.InnerWidth, stripH), GlassTone.Dark, 0.008f);
+        rowY -= rowStep;
+        var strip = UIKit.Panel(RootT, "Status", new Vector3(0f, rowY, TabletLayout.ZContent),
+            new Vector2(TabletLayout.InnerWidth, rowH), GlassTone.Dark, 0.008f);
         Transform s = strip.transform;
         float half = TabletLayout.InnerWidth * 0.5f;
         TabletLayout.Text(s, "NowCaption", -half + 0.008f, 0f, 0.028f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "NOW");
-        _nowTime = TabletLayout.Text(s, "NowTime", -half + 0.038f, 0f, 0.095f, stripH, 0.65f, TextAlignmentOptions.Left, GlassTheme.Text);
+        _nowTime = TabletLayout.Text(s, "NowTime", -half + 0.038f, 0f, 0.095f, rowH, 0.65f, TextAlignmentOptions.Left, GlassTheme.Text);
         TabletLayout.Text(s, "SkyCaption", 0.004f, 0f, 0.028f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "SKY");
-        _nowWeather = TabletLayout.Text(s, "NowWeather", 0.034f, 0f, half - 0.042f, stripH, 0.65f, TextAlignmentOptions.Left, GlassTheme.Text);
+        _nowWeather = TabletLayout.Text(s, "NowWeather", 0.034f, 0f, half - 0.042f, rowH, 0.65f, TextAlignmentOptions.Left, GlassTheme.Text);
+    }
+
+    private void Caption(string name, float y, string text) =>
+        TabletLayout.Text(RootT, name, TabletLayout.Left, y, 0.038f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, text);
+
+    /// <summary>A dark read-only box starting at <paramref name="left"/>, with one line of text.</summary>
+    private TextMeshPro ValueBox(string name, float left, float y, float w, float h, float font,
+        TextAlignmentOptions align = TextAlignmentOptions.Center)
+    {
+        var panel = UIKit.Panel(RootT, name, new Vector3(left + w * 0.5f, y, TabletLayout.ZContent), new Vector2(w, h), GlassTone.Dark, 0.008f);
+        return TabletLayout.Text(panel.transform, "Label", -w * 0.5f + 0.004f, 0f, w - 0.008f, h, font, align, GlassTheme.Text);
+    }
+
+    private void HopLobby()
+    {
+        Lobby.Hop();
+        Owner.RefreshNow(force: false);
+    }
+
+    private void DisconnectLobby()
+    {
+        Lobby.Disconnect();
+        Owner.RefreshNow(force: false);
+    }
+
+    private void SendMedia(MediaCommand command)
+    {
+        MediaControl.Send(command);
+        Owner.RefreshNow(force: false);
     }
 
     private void StepTime(int delta)
@@ -1211,6 +1276,9 @@ internal sealed class WorldPage : TabletPage
             TabletLayout.SetColor(_timeValue, forceTime ? GlassTheme.Text : GlassTheme.TextDim);
         }
 
+        RefreshLobby(force);
+        RefreshMedia(force);
+
         bool available = EnvironmentController.Available;
         int avail = available ? 1 : 0;
         if (!available)
@@ -1247,6 +1315,44 @@ internal sealed class WorldPage : TabletPage
             _shownNowWeather = sky;
             _nowWeather.SetText(sky);
         }
+    }
+
+    private void RefreshLobby(bool force)
+    {
+        NetworkSystem? ns = NetworkSystem.Instance;
+        bool inRoom = ns != null && ns.InRoom;
+        int code = Lobby.Hopping ? LobbyHopping
+            : inRoom ? ns!.RoomPlayerCount
+            : ns != null && ns.netState == NetSystemState.Connecting ? LobbyJoining
+            : LobbySolo;
+        if (!force && code == _shownLobby)
+            return;
+        _shownLobby = code;
+        switch (code)
+        {
+            case LobbyHopping: _lobbyValue.SetText("HOPPING..."); break;
+            case LobbyJoining: _lobbyValue.SetText("JOINING..."); break;
+            case LobbySolo: _lobbyValue.SetText("NOT IN ROOM"); break;
+            default: _lobbyValue.SetText(code == 1 ? "1 PLAYER" : "{0} PLAYERS", code); break;
+        }
+        TabletLayout.SetColor(_lobbyValue, code >= 0 ? GlassTheme.Text : GlassTheme.TextDim);
+        _hop.Interactable = code != LobbyHopping;
+        _disconnect.Interactable = inRoom;
+    }
+
+    private void RefreshMedia(bool force)
+    {
+        MediaControl.Ensure();
+        MediaState media = MediaControl.State;
+        if (!force && ReferenceEquals(media, _shownMedia))
+            return;
+        _shownMedia = media;
+        _mediaLine.SetText(media.Line);
+        TabletLayout.SetColor(_mediaLine, media.CanControl && media.Known ? GlassTheme.Text : GlassTheme.TextDim);
+        _playPause.SetLabel(!media.Known ? "PLAY/PAUSE" : media.Playing ? "PAUSE" : "PLAY");
+        _prev.Interactable = media.CanControl;
+        _playPause.Interactable = media.CanControl;
+        _next.Interactable = media.CanControl;
     }
 }
 

@@ -5,6 +5,7 @@ using System.IO;
 using GorillaNetworking;
 using Twisty.Ai;
 using Twisty.Config;
+using Twisty.Network;
 using Twisty.Players;
 using Twisty.Recording;
 using UnityEngine;
@@ -35,7 +36,6 @@ public sealed class DesktopMenu : MonoBehaviour
     private Vector2 _scroll;
     private Vector2 _answerScroll;
     private string _roomCode = "";
-    private string _lobbyStatus = "";
     private string _question = "";
     private string _lobbyQuestion = "";
     private string _aiUrl = "", _aiKey = "", _aiModel = "", _ffmpeg = "", _folder = "";
@@ -214,18 +214,22 @@ public sealed class DesktopMenu : MonoBehaviour
         GUILayout.BeginHorizontal();
         _roomCode = GUILayout.TextField(_roomCode, 12, GUILayout.Width(220)).ToUpperInvariant();
         if (GUILayout.Button("Join", GUILayout.Width(90)))
-            _lobbyStatus = Lobby.Join(_roomCode);
+            Lobby.Join(_roomCode);
+        GUI.enabled = !Lobby.Hopping;
+        if (GUILayout.Button("Hop", GUILayout.Width(70)))
+            Lobby.Hop();
         GUI.enabled = inRoom;
         if (GUILayout.Button("Disconnect", GUILayout.Width(110)))
-            _lobbyStatus = Lobby.Disconnect();
+            Lobby.Disconnect();
         GUI.enabled = true;
         GUILayout.EndHorizontal();
 
-        if (_lobbyStatus.Length > 0)
-            GUILayout.Label(_lobbyStatus, _wrap);
+        if (Lobby.Status.Length > 0)
+            GUILayout.Label(Lobby.Status, _wrap);
         GUILayout.Space(8);
         GUILayout.Label("Joins through the game's own join-by-code (the same as typing the code on the computer). "
-            + "Codes are letters and digits only.", _wrap);
+            + "Codes are letters and digits only. Hop leaves the room and joins a random public room for the same map, "
+            + "like walking into the map's join trigger.", _wrap);
     }
 
     // ------------------------------------------------------------------ players
@@ -402,52 +406,5 @@ public sealed class DesktopMenu : MonoBehaviour
             GUILayout.Label("Last video: " + rec.LastVideoPath, _wrap);
         if (!string.IsNullOrEmpty(rec.LastError))
             GUILayout.Label("Problem: " + rec.LastError, _wrap);
-    }
-}
-
-/// <summary>Join by code and disconnect, through the game's own networking calls.</summary>
-internal static class Lobby
-{
-    internal static string Join(string code)
-    {
-        code = (code ?? "").Trim().ToUpperInvariant();
-        if (code.Length == 0)
-            return "Enter a room code.";
-        for (int i = 0; i < code.Length; i++)
-        {
-            if (!char.IsLetterOrDigit(code[i]) || code[i] > 127)
-                return "Room codes are letters and digits only.";
-        }
-
-        PhotonNetworkController? controller = PhotonNetworkController.Instance;
-        if (controller == null)
-            return "The game's network controller is not ready yet.";
-        try
-        {
-            controller.AttemptToJoinSpecificRoom(code, JoinType.Solo);
-            return "Joining " + code + "...";
-        }
-        catch (Exception ex)
-        {
-            Log.Once("Lobby.Join", ex);
-            return "Join failed: " + ex.Message;
-        }
-    }
-
-    internal static string Disconnect()
-    {
-        NetworkSystem? ns = NetworkSystem.Instance;
-        if (ns == null || !ns.InRoom)
-            return "Not in a room.";
-        try
-        {
-            _ = ns.ReturnToSinglePlayer();
-            return "Disconnecting...";
-        }
-        catch (Exception ex)
-        {
-            Log.Once("Lobby.Disconnect", ex);
-            return "Disconnect failed: " + ex.Message;
-        }
     }
 }

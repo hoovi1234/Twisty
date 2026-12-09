@@ -6,7 +6,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 
 - **Report** and **Mute** on the Inspect page send exactly what the stump scoreboard buttons send. Nothing is sent until you press them.
 - **Joined** looks up the selected player's account creation date with PlayFab's `GetAccountInfo`, once per player per session.
-- **Join** and **Disconnect** in the desktop window use the game's own join-by-code and leave calls.
+- **Join**, **Hop** and **Disconnect** (desktop window Lobby tab, and **HOP** / **DISCONNECT** on the tablet's World page) use the game's own join-by-code, public-room join and leave calls.
 - **Ask AI** sends the player's (or the whole lobby's) display names, numbers and flag reasons to the OpenAI-compatible endpoint **you** configure. User IDs and the room code are not sent. Nothing is sent until you ask, and nothing at all if no URL is set.
 
 ## Features
@@ -20,12 +20,12 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Hand tablet** with five pages:
   - **Players**: everyone in the room at a glance.
   - **Inspect**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below), and **ASK AI** for a verdict from your AI endpoint (see [AI](#ai)).
-  - **World**: time of day and weather.
+  - **World**: time of day and weather, **HOP** to another public room or **DISCONNECT**, and media controls (see [Media controls](#media-controls)).
   - **Settings**, including the record button binding and a **REC** toggle.
   - **Theme**: accent colour (12 presets plus a fine hue stepper in 15° steps) and text weight (normal / bold / heavy). Changes apply instantly and are saved.
 - **Bold text** by default, for readability. Set the weight on the Theme page.
 - **Desktop window** (press **F2** with the game window focused) with four tabs:
-  - **Lobby**: join a room by code, or disconnect.
+  - **Lobby**: join a room by code, hop to another public room, or disconnect.
   - **Players**: every player with full stats and flag reasons, plus mute, "show on tablet" and ask the AI (with your own question).
   - **AI**: set the endpoint URL, API key and model, and ask about the whole lobby.
   - **Record**: start or stop recording, choose the outputs, set the ffmpeg path and folder, and bind a controller button.
@@ -33,6 +33,8 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Recording**: an evidence log and/or a video, started and stopped together (see [Recording](#recording)).
 - **Selection laser**: point at a player and pull the trigger to inspect them.
 - **Time & weather override**: pick any time-of-day slot and clear skies or rain. Only your own view changes, and turning the override off returns to normal server time.
+- **Lobby hop**: leaves the room and joins a random public room for the map you are in (or the map selected on the game's computer), the same as walking into the map's join trigger. It can land in the same room when that is the only match.
+- **Media controls**: previous, play/pause and next for the music or video playing on your computer (see [Media controls](#media-controls)).
 
 ## Controls (Quest Touch controllers, SteamVR bindings)
 
@@ -104,6 +106,14 @@ Any server that speaks the OpenAI chat-completions API works: OpenAI, OpenRouter
 - **Model**, for example `gpt-4o-mini`.
 
 The AI only sees these numbers, not the game, so treat its answer like a flag: a second opinion, not proof.
+
+
+## Media controls
+
+The **MEDIA** row on the World page has **<<** (previous), **PLAY/PAUSE** and **>>** (next). Nothing reaches the game's network.
+
+- **Windows**: the buttons press the Windows media keys, so they control whatever app answers those (Spotify, a browser, and so on). Windows doesn't say what is playing, so the row only says that media keys are sent.
+- **Linux (Proton)**: media keys pressed inside Proton never reach the desktop. Twisty instead starts a small helper, a Python script it writes to `BepInEx/cache/Twisty`, as a native Linux process. The helper controls players through MPRIS on the session D-Bus. The row then shows the title and artist and switches between **PLAY** and **PAUSE**. The buttons act on the player that is playing, otherwise the one used last. The helper uses only the Python 3 that ships in Steam's runtime. It starts the first time you open the World page and exits when the game closes.
 
 ## Recording
 

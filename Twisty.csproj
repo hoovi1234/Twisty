@@ -20,6 +20,10 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<EmbeddedResource Include="Media/mpris_helper.py" LogicalName="Twisty.Media.mpris_helper.py" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<Reference Include="Assembly-CSharp" Publicize="true">
 			<HintPath>$(GameAssemblyPath)/Assembly-CSharp.dll</HintPath>
 			<Private>false</Private>
