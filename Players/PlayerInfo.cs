@@ -20,6 +20,7 @@ public enum Suspicion
     NoUserId = 1 << 9,
     GameReport = 1 << 10,
     FarTag = 1 << 11,
+    BannableFps = 1 << 12,
 }
 
 public enum Severity
@@ -81,13 +82,14 @@ public static class SuspicionInfo
         Suspicion.LowFps, Suspicion.ZeroFps, Suspicion.FpsMismatch, Suspicion.NonVanillaPacket,
         Suspicion.Teleport, Suspicion.Speed, Suspicion.LongArms, Suspicion.ModProperties,
         Suspicion.BadName, Suspicion.NoUserId, Suspicion.GameReport, Suspicion.FarTag,
+        Suspicion.BannableFps,
     };
 
-    public const int Count = 12;
+    public const int Count = 13;
 
     public static Severity SeverityOf(Suspicion flag) => flag switch
     {
-        Suspicion.ZeroFps or Suspicion.NonVanillaPacket or Suspicion.GameReport => Severity.Likely,
+        Suspicion.BannableFps or Suspicion.ZeroFps or Suspicion.NonVanillaPacket or Suspicion.GameReport => Severity.Likely,
         Suspicion.LowFps or Suspicion.FpsMismatch or Suspicion.Teleport or Suspicion.Speed
             or Suspicion.LongArms or Suspicion.FarTag => Severity.Suspicious,
         Suspicion.ModProperties or Suspicion.BadName or Suspicion.NoUserId => Severity.Info,
@@ -117,6 +119,7 @@ public static class SuspicionInfo
         Suspicion.NoUserId => "NO USER ID",
         Suspicion.GameReport => "GAME REPORT",
         Suspicion.FarTag => "FAR TAG",
+        Suspicion.BannableFps => "BANNABLE FPS",
         _ => "",
     };
 
@@ -277,6 +280,14 @@ public sealed class PlayerInfo
     internal int LowFpsReasonFps = -1;
     internal int LowFpsReasonSecs = -1;
     internal int LowFpsReasonThreshold = -1;
+
+    // Bannable FPS (at or below Settings.BannableFpsThreshold)
+    internal float BannableStart = -1f;
+    internal float BannableRecoverStart = -1f;
+    internal int BannableMin = int.MaxValue;
+    internal int BannableReasonFps = -1;
+    internal int BannableReasonSecs = -1;
+    internal int BannableReasonThreshold = -1;
 
     // Zero FPS
     internal float ZeroFpsStart = -1f;

@@ -23,6 +23,8 @@ public static class Settings
 
     // Detection
     public static ConfigEntry<int> LowFpsThreshold = null!;
+    public static ConfigEntry<int> BannableFpsThreshold = null!;
+    private static ConfigEntry<int> ConfigVersion = null!;
     public static ConfigEntry<float> LowFpsSeconds = null!;
     public static ConfigEntry<bool> FlagUnknownProperties = null!;
 
@@ -59,14 +61,27 @@ public static class Settings
             new ConfigDescription("Nametag size multiplier.",
                 new AcceptableValueRange<float>(0.25f, 4f)));
 
-        LowFpsThreshold = cfg.Bind(DetectionSection, "LowFpsThreshold", 45,
-            new ConfigDescription("Reported FPS strictly below this counts as low.",
+        LowFpsThreshold = cfg.Bind(DetectionSection, "LowFpsThreshold", 72,
+            new ConfigDescription("Reported FPS strictly below this counts as low (Suspicious).",
+                new AcceptableValueRange<int>(1, 240)));
+        BannableFpsThreshold = cfg.Bind(DetectionSection, "BannableFpsThreshold", 60,
+            new ConfigDescription("Reported FPS at or below this is bannable in Gorilla Tag (flagged as Likely).",
                 new AcceptableValueRange<int>(1, 240)));
         LowFpsSeconds = cfg.Bind(DetectionSection, "LowFpsSeconds", 4f,
             new ConfigDescription("How long (seconds) FPS must stay low before the player is flagged.",
                 new AcceptableValueRange<float>(0.5f, 120f)));
         FlagUnknownProperties = cfg.Bind(DetectionSection, "FlagUnknownProperties", true,
             "Flag players whose Photon custom properties contain keys the vanilla game never uses (often other mods; informational only).");
+
+        // Config migration. v1 shipped with a low-FPS default of 45; anything at or below 60 is bannable, so
+        // move untouched v1 defaults up to the new 72 default.
+        ConfigVersion = cfg.Bind("Internal", "ConfigVersion", 1, "Used for settings migration. Do not edit.");
+        if (ConfigVersion.Value < 2)
+        {
+            if (LowFpsThreshold.Value == 45)
+                LowFpsThreshold.Value = 72;
+            ConfigVersion.Value = 2;
+        }
 
         ForceTime = cfg.Bind(EnvironmentSection, "ForceTime", false,
             "Force a fixed time of day (client side only).");

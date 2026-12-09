@@ -103,7 +103,8 @@ public sealed class NametagManager : MonoBehaviour
         int mask = (Get(Settings.NametagShowPlatform, true) ? MaskPlatform : 0)
                  | (Get(Settings.NametagShowFps, true) ? MaskFps : 0)
                  | (Get(Settings.NametagShowFlags, true) ? MaskFlags : 0)
-                 | (GlassTheme.FpsRedBelow << 8);   // threshold changes recolour the FPS text
+                 | (GlassTheme.FpsRedBelow << 8)     // threshold changes recolour the FPS text
+                 | (GlassTheme.FpsAmberBelow << 18);
         float maxDist = Mathf.Max(1f, Get(Settings.NametagMaxDistance, 40f));
         float userScale = Mathf.Clamp(Get(Settings.NametagScale, 1f), 0.1f, 10f);
         PlayerInfo? selected = tracker.Selected;

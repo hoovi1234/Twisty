@@ -46,11 +46,12 @@ public static class GlassTheme
 
     // ------------------------------------------------------------------ FPS colour thresholds
 
-    /// <summary>FPS below this is red; follows the Low-FPS threshold setting (default 45).</summary>
-    internal static int FpsRedBelow => Mathf.Clamp(Twisty.Config.Settings.LowFpsThreshold?.Value ?? 45, 1, 1000);
+    /// <summary>FPS below this is red: at or below the bannable threshold (default 60 → red is 60 and under).</summary>
+    internal static int FpsRedBelow => Mathf.Clamp((Twisty.Config.Settings.BannableFpsThreshold?.Value ?? 60) + 1, 1, 1000);
 
-    /// <summary>FPS below this (and at or above <see cref="FpsRedBelow"/>) is amber; at or above is green.</summary>
-    internal static int FpsAmberBelow => Mathf.Max(FpsRedBelow + 27, 72);
+    /// <summary>FPS below this (and at or above <see cref="FpsRedBelow"/>) is amber; at or above is green.
+    /// Follows the Low-FPS threshold setting (default 72).</summary>
+    internal static int FpsAmberBelow => Mathf.Max(Twisty.Config.Settings.LowFpsThreshold?.Value ?? 72, FpsRedBelow);
 
     // ------------------------------------------------------------------ render queues
 

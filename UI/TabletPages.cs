@@ -409,7 +409,7 @@ internal sealed class InspectPage : TabletPage
     /// <summary>Flags in display order: most severe first.</summary>
     private static readonly Suspicion[] DisplayOrder =
     {
-        Suspicion.ZeroFps, Suspicion.NonVanillaPacket, Suspicion.GameReport,
+        Suspicion.BannableFps, Suspicion.ZeroFps, Suspicion.NonVanillaPacket, Suspicion.GameReport,
         Suspicion.LowFps, Suspicion.FpsMismatch, Suspicion.Teleport, Suspicion.Speed, Suspicion.LongArms, Suspicion.FarTag,
         Suspicion.ModProperties, Suspicion.BadName, Suspicion.NoUserId,
     };
@@ -827,7 +827,7 @@ internal sealed class WorldPage : TabletPage
 /// <summary>Persisted preferences (BepInEx config, saved on change).</summary>
 internal sealed class SettingsPage : TabletPage
 {
-    private const int FpsMin = 20, FpsMax = 90, FpsStep = 5;
+    private const int FpsMin = 32, FpsMax = 120, FpsStep = 4;
     private const float SizeMin = 0.8f, SizeMax = 1.5f, SizeStep = 0.1f;
 
     private readonly Toggle[] _toggles;

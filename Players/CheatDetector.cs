@@ -182,6 +182,30 @@ public static class CheatDetector
                 ResetLowFps(info);
         }
 
+        // Bannable fps (at or below the bannable threshold, 60 by default). Zero is handled above.
+        int bannable = BannableFpsThreshold();
+        if (fps > 0 && fps <= bannable)
+        {
+            if (info.BannableStart < 0f)
+            {
+                info.BannableStart = now;
+                info.BannableMin = fps;
+            }
+            else if (fps < info.BannableMin)
+            {
+                info.BannableMin = fps;
+            }
+
+            info.BannableRecoverStart = -1f;
+        }
+        else if (fps > bannable)
+        {
+            if (info.BannableRecoverStart < 0f)
+                info.BannableRecoverStart = now;
+            if (!info.HasFlag(Suspicion.BannableFps) && info.BannableStart >= 0f && now - info.BannableRecoverStart >= LowFpsGapTolerance)
+                ResetBannable(info);
+        }
+
         // Packet fps (EMA) vs averaged PlayerStats fps.
         if (fps > 0)
         {
@@ -270,6 +294,7 @@ public static class CheatDetector
         bool fresh = info.HasPacket && now - info.LastPacketTime <= StalePacketSeconds;
 
         EvaluateLowFps(info, now, fresh);
+        EvaluateBannableFps(info, now, fresh);
         EvaluateZeroFps(info, now, fresh);
         EvaluateMismatch(info, now, fresh);
         ExpireLatch(info, Suspicion.NonVanillaPacket, info.NonVanillaUntil, now);
@@ -331,6 +356,55 @@ public static class CheatDetector
         info.LowFpsMin = int.MaxValue;
         info.LowFpsReasonSecs = -1;
         info.LowFpsReasonFps = -1;
+    }
+
+    private static void EvaluateBannableFps(PlayerInfo info, float now, bool fresh)
+    {
+        if (info.HasFlag(Suspicion.BannableFps))
+        {
+            if (info.BannableRecoverStart >= 0f && now - info.BannableRecoverStart >= LowFpsRecoverSeconds)
+            {
+                info.ClearFlag(Suspicion.BannableFps);
+                ResetBannable(info);
+                return;
+            }
+
+            UpdateBannableReason(info, now);
+            return;
+        }
+
+        if (!fresh || info.BannableStart < 0f || info.BannableRecoverStart >= 0f)
+            return;
+
+        if (now - info.BannableStart >= LowFpsSeconds())
+            UpdateBannableReason(info, now);
+    }
+
+    private static void UpdateBannableReason(PlayerInfo info, float now)
+    {
+        if (info.BannableStart < 0f)
+            return;
+
+        float end = info.BannableRecoverStart >= 0f ? info.BannableRecoverStart : Mathf.Min(now, info.LastPacketTime);
+        int secs = Mathf.Max(0, (int)(end - info.BannableStart));
+        int threshold = BannableFpsThreshold();
+        int min = info.BannableMin == int.MaxValue ? 0 : info.BannableMin;
+
+        if (info.HasFlag(Suspicion.BannableFps) && secs == info.BannableReasonSecs && min == info.BannableReasonFps && threshold == info.BannableReasonThreshold)
+            return;
+
+        info.BannableReasonSecs = secs;
+        info.BannableReasonFps = min;
+        info.BannableReasonThreshold = threshold;
+        info.SetFlag(Suspicion.BannableFps, $"FPS {min} for {secs}s (<={threshold})");
+    }
+
+    private static void ResetBannable(PlayerInfo info)
+    {
+        info.BannableStart = -1f;
+        info.BannableMin = int.MaxValue;
+        info.BannableReasonSecs = -1;
+        info.BannableReasonFps = -1;
     }
 
     private static void EvaluateZeroFps(PlayerInfo info, float now, bool fresh)
@@ -581,7 +655,9 @@ public static class CheatDetector
 
     // ------------------------------------------------------------------
 
-    private static int LowFpsThreshold() => Settings.LowFpsThreshold?.Value ?? 45;
+    private static int LowFpsThreshold() => Settings.LowFpsThreshold?.Value ?? 72;
+
+    private static int BannableFpsThreshold() => Settings.BannableFpsThreshold?.Value ?? 60;
 
     private static float LowFpsSeconds() => Settings.LowFpsSeconds?.Value ?? 4f;
 }

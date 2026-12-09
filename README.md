@@ -9,7 +9,7 @@ Twisty only reads data. It sends nothing to the network: no RPCs, no custom prop
 - **Nametags** above every remote player, showing:
   - the player's name and colour swatch;
   - their platform (Steam / Oculus PC / Quest);
-  - their reported FPS (red below the Low-FPS threshold, default 45; amber up to 27 above it, at least up to 71; green above that);
+  - their reported FPS (red at 60 or below, which is bannable; amber from 61 to 71; green at 72 or above. Both thresholds are configurable);
   - a suspicion badge with the number of active flags.
 - **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, the game's own anti-cheat reports, and more (see below).
 - **Hand tablet** with four pages:
@@ -38,10 +38,11 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 
 | Flag | Severity | What it means |
 |---|---|---|
+| Bannable FPS | Likely | Reported FPS stays at or below 60 (configurable `BannableFpsThreshold`) for the configured time (default 4 s). Running Gorilla Tag at 60 FPS or below is bannable. A weak or overheating headset can still trigger this. |
 | Zero FPS | Likely | Packets keep arriving while reporting 0 FPS for at least 2 s. The vanilla game cannot do this, so it points to a spoofed or broken serializer. |
 | Modded packet | Likely | Bits the vanilla game never sets are set in the rig packet: unused flag bits, impossible turn settings, or unused player-stats bits. Stays on for 30 s. A future game update could start using these bits. |
 | Game report | Likely | The game's own anti-cheat (`MonkeAgent`) reported this player. You see these only when your client makes the report itself, for example as master client. |
-| Low FPS | Suspicious | Reported FPS stays below the threshold (default 45) for the configured time (default 4 s). Lag switches and FPS limiters cause this, and so do weak or overheating headsets. |
+| Low FPS | Suspicious | Reported FPS stays below the threshold (default 72) for the configured time (default 4 s). Lag switches and FPS limiters cause this, and so do weak or overheating headsets. |
 | FPS mismatch | Suspicious | For 5 s or more, the per-packet FPS and the averaged FPS statistic disagree by more than 60. This suggests one of the two values is faked. |
 | Teleport | Suspicious | At least 2 position jumps within 30 s that are longer than 6 m (scaled) and come without the game's teleport or portal marker. Severe packet loss can cause false positives. |
 | Speed | Suspicious | Synced velocity above 25 m/s (scaled) for 3 or more packets in a row. Ropes, hoverboards, moving surfaces, and being carried don't count. |
@@ -70,7 +71,7 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first launch. The tablet changes most of these settings in game. They cover:
 
 - **Nametags**: on/off, platform, FPS and flags shown, maximum distance, scale.
-- **Detection**: low-FPS threshold and duration, and the mod-properties check.
+- **Detection**: low-FPS threshold (default 72; also on the tablet's Settings page in steps of 4), bannable-FPS threshold (default 60), how long FPS must stay low, and the mod-properties check. Configs from 1.0.0 that still have the old default of 45 move to 72 automatically.
 - **Environment**: forced time slot and forced weather. These are remembered between sessions.
 - **Tablet**: tablet scale and haptics.
 
