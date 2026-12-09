@@ -1,6 +1,8 @@
 # Twisty
 
-A client-side player checker for Gorilla Tag (BepInEx 5). It shows nametags above every player, flags signs of cheating, and adds a hand tablet in a translucent red "liquid glass" style. The tablet also lets you force the time of day and the weather, for you only.
+A client-side player checker for Gorilla Tag (BepInEx 5). It shows nametags above every player, flags signs of cheating, and adds a hand tablet in a translucent red "liquid glass" style. The tablet also lets you force the time of day and the weather (for you only), hop to another lobby or disconnect, and control your music.
+
+Website: **[twisty.sea-tf.win](https://twisty.sea-tf.win)**
 
 Twisty only reads data unless you act. It sends no RPCs and no custom properties, and it adds no colliders to the world. These things do reach the network:
 
@@ -127,7 +129,7 @@ If ffmpeg cannot start, the log still records, and the desktop window's Record t
 ## Install
 
 1. Install [BepInEx 5.4.x (x64)](https://github.com/BepInEx/BepInEx/releases) into your Gorilla Tag folder, then run the game once.
-2. Download `Twisty-vX.Y.Z.dll` from [Releases](https://github.com/hoovi1234/Twisty/releases) and copy it into `Gorilla Tag/BepInEx/plugins/`. When updating, delete the older `Twisty*.dll` first, so only one copy is loaded.
+2. Download `Twisty-vX.Y.Z.dll` from [Releases](https://github.com/hoovi1234/Twisty/releases) or [the website](https://twisty.sea-tf.win/download) and copy it into `Gorilla Tag/BepInEx/plugins/`. When updating, delete the older `Twisty*.dll` first, so only one copy is loaded.
 3. Start the game.
 
 ## Configuration
