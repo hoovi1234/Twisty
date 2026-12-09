@@ -478,7 +478,8 @@ public static class GlassTheme
     internal static string ToHex(Color c)
     {
         Color32 c32 = c;
-        return "#" + c32.r.ToString("X2") + c32.g.ToString("X2") + c32.b.ToString("X2");
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        return "#" + c32.r.ToString("X2", inv) + c32.g.ToString("X2", inv) + c32.b.ToString("X2", inv);
     }
 
     private static Color Normalise(Color c)

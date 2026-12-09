@@ -1,0 +1,27 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Twisty is a client-side BepInEx 5 mod for Gorilla Tag (Unity, `net472`, C# `latest`, nullable enabled).
+
+## Build
+
+- `dotnet build -c Release`. Game assemblies are referenced from `$(GamePath)/Gorilla Tag_Data/Managed` (default: the Steam path on Linux/Windows, override with `-p:GamePath=...`). `Assembly-CSharp` is publicized, so private game members are accessible directly.
+- Every build copies the DLL to `Build/Twisty.dll` **and installs it into the game's `BepInEx/plugins/Twisty/`** when that folder exists.
+- There are no tests and the game can't be run from here. .NET analyzers and code style are enforced at build time (`.editorconfig`; a few CA rules are off on purpose), so a warning-free build is the only automated check. Say so when reporting changes.
+- No decompiler is installed. To check a game API, read type/member metadata from `obj/Release/net472/publicized/Assembly-CSharp.dll` with a small `System.Reflection.Metadata` tool in the scratchpad; don't install tools.
+
+## Conventions
+
+- Everything runs on the main thread. Per-frame and refresh code must not allocate: use cached values, `TMP SetText("{0}", n)`, and only rewrite text or colour when the value changed (pages and nametags compare cached state; `PlayerInfo.Version` bumps on change).
+- Wrap Unity callbacks in try/catch and report with `Log.Once(key, ex)` so a broken callback never spams the log.
+- UI sizes are metres in parent-local space, faces look toward -Z, and label `fontSize` is cm of cap height (see `UIKit` remarks). Nothing in the mod adds colliders; buttons hit-test in code.
+- Draw order comes from render queues, not depth: create panels with `UIKit.Panel` / `GlassButton.Create` under their parent so nesting depth is counted, and change them with `UIKit.SetPanelTone` / `SetPanelSize`, never `sharedMaterial`.
+- Theme colours: use `GlassTheme` tones and `Text` / `TextDim`; accent-derived colours update live through `GlassTheme.ApplyAccent`. Danger / Ok / Warn and the FPS colours are status colours and must not follow the accent.
+- New detection: add a `Suspicion` bit and update `SuspicionInfo` (`All`, `Count`, `SeverityOf`, `Label`, `Describe`), the Inspect page's `DisplayOrder`, and the README flag table. A detection is a signal, not proof; keep thresholds conservative.
+- Report and mute go through the game's own scoreboard code (`Players/Moderation.cs`); don't send custom RPCs or Photon properties. The README states exactly what reaches the network; keep it accurate.
+
+## Releases
+
+- Commit directly to `main`.
+- Bump `Constants.Version` in `PluginInfo.cs`, update the README, commit as `vX.Y.Z: <summary>`, tag `vX.Y.Z`, push, then `gh release create vX.Y.Z Build/Twisty.dll` with notes in the format of earlier releases (changes, install steps, SHA-256 of `Twisty.dll`).

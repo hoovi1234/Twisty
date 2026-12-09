@@ -110,3 +110,7 @@ dotnet build -c Release -p:GamePath="/path/to/Gorilla Tag"
 ```
 
 The built DLL is copied to `Build/Twisty.dll`. If `BepInEx/plugins` exists under `GamePath`, the DLL is also installed there.
+
+## License
+
+[MIT](LICENSE). Twisty started from [GorillaTagModTemplate](https://github.com/sirkingbinx/GorillaTagModTemplate) (also MIT).

@@ -1318,7 +1318,7 @@ internal sealed class ThemePage : TabletPage
         float rowTop = capY - 0.005f - swatchH * 0.5f - 0.001f;
         for (int i = 0; i < Presets.Length; i++)
         {
-            GlassTheme.TryParseHex(Presets[i], out Color c);
+            _ = GlassTheme.TryParseHex(Presets[i], out Color c);   // constant, always valid
             _presetColors[i] = c;
             int col = i % Columns;
             int row = i / Columns;
