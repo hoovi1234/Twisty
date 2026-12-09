@@ -79,6 +79,8 @@ internal static class TabletLayout
     private static TextOverflowModes _clipMode = TextOverflowModes.Truncate;
 
     /// <summary>Ellipsis when the font (or its fallbacks) has U+2026, otherwise plain truncation. Cached per font.</summary>
+    internal static TextOverflowModes ClipModeFor(TextMeshPro t) => ClipMode(t);
+
     private static TextOverflowModes ClipMode(TextMeshPro t)
     {
         TMP_FontAsset? font = t.font;
@@ -117,9 +119,7 @@ internal static class TabletLayout
     {
         if (r == null)
             return;
-        Material m = GlassTheme.Solid(c);
-        if (r.sharedMaterial != m)
-            r.sharedMaterial = m;
+        GlassTheme.TintDot(r, c);
     }
 
     public static void SetColor(TextMeshPro t, Color c)
@@ -147,9 +147,9 @@ internal static class TabletLayout
     {
         if (fps < 0)
             return GlassTheme.TextDim;
-        if (fps >= 72)
+        if (fps >= GlassTheme.FpsAmberBelow)
             return GlassTheme.Good;
-        return fps >= 45 ? GlassTheme.Warn : GlassTheme.Bad;
+        return fps >= GlassTheme.FpsRedBelow ? GlassTheme.Warn : GlassTheme.Bad;
     }
 
     public static Color SeverityColor(Severity s) => s switch
@@ -284,6 +284,9 @@ internal sealed class PlayersPage : TabletPage
 
         public PlayerInfo? Bound { get; private set; }
         private int _version = int.MinValue;
+        private string? _nameShown;
+        private string? _platformShown;
+        private int _fpsShown = int.MinValue;
         private bool _selected;
         private Color _swatchColor = new(-1f, -1f, -1f, -1f);
         private Severity _severity = (Severity)(-1);
@@ -301,7 +304,7 @@ internal sealed class PlayersPage : TabletPage
             float r = w * 0.5f;
             const float swatchD = 0.009f;
             const float badgeD = 0.006f;
-            const float fpsW = 0.020f;
+            const float fpsW = 0.024f;
             const float inset = 0.006f;
 
             var swatch = UIKit.Dot(t, "Swatch", new Vector3(l + inset + swatchD * 0.5f, 0f, TabletLayout.ZContent), swatchD, Color.white);
@@ -316,7 +319,7 @@ internal sealed class PlayersPage : TabletPage
             float nameW = fpsLeft - 0.004f - nameLeft;
 
             _name = TabletLayout.Text(t, "Name", nameLeft, h * 0.17f, nameW, h * 0.45f, 0.62f, TextAlignmentOptions.Left, GlassTheme.Text);
-            _platform = TabletLayout.Text(t, "Platform", nameLeft, -h * 0.26f, nameW, h * 0.34f, 0.38f, TextAlignmentOptions.Left, GlassTheme.TextDim);
+            _platform = TabletLayout.Text(t, "Platform", nameLeft, -h * 0.26f, nameW, h * 0.34f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim);
             _fps = TabletLayout.Text(t, "Fps", fpsLeft, 0f, fpsW, h * 0.8f, 0.8f, TextAlignmentOptions.Right, GlassTheme.TextDim);
 
             _go.SetActive(false);
@@ -333,16 +336,37 @@ internal sealed class PlayersPage : TabletPage
 
             TabletLayout.SetActive(_go, true);
             bool rebind = force || !ReferenceEquals(info, Bound);
+            if (rebind)
+            {
+                _nameShown = null;
+                _platformShown = null;
+                _fpsShown = int.MinValue;
+            }
             Bound = info;
 
             if (rebind || info.Version != _version)
             {
                 _version = info.Version;
-                _name.SetText(info.DisplayName.Length > 0 ? info.DisplayName : "...");
-                _platform.SetText(info.Platform.Short);
+                // Version also bumps for values this row does not show; only rewrite text that really changed.
+                string name = info.DisplayName.Length > 0 ? info.DisplayName : "...";
+                if (!string.Equals(name, _nameShown, StringComparison.Ordinal))
+                {
+                    _nameShown = name;
+                    _name.SetText(name);
+                }
+                string platform = info.Platform.Short;
+                if (!string.Equals(platform, _platformShown, StringComparison.Ordinal))
+                {
+                    _platformShown = platform;
+                    _platform.SetText(platform);
+                }
 
                 int fps = info.HasPacket ? info.Fps : -1;
-                TabletLayout.SetInt(_fps, fps);
+                if (fps != _fpsShown)
+                {
+                    _fpsShown = fps;
+                    TabletLayout.SetInt(_fps, fps);
+                }
                 TabletLayout.SetColor(_fps, TabletLayout.FpsColor(fps));
 
                 Color c = TabletLayout.Opaque(info.PlayerColor);
@@ -380,7 +404,7 @@ internal sealed class PlayersPage : TabletPage
 /// <summary>Details of <see cref="PlayerTracker.Selected"/>: identity, platform, frame stats and active flags.</summary>
 internal sealed class InspectPage : TabletPage
 {
-    private const int FlagLines = 5;
+    private const int FlagLines = 4;
 
     /// <summary>Flags in display order: most severe first.</summary>
     private static readonly Suspicion[] DisplayOrder =
@@ -446,7 +470,7 @@ internal sealed class InspectPage : TabletPage
 
         float masterRight = clearX - btnW * 0.5f - 0.005f;
         const float masterW = 0.036f;
-        _master = TabletLayout.Text(f, "Master", masterRight - masterW, nameY, masterW, 0.010f, 0.45f,
+        _master = TabletLayout.Text(f, "Master", masterRight - masterW, nameY, masterW, 0.010f, 0.5f,
             TextAlignmentOptions.Right, GlassTheme.Info, "MASTER");
         float nameLeft = L + 0.017f;
         _name = TabletLayout.Text(f, "Name", nameLeft, nameY, masterRight - masterW - 0.004f - nameLeft, nameH, 0.95f,
@@ -455,7 +479,7 @@ internal sealed class InspectPage : TabletPage
         // Stat cells.
         const float cellH = 0.026f;
         float cellY = nameY - nameH * 0.5f - G - cellH * 0.5f;
-        const float platW = 0.072f;
+        const float platW = 0.090f;
         float statW = (TabletLayout.InnerWidth - platW - G * 4f) / 4f;
         float x = L;
         _platform = StatCell(f, "Platform", "PLATFORM", x, cellY, platW, cellH);
@@ -471,21 +495,21 @@ internal sealed class InspectPage : TabletPage
         // Platform source.
         float sourceY = cellY - cellH * 0.5f - 0.007f;
         const float captionW = 0.05f;
-        TabletLayout.Text(f, "SourceCaption", L, sourceY, captionW, 0.008f, 0.38f, TextAlignmentOptions.Left,
+        TabletLayout.Text(f, "SourceCaption", L, sourceY, captionW, 0.008f, 0.5f, TextAlignmentOptions.Left,
             GlassTheme.TextDim, "DETECTED VIA");
         _source = TabletLayout.Text(f, "Source", L + captionW + 0.002f, sourceY, TabletLayout.InnerWidth - captionW - 0.002f,
-            0.008f, 0.42f, TextAlignmentOptions.Left, GlassTheme.Text);
+            0.008f, 0.5f, TextAlignmentOptions.Left, GlassTheme.Text);
 
         // Severity summary.
         float sevY = sourceY - 0.012f;
         _severity = TabletLayout.Text(f, "Severity", L, sevY, 0.09f, 0.010f, 0.58f, TextAlignmentOptions.Left, GlassTheme.Good);
-        _score = TabletLayout.Text(f, "Score", L + 0.092f, sevY, 0.06f, 0.010f, 0.45f, TextAlignmentOptions.Left, GlassTheme.TextDim);
-        _flagCount = TabletLayout.Text(f, "FlagCount", R - 0.08f, sevY, 0.08f, 0.010f, 0.45f, TextAlignmentOptions.Right, GlassTheme.TextDim);
+        _score = TabletLayout.Text(f, "Score", L + 0.092f, sevY, 0.06f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim);
+        _flagCount = TabletLayout.Text(f, "FlagCount", R - 0.08f, sevY, 0.08f, 0.010f, 0.5f, TextAlignmentOptions.Right, GlassTheme.TextDim);
 
         // Flag lines.
         float lineTop = sevY - 0.010f;
         float pitch = (lineTop - TabletLayout.ContentBottom - 0.002f) / FlagLines;
-        const float lineNameW = 0.060f;
+        const float lineNameW = 0.066f;
         for (int i = 0; i < FlagLines; i++)
         {
             float ly = lineTop - pitch * (i + 0.5f);
@@ -495,9 +519,9 @@ internal sealed class InspectPage : TabletPage
             Transform lt = go.transform;
             var dot = UIKit.Dot(lt, "Dot", new Vector3(L + 0.0035f, ly, TabletLayout.ZContent), 0.005f, GlassTheme.Warn);
             _lineDot[i] = TabletLayout.DotRenderer(dot);
-            _lineName[i] = TabletLayout.Text(lt, "Name", L + 0.009f, ly, lineNameW, pitch, 0.45f, TextAlignmentOptions.Left, GlassTheme.Warn);
+            _lineName[i] = TabletLayout.Text(lt, "Name", L + 0.009f, ly, lineNameW, pitch, 0.55f, TextAlignmentOptions.Left, GlassTheme.Warn);
             _lineReason[i] = TabletLayout.Text(lt, "Reason", L + 0.009f + lineNameW + 0.003f, ly,
-                TabletLayout.InnerWidth - 0.012f - lineNameW, pitch, 0.45f, TextAlignmentOptions.Left, GlassTheme.Text);
+                TabletLayout.InnerWidth - 0.012f - lineNameW, pitch, 0.55f, TextAlignmentOptions.Left, GlassTheme.Text);
         }
 
         // ---- empty state ----
@@ -519,7 +543,7 @@ internal sealed class InspectPage : TabletPage
             GlassTone.Raised, 0.006f);
         Transform t = cell.transform;
         // Children are relative to the cell centre; keep them just in front of it.
-        TabletLayout.Text(t, "Caption", -w * 0.5f + 0.004f, h * 0.5f - 0.0065f, w - 0.008f, 0.007f, 0.36f,
+        TabletLayout.Text(t, "Caption", -w * 0.5f + 0.004f, h * 0.5f - 0.0065f, w - 0.008f, 0.007f, 0.5f,
             TextAlignmentOptions.Left, GlassTheme.TextDim, caption);
         return TabletLayout.Text(t, "Value", -w * 0.5f + 0.004f, -0.0035f, w - 0.008f, 0.013f, 0.78f,
             TextAlignmentOptions.Left, GlassTheme.Text);
@@ -668,7 +692,7 @@ internal sealed class WorldPage : TabletPage
 
         // TIME OF DAY
         float capY = TabletLayout.ContentTop - 0.005f;
-        TabletLayout.Text(RootT, "TimeCaption", L, capY, 0.12f, 0.008f, 0.42f, TextAlignmentOptions.Left, GlassTheme.TextDim, "TIME OF DAY");
+        TabletLayout.Text(RootT, "TimeCaption", L, capY, 0.12f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "TIME OF DAY");
         float timeY = capY - 0.005f - rowH * 0.5f - 0.002f;
         TabletLayout.Button(RootT, "Prev", "<", L + arrowW * 0.5f, timeY, arrowW, rowH, () => StepTime(-1), 0.9f);
         TabletLayout.Button(RootT, "Next", ">", groupRight - arrowW * 0.5f, timeY, arrowW, rowH, () => StepTime(+1), 0.9f);
@@ -682,7 +706,7 @@ internal sealed class WorldPage : TabletPage
 
         // WEATHER
         float wCapY = timeY - rowH * 0.5f - 0.009f;
-        TabletLayout.Text(RootT, "WeatherCaption", L, wCapY, 0.12f, 0.008f, 0.42f, TextAlignmentOptions.Left, GlassTheme.TextDim, "WEATHER");
+        TabletLayout.Text(RootT, "WeatherCaption", L, wCapY, 0.12f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "WEATHER");
         float weatherY = wCapY - 0.005f - rowH * 0.5f - 0.002f;
         const float segGap = 0.002f;
         float segW = (groupRight - L - segGap) * 0.5f;
@@ -697,9 +721,9 @@ internal sealed class WorldPage : TabletPage
             new Vector2(TabletLayout.InnerWidth, stripH), GlassTone.Dark, 0.008f);
         Transform s = strip.transform;
         float half = TabletLayout.InnerWidth * 0.5f;
-        TabletLayout.Text(s, "NowCaption", -half + 0.008f, 0f, 0.028f, 0.008f, 0.4f, TextAlignmentOptions.Left, GlassTheme.TextDim, "NOW");
+        TabletLayout.Text(s, "NowCaption", -half + 0.008f, 0f, 0.028f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "NOW");
         _nowTime = TabletLayout.Text(s, "NowTime", -half + 0.038f, 0f, 0.095f, stripH, 0.65f, TextAlignmentOptions.Left, GlassTheme.Text);
-        TabletLayout.Text(s, "SkyCaption", 0.004f, 0f, 0.028f, 0.008f, 0.4f, TextAlignmentOptions.Left, GlassTheme.TextDim, "SKY");
+        TabletLayout.Text(s, "SkyCaption", 0.004f, 0f, 0.028f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "SKY");
         _nowWeather = TabletLayout.Text(s, "NowWeather", 0.034f, 0f, half - 0.042f, stripH, 0.65f, TextAlignmentOptions.Left, GlassTheme.Text);
     }
 
@@ -804,7 +828,7 @@ internal sealed class WorldPage : TabletPage
 internal sealed class SettingsPage : TabletPage
 {
     private const int FpsMin = 20, FpsMax = 90, FpsStep = 5;
-    private const float SizeMin = 0.7f, SizeMax = 1.5f, SizeStep = 0.1f;
+    private const float SizeMin = 0.8f, SizeMax = 1.5f, SizeStep = 0.1f;
 
     private readonly Toggle[] _toggles;
     private readonly TextMeshPro _fpsValue;
@@ -853,7 +877,7 @@ internal sealed class SettingsPage : TabletPage
         _sizeValue = Stepper(RootT, "Size", "TABLET SIZE", L + halfW + 0.010f, capY, stepY, halfW, btnH, () => StepSize(-1), () => StepSize(+1));
 
         // Controls hint.
-        TabletLayout.Text(RootT, "Hint", L, TabletLayout.ContentBottom + 0.006f, TabletLayout.InnerWidth, 0.008f, 0.4f,
+        TabletLayout.Text(RootT, "Hint", L, TabletLayout.ContentBottom + 0.006f, TabletLayout.InnerWidth, 0.010f, 0.5f,
             TextAlignmentOptions.Center, GlassTheme.TextDim, "Y / B: open or close tablet     |     laser + trigger: select player");
     }
 
@@ -862,7 +886,7 @@ internal sealed class SettingsPage : TabletPage
     {
         const float btnW = 0.026f;
         const float g = TabletLayout.Gap;
-        TabletLayout.Text(parent, name + "Caption", left, capY, w, 0.008f, 0.42f, TextAlignmentOptions.Left, GlassTheme.TextDim, caption);
+        TabletLayout.Text(parent, name + "Caption", left, capY, w, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, caption);
         TabletLayout.Button(parent, name + "Minus", "-", left + btnW * 0.5f, y, btnW, h, minus, 1.0f);
         TabletLayout.Button(parent, name + "Plus", "+", left + w - btnW * 0.5f, y, btnW, h, plus, 1.0f);
         float valueW = w - 2f * (btnW + g);

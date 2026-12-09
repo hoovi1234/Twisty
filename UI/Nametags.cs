@@ -29,6 +29,9 @@ public sealed class NametagManager : MonoBehaviour
     private PlayerInfo? _highlighted;
     private int _frame;
 
+    private const int MaxBuildsPerFrame = 2;   // nametag construction (3 TMP + 2 panels) is spread over frames
+    private const int PrewarmTags = 10;        // pooled up front, one per frame, so room entry finds tags ready
+
     /// <summary>Highlights one player's tag (Accent tone, slightly bigger), e.g. the laser's hover target. Null clears.</summary>
     public void SetHighlighted(PlayerInfo? info) => _highlighted = info;
 
@@ -99,7 +102,8 @@ public sealed class NametagManager : MonoBehaviour
         Vector3 camPos = cam.transform.position;
         int mask = (Get(Settings.NametagShowPlatform, true) ? MaskPlatform : 0)
                  | (Get(Settings.NametagShowFps, true) ? MaskFps : 0)
-                 | (Get(Settings.NametagShowFlags, true) ? MaskFlags : 0);
+                 | (Get(Settings.NametagShowFlags, true) ? MaskFlags : 0)
+                 | (GlassTheme.FpsRedBelow << 8);   // threshold changes recolour the FPS text
         float maxDist = Mathf.Max(1f, Get(Settings.NametagMaxDistance, 40f));
         float userScale = Mathf.Clamp(Get(Settings.NametagScale, 1f), 0.1f, 10f);
         PlayerInfo? selected = tracker.Selected;
@@ -107,6 +111,7 @@ public sealed class NametagManager : MonoBehaviour
 
         // Mark: bind a tag to every tracked remote player.
         _frame++;
+        int built = 0;
         IReadOnlyList<PlayerInfo> players = tracker.Players;
         for (int i = 0; i < players.Count; i++)
         {
@@ -114,9 +119,20 @@ public sealed class NametagManager : MonoBehaviour
             if (info == null)
                 continue;
             if (!_tags.TryGetValue(info, out Nametag? tag))
+            {
+                if (_pool.Count == 0)
+                {
+                    if (built >= MaxBuildsPerFrame)
+                        continue;   // gets a tag on a later frame
+                    built++;
+                }
                 tag = Acquire(info);
+            }
             tag.SeenFrame = _frame;
         }
+
+        if (built == 0 && _pool.Count + _active.Count < PrewarmTags)
+            _pool.Push(new Nametag(EnsureContainer()));
 
         // Sweep + update.
         for (int i = _active.Count - 1; i >= 0; i--)
@@ -142,7 +158,7 @@ public sealed class NametagManager : MonoBehaviour
         }
     }
 
-    private Nametag Acquire(PlayerInfo info)
+    private Transform EnsureContainer()
     {
         if (_container == null)
         {
@@ -153,8 +169,12 @@ public sealed class NametagManager : MonoBehaviour
             _container.localRotation = Quaternion.identity;
             _container.localScale = Vector3.one;
         }
+        return _container;
+    }
 
-        Nametag tag = _pool.Count > 0 ? _pool.Pop() : new Nametag(_container);
+    private Nametag Acquire(PlayerInfo info)
+    {
+        Nametag tag = _pool.Count > 0 ? _pool.Pop() : new Nametag(EnsureContainer());
         tag.Bind(info);
         _tags[info] = tag;
         _active.Add(tag);
@@ -205,16 +225,14 @@ public sealed class NametagManager : MonoBehaviour
         // Placement.
         private const float HeadOffset = 0.42f;      // above rig.head.rigTarget, × rig.scaleFactor
         private const float NearDistance = 3f;       // natural size up to here
-        private const float MaxGrowth = 2.6f;        // grows with distance up to this factor (stays readable far away)
+        private const float MaxGrowth = 5.5f;        // grows with distance (to ~16 m) so name/platform/FPS stay readable at 10-15 m
         private const float HighlightScale = 1.12f;
         private const float RefreshInterval = 0.2f;  // ≤ 5 Hz text/layout rebuilds
-
-        private const int FpsGood = 72;
-        private const int FpsOk = 45;
 
         private static readonly string FpsGoodOpen = "<color=#" + ColorUtility.ToHtmlStringRGB(GlassTheme.Good) + ">";
         private static readonly string FpsWarnOpen = "<color=#" + ColorUtility.ToHtmlStringRGB(GlassTheme.Warn) + ">";
         private static readonly string FpsBadOpen = "<color=#" + ColorUtility.ToHtmlStringRGB(GlassTheme.Bad) + ">";
+        private const float BoxSlack = 0.004f;
         private const string FpsClose = " FPS</color>";
         private const string FpsUnknown = "-- FPS";
 
@@ -243,6 +261,13 @@ public sealed class NametagManager : MonoBehaviour
         private string? _lastName;
         private int _badgeCount = -1;
         private float _height = HeightTwoLines;
+        private string? _lastPlatform;
+        private int _lastFps = int.MinValue;
+        private int _lastFpsClass = -1;
+        private Severity _lastLevel = (Severity)(-1);
+        private float _nameW = -1f;
+        private float _detailW = -1f;
+        private float _boxW = -1f;
 
         internal Nametag(Transform container)
         {
@@ -257,15 +282,18 @@ public sealed class NametagManager : MonoBehaviour
 
             _dot = UIKit.Dot(pillT, "Swatch", Vector3.zero, DotSize, Color.white);
 
-            Vector2 nameBox = new(TextBoxWidth, 0.032f);
+            // Boxes are at least 0.024 m per unit of font size tall: Ellipsis/Truncate also clip vertically.
+            Vector2 nameBox = new(TextBoxWidth, 0.05f);
             _name = UIKit.Label(pillT, "Name", Vector3.zero, nameBox, 2.0f, TextAlignmentOptions.Left, GlassTheme.Text);
             _name.fontStyle = FontStyles.Bold;
             _name.richText = false;   // names come from the network
+            _name.overflowMode = TabletLayout.ClipModeFor(_name);
             _name.rectTransform.pivot = new Vector2(0f, 0.5f);
 
-            Vector2 detailBox = new(TextBoxWidth, 0.022f);
-            _detail = UIKit.Label(pillT, "Detail", Vector3.zero, detailBox, 1.3f, TextAlignmentOptions.Left, GlassTheme.TextDim);
+            Vector2 detailBox = new(TextBoxWidth, 0.042f);
+            _detail = UIKit.Label(pillT, "Detail", Vector3.zero, detailBox, 1.7f, TextAlignmentOptions.Left, GlassTheme.TextDim);
             _detail.richText = true;  // only our own colour tags + constant platform labels
+            _detail.overflowMode = TabletLayout.ClipModeFor(_detail);
             _detail.rectTransform.pivot = new Vector2(0f, 0.5f);
 
             _badge = UIKit.Panel(pillT, "Badge", Vector3.zero, new Vector2(0.046f, BadgeHeight), GlassTone.Danger, BadgeHeight * 0.5f);
@@ -288,6 +316,12 @@ public sealed class NametagManager : MonoBehaviour
             _nextRefresh = 0f;
             _lastName = null;
             _badgeCount = -1;
+            _lastPlatform = null;
+            _lastFps = int.MinValue;
+            _lastFpsClass = -1;
+            _lastLevel = (Severity)(-1);
+            _nameW = -1f;
+            _detailW = -1f;
             _color = new Color(-1f, -1f, -1f, -1f);
             _highlighted = false;
             _visible = false;
@@ -336,7 +370,9 @@ public sealed class NametagManager : MonoBehaviour
 
             Vector3 toTag = pos - camPos;
             float dist = toTag.magnitude;
-            if (dist > maxDist || dist < 0.05f)
+            // Hysteresis: a tag hovering at the distance limit must not flip its hierarchy active state every frame.
+            float limit = _visible ? maxDist : maxDist - Mathf.Min(1f, maxDist * 0.1f);
+            if (dist > limit || dist < 0.05f)
             {
                 SetVisible(false);
                 return;
@@ -371,7 +407,10 @@ public sealed class NametagManager : MonoBehaviour
 
         private void Refresh(PlayerInfo info, int mask, StringBuilder sb)
         {
+            // Version also bumps for ping / average / minimum FPS and flag-reason text, none of which the tag shows,
+            // so every step below compares what is actually displayed and only touches TMP / layout on a real change.
             _version = info.Version;
+            bool layoutDirty = mask != _mask;
             _mask = mask;
 
             bool showPlatform = (mask & MaskPlatform) != 0;
@@ -380,10 +419,12 @@ public sealed class NametagManager : MonoBehaviour
 
             // Name.
             string displayName = string.IsNullOrEmpty(info.DisplayName) ? "?" : info.DisplayName;
-            if (!ReferenceEquals(displayName, _lastName))
+            if (!string.Equals(displayName, _lastName, StringComparison.Ordinal))
             {
                 _lastName = displayName;
                 _name.text = displayName;
+                _nameW = -1f;
+                layoutDirty = true;
             }
 
             // Swatch colour.
@@ -401,17 +442,31 @@ public sealed class NametagManager : MonoBehaviour
             {
                 _detailShown = detail;
                 _detail.gameObject.SetActive(detail);
+                layoutDirty = true;
             }
             if (detail)
             {
-                sb.Clear();
-                if (showPlatform)
-                    sb.Append(info.Platform.Short);
-                if (showPlatform && showFps)
-                    sb.Append(GlassTheme.Separator);
-                if (showFps)
-                    AppendFps(sb, info);
-                _detail.SetText(sb);
+                string? platform = showPlatform ? info.Platform.Short : null;
+                int fps = showFps ? DisplayFps(info) : int.MinValue;
+                int fpsClass = showFps ? FpsClass(fps) : -1;
+                if (layoutDirty || fps != _lastFps || fpsClass != _lastFpsClass
+                    || !string.Equals(platform, _lastPlatform, StringComparison.Ordinal))
+                {
+                    _lastPlatform = platform;
+                    _lastFps = fps;
+                    _lastFpsClass = fpsClass;
+
+                    sb.Clear();
+                    if (platform != null)
+                        sb.Append(platform);
+                    if (showPlatform && showFps)
+                        sb.Append(GlassTheme.Separator);
+                    if (showFps)
+                        AppendFps(sb, fps, fpsClass);
+                    _detail.SetText(sb);
+                    _detailW = -1f;
+                    layoutDirty = true;
+                }
             }
 
             // Badge: "!3" coloured by severity.
@@ -421,6 +476,7 @@ public sealed class NametagManager : MonoBehaviour
             {
                 _badgeShown = badge;
                 _badge.SetActive(badge);
+                layoutDirty = true;
             }
             if (badge)
             {
@@ -428,34 +484,67 @@ public sealed class NametagManager : MonoBehaviour
                 {
                     _badgeCount = count;
                     _badgeText.SetText("!{0}", count);
+                    layoutDirty = true;
                 }
-                _badgePanel.SetTone(info.Level switch
+            }
+
+            if (info.Level != _lastLevel)
+            {
+                _lastLevel = info.Level;
+                _severityTone = info.Level switch
+                {
+                    Severity.Likely => GlassTone.Danger,
+                    Severity.Suspicious => GlassTone.Warn,
+                    _ => GlassTone.Base,
+                };
+                ApplyPillTone();
+                if (badge)
+                {
+                    _badgePanel.SetTone(info.Level switch
+                    {
+                        Severity.Likely => GlassTone.Danger,
+                        Severity.Suspicious => GlassTone.Warn,
+                        _ => GlassTone.Dark,
+                    });
+                }
+            }
+            else if (badge)
+            {
+                // Badge may have just been (re)shown with an unchanged level.
+                GlassTone want = info.Level switch
                 {
                     Severity.Likely => GlassTone.Danger,
                     Severity.Suspicious => GlassTone.Warn,
                     _ => GlassTone.Dark,
-                });
+                };
+                _badgePanel.SetTone(want);   // no-op when unchanged
             }
 
-            _severityTone = info.Level switch
-            {
-                Severity.Likely => GlassTone.Danger,
-                Severity.Suspicious => GlassTone.Warn,
-                _ => GlassTone.Base,
-            };
-            ApplyPillTone();
-
-            Layout(detail, badge, count);
+            if (layoutDirty)
+                Layout(detail, badge, count);
         }
 
         private void ApplyPillTone() => _pill.SetTone(_highlighted ? GlassTone.Accent : _severityTone);
 
         private void Layout(bool detail, bool badge, int count)
         {
+            // Preferred widths are a full TMP layout pass each: recompute only after the text changed.
             float textScale = _name.rectTransform.localScale.x;
-            float nameW = _name.GetPreferredValues().x * textScale;
-            float detailW = detail ? _detail.GetPreferredValues().x * _detail.rectTransform.localScale.x : 0f;
+            if (_nameW < 0f)
+                _nameW = _name.GetPreferredValues().x * textScale;
+            if (detail && _detailW < 0f)
+                _detailW = _detail.GetPreferredValues().x * _detail.rectTransform.localScale.x;
+            float nameW = _nameW;
+            float detailW = detail ? _detailW : 0f;
             float textW = Mathf.Clamp(Mathf.Max(nameW, detailW), MinTextWidth, MaxTextWidth);
+
+            // Clip long text to the pill (ellipsis) instead of letting it run under the badge.
+            if (!Mathf.Approximately(textW, _boxW))
+            {
+                _boxW = textW;
+                SetBoxWidth(_name, textW + BoxSlack);
+                SetBoxWidth(_detail, textW + BoxSlack);
+            }
 
             float height = detail ? HeightTwoLines : HeightOneLine;
             float badgeW = count >= 10 ? 0.058f : 0.046f;
@@ -480,16 +569,31 @@ public sealed class NametagManager : MonoBehaviour
             }
         }
 
-        private static void AppendFps(StringBuilder sb, PlayerInfo info)
+        private static void SetBoxWidth(TextMeshPro t, float meters)
         {
-            int fps = info.HasPacket && info.Fps >= 0 ? info.Fps : info.AvgFps;
-            if (fps < 0)
+            RectTransform rt = t.rectTransform;
+            float s = rt.localScale.x;
+            if (s <= 0f)
+                return;
+            Vector2 size = rt.sizeDelta;
+            size.x = meters / s;
+            rt.sizeDelta = size;
+        }
+
+        private static int DisplayFps(PlayerInfo info) => info.HasPacket && info.Fps >= 0 ? info.Fps : info.AvgFps;
+
+        /// <summary>0 unknown, 1 good, 2 warn, 3 bad (thresholds follow the Low-FPS setting).</summary>
+        private static int FpsClass(int fps) => fps < 0 ? 0 : fps >= GlassTheme.FpsAmberBelow ? 1 : fps >= GlassTheme.FpsRedBelow ? 2 : 3;
+
+        private static void AppendFps(StringBuilder sb, int fps, int fpsClass)
+        {
+            if (fpsClass == 0)
             {
                 sb.Append(FpsUnknown);
                 return;
             }
 
-            sb.Append(fps >= FpsGood ? FpsGoodOpen : fps >= FpsOk ? FpsWarnOpen : FpsBadOpen);
+            sb.Append(fpsClass == 1 ? FpsGoodOpen : fpsClass == 2 ? FpsWarnOpen : FpsBadOpen);
             AppendInt(sb, fps);
             sb.Append(FpsClose);
         }

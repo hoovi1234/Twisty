@@ -44,13 +44,25 @@ public static class GlassTheme
     public static readonly Color Bad = new(1f, 0.32f, 0.26f, 1f);
     public static readonly Color Info = new(0.56f, 0.82f, 1f, 1f);
 
+    // ------------------------------------------------------------------ FPS colour thresholds
+
+    /// <summary>FPS below this is red; follows the Low-FPS threshold setting (default 45).</summary>
+    internal static int FpsRedBelow => Mathf.Clamp(Twisty.Config.Settings.LowFpsThreshold?.Value ?? 45, 1, 1000);
+
+    /// <summary>FPS below this (and at or above <see cref="FpsRedBelow"/>) is amber; at or above is green.</summary>
+    internal static int FpsAmberBelow => Mathf.Max(FpsRedBelow + 27, 72);
+
     // ------------------------------------------------------------------ render queues
 
-    internal const int QueueGlass = 3000;     // + depth
+    // Two bands: band 0 = nametags (3000..3008), band 1 = tablet (3020..3028), so a tablet held in front of a
+    // nametag always draws over it (draw order is queue-only; nothing writes depth). The laser draws over both.
+    internal const int QueueGlass = 3000;     // + depth (+ band * QueueBandStep)
     internal const int MaxDepth = 4;
     internal const int QueueSolid = 3006;
     internal const int QueueText = 3008;
-    internal const int QueueLaser = 3010;
+    internal const int QueueBandStep = 20;
+    internal const int BandCount = 2;
+    internal const int QueueLaser = 3040;
 
     // ------------------------------------------------------------------ texture layout (9-slice)
 
@@ -78,8 +90,10 @@ public static class GlassTheme
     private static readonly int IdGuiZTest = Shader.PropertyToID("unity_GUIZTestMode");
 
     private const int ToneCount = 9;
-    private static readonly Material?[] s_panels = new Material?[ToneCount * (MaxDepth + 1)];
+    private static readonly Material?[] s_panels = new Material?[BandCount * ToneCount * (MaxDepth + 1)];
+    private static readonly Material?[] s_solidWhite = new Material?[BandCount];
     private static readonly Dictionary<int, Material> s_solids = new();
+    private static readonly MaterialPropertyBlock s_tint = new();
     private static readonly Dictionary<(int w, int h, int r), Mesh> s_nineSlices = new();
 
     private static Shader? s_shader;
@@ -92,6 +106,7 @@ public static class GlassTheme
 
     private static TMP_FontAsset? s_font;
     private static Material? s_textMaterial;
+    private static Material? s_tabletTextMaterial;
     private static bool s_ready;
     private static float s_firstTryTime = -1f;
     private static bool s_searchedAllFonts;
@@ -120,6 +135,9 @@ public static class GlassTheme
 
     /// <summary>Shared clone of the font material (queue 3008, LEqual ZTest, thin dark-red outline). Never the game's own material.</summary>
     public static Material? TextMaterial => s_textMaterial;
+
+    /// <summary>Same as <see cref="TextMaterial"/> but in the tablet render-queue band (3028).</summary>
+    internal static Material? TabletTextMaterial => s_tabletTextMaterial;
 
     /// <summary>True once <see cref="TryInit"/> has succeeded.</summary>
     internal static bool Ready => s_ready;
@@ -168,14 +186,15 @@ public static class GlassTheme
     }
 
     /// <summary>Shared glass material for a tone at nesting depth 0 (queue 3000).</summary>
-    public static Material Panel(GlassTone tone) => Panel(tone, 0);
+    public static Material Panel(GlassTone tone) => Panel(tone, 0, 0);
 
     /// <summary>Shared glass material for a tone at a nesting depth (queue 3000 + depth, depth clamped to 0..4).</summary>
-    internal static Material Panel(GlassTone tone, int depth)
+    internal static Material Panel(GlassTone tone, int depth, int band)
     {
         int t = Mathf.Clamp((int)tone, 0, ToneCount - 1);
         int d = Mathf.Clamp(depth, 0, MaxDepth);
-        int index = t * (MaxDepth + 1) + d;
+        int b = Mathf.Clamp(band, 0, BandCount - 1);
+        int index = (b * ToneCount + t) * (MaxDepth + 1) + d;
 
         Material? m = s_panels[index];
         if (m != null)
@@ -183,13 +202,39 @@ public static class GlassTheme
 
         Texture2D tex = EnsureGlassTexture();
         // Premultiplied: the baked texture already holds colour * coverage, plus additive highlights.
-        m = CreateTransparent($"Twisty_Glass_{(GlassTone)t}_{d}", BlendMode.One, BlendMode.OneMinusSrcAlpha,
-            QueueGlass + d, ToneTint((GlassTone)t), tex, false);
+        m = CreateTransparent($"Twisty_Glass_{(GlassTone)t}_{d}_b{b}", BlendMode.One, BlendMode.OneMinusSrcAlpha,
+            QueueGlass + d + b * QueueBandStep, ToneTint((GlassTone)t), tex, false);
         s_panels[index] = m;
         return m;
     }
 
-    /// <summary>Shared untextured alpha-blended material (queue 3006), cached per 8-bit colour.</summary>
+    /// <summary>
+    /// Shared white untextured alpha-blended material for dots (queue 3006 + band). Tint per renderer with
+    /// <see cref="TintDot"/> so arbitrary (network-supplied) colours never create materials.
+    /// </summary>
+    internal static Material SolidWhite(int band)
+    {
+        int b = Mathf.Clamp(band, 0, BandCount - 1);
+        Material? m = s_solidWhite[b];
+        if (m != null)
+            return m;
+        m = CreateTransparent($"Twisty_SolidWhite_b{b}", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha,
+            QueueSolid + b * QueueBandStep, Color.white, null, false);
+        s_solidWhite[b] = m;
+        return m;
+    }
+
+    /// <summary>Tints a renderer using <see cref="SolidWhite"/> through a shared property block (no material allocation).</summary>
+    internal static void TintDot(Renderer r, Color c)
+    {
+        if (r == null)
+            return;
+        s_tint.SetColor(IdBaseColor, c);
+        s_tint.SetColor(IdColor, c);
+        r.SetPropertyBlock(s_tint);
+    }
+
+    /// <summary>Shared untextured alpha-blended material (queue 3006, band 0), cached per 8-bit colour. Only for a few fixed theme colours.</summary>
     public static Material Solid(Color c)
     {
         Color32 c32 = c;
@@ -267,6 +312,12 @@ public static class GlassTheme
             s_panels[i] = null;
         }
 
+        for (int i = 0; i < s_solidWhite.Length; i++)
+        {
+            DestroySafe(s_solidWhite[i]);
+            s_solidWhite[i] = null;
+        }
+
         foreach (Material m in s_solids.Values)
             DestroySafe(m);
         s_solids.Clear();
@@ -280,6 +331,8 @@ public static class GlassTheme
         DestroySafe(s_circle);
         DestroySafe(s_glassTex);
         DestroySafe(s_textMaterial);
+        DestroySafe(s_tabletTextMaterial);
+        s_tabletTextMaterial = null;
         s_laser = null;
         s_quad = null;
         s_circle = null;
@@ -680,8 +733,14 @@ public static class GlassTheme
         if (src == null)
             throw new InvalidOperationException($"Font '{font.name}' has no material");
 
-        var m = new Material(src) { name = "Twisty_Text", hideFlags = HideFlags.HideAndDontSave };
-        m.renderQueue = QueueText;
+        s_textMaterial = CloneTextMaterial(src, "Twisty_Text", QueueText);
+        s_tabletTextMaterial = CloneTextMaterial(src, "Twisty_TabletText", QueueText + QueueBandStep);
+    }
+
+    private static Material CloneTextMaterial(Material src, string name, int queue)
+    {
+        var m = new Material(src) { name = name, hideFlags = HideFlags.HideAndDontSave };
+        m.renderQueue = queue;
         // TMP shaders read ZTest from unity_GUIZTestMode; pin it to LessEqual so walls still hide text.
         m.SetFloat(IdGuiZTest, (float)CompareFunction.LessEqual);
 
@@ -694,8 +753,9 @@ public static class GlassTheme
             ShaderUtilities.UpdateShaderRatios(m);
         }
 
-        s_textMaterial = m;
+        return m;
     }
+
 
     private static void ComputeTextMetrics(TMP_FontAsset font)
     {

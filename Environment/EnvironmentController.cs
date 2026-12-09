@@ -113,7 +113,7 @@ public static class EnvironmentController
 
     public static int TimeIndex
     {
-        get { EnsureLoaded(); return _timeIndex; }
+        get { EnsureLoaded(); return Mathf.Clamp(_timeIndex, 0, TimeSlotCount - 1); }
         set
         {
             EnsureLoaded();
@@ -636,7 +636,7 @@ public static class EnvironmentController
         if (forceTime == null || timeIndex == null || forceWeather == null || rain == null) return;
 
         _forceTime = forceTime.Value;
-        _timeIndex = Mathf.Max(0, timeIndex.Value);
+        _timeIndex = Mathf.Clamp(timeIndex.Value, 0, FallbackSlotCount - 1);
         _forceWeather = forceWeather.Value;
         _rain = rain.Value;
         _loaded = true;

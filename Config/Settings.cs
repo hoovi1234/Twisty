@@ -52,7 +52,7 @@ public static class Settings
             "Show the player's reported frame rate on nametags.");
         NametagShowFlags = cfg.Bind(NametagSection, "ShowFlags", true,
             "Show a suspicion badge on nametags when a player has detection flags.");
-        NametagMaxDistance = cfg.Bind(NametagSection, "MaxDistance", 40f,
+        NametagMaxDistance = cfg.Bind(NametagSection, "MaxDistance", 28f,
             new ConfigDescription("Hide nametags of players farther than this (metres).",
                 new AcceptableValueRange<float>(2f, 500f)));
         NametagScale = cfg.Bind(NametagSection, "Scale", 1f,
@@ -72,7 +72,7 @@ public static class Settings
             "Force a fixed time of day (client side only).");
         ForcedTimeIndex = cfg.Bind(EnvironmentSection, "ForcedTimeIndex", 4,
             new ConfigDescription("Time-of-day slot to force (4 = noon).",
-                new AcceptableValueRange<int>(0, 15)));
+                new AcceptableValueRange<int>(0, 9)));
         ForceWeather = cfg.Bind(EnvironmentSection, "ForceWeather", false,
             "Force the weather (client side only).");
         ForcedRain = cfg.Bind(EnvironmentSection, "ForcedRain", false,
@@ -80,7 +80,7 @@ public static class Settings
 
         TabletScale = cfg.Bind(TabletSection, "Scale", 1f,
             new ConfigDescription("Tablet size multiplier.",
-                new AcceptableValueRange<float>(0.5f, 2f)));
+                new AcceptableValueRange<float>(0.8f, 2f)));
         HapticsEnabled = cfg.Bind(TabletSection, "Haptics", true,
             "Controller vibration feedback for tablet presses and laser selection.");
     }

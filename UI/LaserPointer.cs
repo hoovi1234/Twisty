@@ -145,6 +145,10 @@ public sealed class LaserPointer : MonoBehaviour
 
     // ---- main loop ----------------------------------------------------------------------------------------
 
+    private const float SuspendEnterMargin = 0.08f;   // tablet-local metres around the tablet box
+    private const float SuspendExitMargin = 0.12f;    // hysteresis so the beam does not flicker at the boundary
+    private bool _suspended;
+
     private void Tick()
     {
         if (!_enabled)
@@ -158,6 +162,29 @@ public sealed class LaserPointer : MonoBehaviour
         {
             _laserLeft = laserLeft;
             SetHovered(null, tick: false);
+        }
+
+        // The laser hand is also the hand that pokes tablet buttons: while its fingertip is at the tablet the beam
+        // steps aside (no hover, no trigger-select) so a poke can never also select whatever the ray crosses.
+        if (tablet != null && tablet.IsOpen)
+        {
+            Vector3? tip = HandInput.FingerTip(laserLeft);
+            if (tip.HasValue)
+                _suspended = tablet.IsNear(tip.Value, _suspended ? SuspendExitMargin : SuspendEnterMargin);
+            else
+                _suspended = false;
+        }
+        else
+        {
+            _suspended = false;
+        }
+
+        if (_suspended)
+        {
+            SetHovered(null, tick: false);
+            if (_root != null && _root.activeSelf)
+                _root.SetActive(false);
+            return;
         }
 
         if (!TryGetRay(laserLeft, out Vector3 origin, out Vector3 dir))

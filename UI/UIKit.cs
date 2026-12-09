@@ -45,7 +45,7 @@ public static class UIKit
         t.localScale = Vector3.one;
 
         GlassPanel panel = go.AddComponent<GlassPanel>();
-        panel.Init(ComputeDepth(parent), tone, size, radius);
+        panel.Init(ComputeDepth(parent), ComputeBand(parent), tone, size, radius);
         return go;
     }
 
@@ -68,8 +68,9 @@ public static class UIKit
         if (themed && GlassTheme.Font != null)
         {
             tmp.font = GlassTheme.Font;
-            if (GlassTheme.TextMaterial != null)
-                tmp.fontSharedMaterial = GlassTheme.TextMaterial;
+            Material? tm = ComputeBand(parent) > 0 ? GlassTheme.TabletTextMaterial : GlassTheme.TextMaterial;
+            if (tm != null)
+                tmp.fontSharedMaterial = tm;
         }
 
         tmp.enableAutoSizing = false;
@@ -106,7 +107,8 @@ public static class UIKit
 
         go.AddComponent<MeshFilter>().sharedMesh = GlassTheme.Circle;
         MeshRenderer r = go.AddComponent<MeshRenderer>();
-        r.sharedMaterial = GlassTheme.Solid(color);
+        r.sharedMaterial = GlassTheme.SolidWhite(ComputeBand(parent));
+        GlassTheme.TintDot(r, color);
         GlassTheme.Configure(r);
         return go;
     }
@@ -130,11 +132,8 @@ public static class UIKit
     /// <summary>Recolours a dot created by <see cref="Dot"/> (shared material per colour; no-op if unchanged).</summary>
     internal static void SetDotColor(GameObject dot, Color color)
     {
-        if (dot == null || !dot.TryGetComponent(out MeshRenderer r))
-            return;
-        Material m = GlassTheme.Solid(color);
-        if (r.sharedMaterial != m)
-            r.sharedMaterial = m;
+        if (dot != null && dot.TryGetComponent(out MeshRenderer r))
+            GlassTheme.TintDot(r, color);
     }
 
     /// <summary>Resizes a label's text box to <paramref name="size"/> metres (accounts for <see cref="TextScale"/>).</summary>
@@ -146,6 +145,17 @@ public static class UIKit
         if (s <= 0f)
             s = TextScale;
         label.rectTransform.sizeDelta = size / s;
+    }
+
+    /// <summary>Render-queue band of everything under <paramref name="parent"/>: 1 under a <see cref="TabletBand"/> marker, else 0.</summary>
+    internal static int ComputeBand(Transform? parent)
+    {
+        for (Transform? t = parent; t != null; t = t.parent)
+        {
+            if (t.TryGetComponent(out TabletBand _))
+                return 1;
+        }
+        return 0;
     }
 
     /// <summary>Number of glass panels / glass buttons in the chain from <paramref name="parent"/> up to the root.</summary>
@@ -161,24 +171,31 @@ public static class UIKit
     }
 }
 
+/// <summary>Marker on the tablet root: everything under it renders in the higher render-queue band.</summary>
+internal sealed class TabletBand : MonoBehaviour
+{
+}
+
 /// <summary>Glass panel bookkeeping (tone, size, depth). Has no Update; costs nothing per frame.</summary>
 internal sealed class GlassPanel : MonoBehaviour
 {
     internal MeshFilter Filter = null!;
     internal MeshRenderer Renderer = null!;
     internal int Depth;
+    internal int Band;
     internal GlassTone Tone;
     internal Vector2 Size;
     internal float Radius;
 
-    internal void Init(int depth, GlassTone tone, Vector2 size, float radius)
+    internal void Init(int depth, int band, GlassTone tone, Vector2 size, float radius)
     {
         Filter = gameObject.AddComponent<MeshFilter>();
         Renderer = gameObject.AddComponent<MeshRenderer>();
         GlassTheme.Configure(Renderer);
         Depth = depth;
+        Band = band;
         Tone = tone;
-        Renderer.sharedMaterial = GlassTheme.Panel(tone, depth);
+        Renderer.sharedMaterial = GlassTheme.Panel(tone, depth, band);
         Size = new Vector2(-1f, -1f);
         SetSize(size, radius);
     }
@@ -188,7 +205,7 @@ internal sealed class GlassPanel : MonoBehaviour
         if (tone == Tone && Renderer.sharedMaterial != null)
             return;
         Tone = tone;
-        Renderer.sharedMaterial = GlassTheme.Panel(tone, Depth);
+        Renderer.sharedMaterial = GlassTheme.Panel(tone, Depth, Band);
     }
 
     internal void SetSize(Vector2 size, float radius)
@@ -230,7 +247,8 @@ public sealed class GlassButton : MonoBehaviour
 
     public System.Action? OnPress;
 
-    public TextMeshPro Text { get; private set; } = null!;
+    /// <summary>Label component; null for buttons created with an empty label (they carry their own content).</summary>
+    public TextMeshPro? Text { get; private set; }
 
     public Vector2 Size { get; private set; }
 
@@ -303,10 +321,12 @@ public sealed class GlassButton : MonoBehaviour
         vt.localScale = Vector3.one;
 
         GlassPanel panel = visualGo.AddComponent<GlassPanel>();
-        panel.Init(depth, tone, size, Mathf.Min(0.012f, 0.5f * Mathf.Min(size.x, size.y)));
+        panel.Init(depth, UIKit.ComputeBand(parent), tone, size, Mathf.Min(0.012f, 0.5f * Mathf.Min(size.x, size.y)));
 
         Vector2 textBox = new(Mathf.Max(0.005f, size.x - 0.008f), Mathf.Max(0.005f, size.y - 0.004f));
-        TextMeshPro text = UIKit.Label(vt, "Label", Vector3.zero, textBox, fontSize, TextAlignmentOptions.Center, GlassTheme.Text, label);
+        TextMeshPro? text = string.IsNullOrEmpty(label)
+            ? null
+            : UIKit.Label(vt, "Label", Vector3.zero, textBox, fontSize, TextAlignmentOptions.Center, GlassTheme.Text, label);
 
         GlassButton button = root.AddComponent<GlassButton>();
         button._visual = vt;
@@ -330,6 +350,10 @@ public sealed class GlassButton : MonoBehaviour
         _label = s;
         if (Text != null)
             Text.text = s;
+        else if (s.Length > 0)
+            Text = UIKit.Label(_visual, "Label", Vector3.zero,
+                new Vector2(Mathf.Max(0.005f, Size.x - 0.008f), Mathf.Max(0.005f, Size.y - 0.004f)),
+                0.9f, TextAlignmentOptions.Center, GlassTheme.Text, s);
     }
 
     /// <summary>Sets the resting tone (Toggled/hover/press states still override it).</summary>

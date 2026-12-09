@@ -9,12 +9,12 @@ Twisty only reads data. It sends nothing to the network: no RPCs, no custom prop
 - **Nametags** above every remote player, showing:
   - the player's name and colour swatch;
   - their platform (Steam / Oculus PC / Quest);
-  - their reported FPS (green ≥ 72, amber 45–71, red < 45);
+  - their reported FPS (red below the Low-FPS threshold, default 45; amber up to 27 above it, at least up to 71; green above that);
   - a suspicion badge with the number of active flags.
 - **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, the game's own anti-cheat reports, and more (see below).
 - **Hand tablet** with four pages:
   - **Players**: everyone in the room at a glance.
-  - **Inspect**: one player's platform, FPS (now / average / 10 s minimum), ping, master client, and every active flag with its reason.
+  - **Inspect**: one player's platform, FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more).
   - **World**: time of day and weather.
   - **Settings**.
 - **Selection laser**: point at a player and pull the trigger to inspect them.

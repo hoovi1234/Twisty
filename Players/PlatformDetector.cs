@@ -59,7 +59,7 @@ public static class PlatformDetector
 
         // 2) Inventory markers (account history).
         string userId = info.UserId;
-        if (!TryGetInventoryVerdict(rig, userId, out var verdict))
+        if (!TryGetInventoryVerdict(rig, info, userId, out var verdict))
         {
             if (UnityEngine.Time.time - info.TrackedSince < CosmeticsWaitSeconds)
                 return Result(GTPlatform.Unknown, SrcPending, false);
@@ -118,11 +118,21 @@ public static class PlatformDetector
     private static PlatformResult Result(GTPlatform platform, string source, bool confident) =>
         new() { Platform = platform, Source = source, Confident = confident };
 
-    private static bool TryGetInventoryVerdict(VRRig rig, string userId, out InventoryVerdict verdict)
+    private static bool TryGetInventoryVerdict(VRRig rig, PlayerInfo info, string userId, out InventoryVerdict verdict)
     {
         bool cacheable = !string.IsNullOrEmpty(userId);
-        if (cacheable && s_inventoryCache.TryGetValue(userId, out verdict))
+        if (cacheable)
+        {
+            if (s_inventoryCache.TryGetValue(userId, out verdict))
+                return true;
+        }
+        else if (info.InventoryVerdictCache >= 0)
+        {
+            // Players without a UserId cannot use the shared per-user cache; keep the verdict on the player instead
+            // (cleared when their cosmetics reload) so the inventory is not rescanned at every slow update.
+            verdict = (InventoryVerdict)info.InventoryVerdictCache;
             return true;
+        }
 
         verdict = InventoryVerdict.None;
         if (!rig.InitializedCosmetics)
@@ -131,6 +141,8 @@ public static class PlatformDetector
         verdict = ScanInventory(rig._playerOwnedCosmetics);
         if (cacheable)
             s_inventoryCache[userId] = verdict;
+        else
+            info.InventoryVerdictCache = (int)verdict;
         return true;
     }
 

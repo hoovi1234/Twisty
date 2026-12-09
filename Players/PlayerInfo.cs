@@ -263,6 +263,7 @@ public sealed class PlayerInfo
     internal float TrackedSince;
     internal float FirstPacketTime = -1f;
     internal bool PlatformDirty = true;
+    internal int InventoryVerdictCache = -1;   // PlatformDetector verdict for players without a UserId; -1 = none
     internal string? LastVisibleName;
     internal string? LastNickName;
 

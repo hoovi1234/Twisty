@@ -468,7 +468,8 @@ public static class CheatDetector
 
         s_unknownKeys.Clear();
         int signature = 17;
-        foreach (DictionaryEntry entry in (IDictionary)props)
+        // Typed enumeration uses Dictionary's struct enumerator: no boxed enumerator / DictionaryEntry per entry.
+        foreach (KeyValuePair<object, object> entry in (Dictionary<object, object>)props)
         {
             if (entry.Key is not string key || s_knownPlayerProperties.Contains(key))
                 continue;

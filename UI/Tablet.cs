@@ -34,6 +34,7 @@ public sealed class TabletController : MonoBehaviour
     internal Page CurrentPage => _page;
 
     // ---- tuning -------------------------------------------------------------------------------------------
+    private const float MinEffectiveScale = 0.8f;
     private const float OpenSeconds = 0.15f;
     private const float CloseSeconds = 0.09f;
     private const float PosDamping = 25f;
@@ -55,7 +56,9 @@ public sealed class TabletController : MonoBehaviour
     private Transform? _rootT;
     private Transform? _bodyT;
     private TabletHeader? _header;
-    private TabletPage[] _pages = Array.Empty<TabletPage>();
+    private TabletPage?[] _pages = Array.Empty<TabletPage?>();
+    private Transform? _pagesT;
+    private float _prebuildAt = -1f;
 
     private float _animStart;
     private bool _closing;
@@ -139,7 +142,10 @@ public sealed class TabletController : MonoBehaviour
         try
         {
             if (!IsOpen && !_closing)
+            {
+                TryPrebuild();
                 return;
+            }
 
             if (!EnsureBuilt() || _root == null)
                 return;
@@ -198,6 +204,20 @@ public sealed class TabletController : MonoBehaviour
         _closing = _root != null && _root.activeSelf;
         _animStart = Time.unscaledTime;
         ResetPressState();
+    }
+
+    /// <summary>
+    /// True while <paramref name="worldPoint"/> is within <paramref name="margin"/> metres (tablet-local, i.e. at
+    /// design scale) of the visible tablet's box. Used by the laser to step aside while a fingertip pokes buttons.
+    /// </summary>
+    internal bool IsNear(Vector3 worldPoint, float margin)
+    {
+        if (!IsOpen || _rootT == null || _root == null || !_root.activeInHierarchy)
+            return false;
+        Vector3 p = _rootT.InverseTransformPoint(worldPoint);
+        return Mathf.Abs(p.x) <= TabletLayout.Width * 0.5f + margin
+            && Mathf.Abs(p.y) <= TabletLayout.Height * 0.5f + margin
+            && Mathf.Abs(p.z) <= margin + 0.05f;
     }
 
     /// <summary>Switches the visible page (remembered while closed).</summary>
@@ -281,6 +301,21 @@ public sealed class TabletController : MonoBehaviour
 
     // ---- build --------------------------------------------------------------------------------------------
 
+    /// <summary>
+    /// Builds the (hidden) tablet a couple of seconds after the UI theme is ready so the first Y/B press does not
+    /// pay for hundreds of GameObjects; only the Players page and header exist up front, other pages build on first view.
+    /// </summary>
+    private void TryPrebuild()
+    {
+        if (_built || !GlassTheme.Ready || _buildAttempts > 0)
+            return;
+        float now = Time.unscaledTime;
+        if (_prebuildAt < 0f)
+            _prebuildAt = now + 2f;
+        if (now >= _prebuildAt)
+            EnsureBuilt();
+    }
+
     private bool EnsureBuilt()
     {
         if (_built)
@@ -304,7 +339,8 @@ public sealed class TabletController : MonoBehaviour
             _rootT = null;
             _bodyT = null;
             _header = null;
-            _pages = Array.Empty<TabletPage>();
+            _pages = Array.Empty<TabletPage?>();
+            _pagesT = null;
             _buildAttempts++;
             _nextBuildAttempt = _buildAttempts >= 3 ? float.MaxValue : Time.unscaledTime + 5f;
         }
@@ -316,6 +352,8 @@ public sealed class TabletController : MonoBehaviour
         _root = new GameObject("TwistyTablet");
         DontDestroyOnLoad(_root);
         _rootT = _root.transform;
+        _root.AddComponent<TabletBand>();   // everything below renders in the tablet queue band
+        // Note: not created inactive; TMP's Awake would run late and reset fonts/materials assigned before it.
 
         // The body is what the open/close animation scales; the root carries placement and user scale.
         var body = new GameObject("Body");
@@ -330,21 +368,37 @@ public sealed class TabletController : MonoBehaviour
 
         var content = new GameObject("Pages").transform;
         content.SetParent(background, false);
-        _pages = new TabletPage[]
-        {
-            new PlayersPage(this, content),
-            new InspectPage(this, content),
-            new WorldPage(this, content),
-            new SettingsPage(this, content),
-        };
+        _pagesT = content;
+        _pages = new TabletPage?[4];
+        _pages[(int)Page.Players] = new PlayersPage(this, content);
 
         _root.SetActive(IsOpen || _closing);
     }
 
+    private TabletPage? EnsurePage(int i)
+    {
+        if ((uint)i >= (uint)_pages.Length)
+            return null;
+        TabletPage? page = _pages[i];
+        if (page == null && _pagesT != null)
+        {
+            page = (Page)i switch
+            {
+                Page.Inspect => new InspectPage(this, _pagesT),
+                Page.World => new WorldPage(this, _pagesT),
+                Page.Settings => new SettingsPage(this, _pagesT),
+                _ => new PlayersPage(this, _pagesT),
+            };
+            _pages[i] = page;
+        }
+        return page;
+    }
+
     private void ApplyPageVisibility()
     {
+        EnsurePage((int)_page);
         for (int i = 0; i < _pages.Length; i++)
-            _pages[i].SetVisible(i == (int)_page);
+            _pages[i]?.SetVisible(i == (int)_page);
         _header?.SetActiveTab(_page);
     }
 
@@ -364,8 +418,9 @@ public sealed class TabletController : MonoBehaviour
             return false;
 
         float playerScale = HandInput.PlayerScale;
-        float userScale = Settings.TabletScale != null ? Mathf.Clamp(Settings.TabletScale.Value, 0.5f, 2f) : 1f;
-        float total = userScale * playerScale;
+        float userScale = Settings.TabletScale != null ? Mathf.Clamp(Settings.TabletScale.Value, 0.8f, 2f) : 1f;
+        // Readability floor: small players / small TabletScale never shrink the text below ~80 % of its design size.
+        float total = Mathf.Max(userScale * playerScale, MinEffectiveScale);
 
         Vector3 handPos = hand.position;
         Vector3 headPos = head.position;
@@ -604,7 +659,7 @@ public sealed class TabletController : MonoBehaviour
         _header?.Refresh(force);
         int index = (int)_page;
         if ((uint)index < (uint)_pages.Length)
-            _pages[index].Refresh(force);
+            _pages[index]?.Refresh(force);
     }
 
     /// <summary>Called by pages after a button changed state they display, for immediate feedback.</summary>
@@ -648,7 +703,7 @@ internal sealed class TabletHeader
         // Wordmark + subtitle.
         TabletLayout.Text(root, "Wordmark", L, y + 0.004f, 0.10f, 0.018f, 1.35f, TextAlignmentOptions.Left,
             GlassTheme.Text, "TWISTY");
-        TabletLayout.Text(root, "Subtitle", L, y - 0.0095f, 0.10f, 0.008f, 0.42f, TextAlignmentOptions.Left,
+        TabletLayout.Text(root, "Subtitle", L, y - 0.0095f, 0.10f, 0.010f, 0.5f, TextAlignmentOptions.Left,
             GlassTheme.TextDim, "PLAYER CHECK");
 
         // LASER toggle: the hand-UI button that controls the laser.
@@ -662,7 +717,7 @@ internal sealed class TabletHeader
         const float infoW = 0.10f;
         _room = TabletLayout.Text(root, "Room", infoRight - infoW, y + 0.0045f, infoW, 0.012f, 0.7f,
             TextAlignmentOptions.Right, GlassTheme.Text, "");
-        _count = TabletLayout.Text(root, "Count", infoRight - infoW, y - 0.0075f, infoW, 0.008f, 0.42f,
+        _count = TabletLayout.Text(root, "Count", infoRight - infoW, y - 0.0075f, infoW, 0.010f, 0.5f,
             TextAlignmentOptions.Right, GlassTheme.TextDim, "");
 
         // Tabs.

@@ -511,6 +511,7 @@ public sealed class PlayerTracker : MonoBehaviour
         if (info != null)
         {
             PlatformDetector.Forget(info.UserId);
+            info.InventoryVerdictCache = -1;
             info.PlatformDirty = true;
             return;
         }
