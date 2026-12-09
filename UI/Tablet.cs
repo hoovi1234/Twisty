@@ -84,6 +84,25 @@ public sealed class TabletController : MonoBehaviour
     private PlayerTracker? _subscribedTracker;
     private LaserPointer? _subscribedLaser;
 
+    // ---- desktop mirror -----------------------------------------------------------------------------------
+    /// <summary>Set by the desktop window while the tablet mirror is shown.</summary>
+    internal static bool MirrorWanted;
+    /// <summary>The mirror camera frames the tablet with this much extra room (1 = edge to edge).</summary>
+    internal const float MirrorMargin = 1.03f;
+    private const int MirrorWidth = 1400;
+    private const int MirrorHeight = 980;   // same aspect as the tablet (0.30 x 0.21)
+    private const float MirrorDistance = 0.5f;
+    // Where the tablet waits while only the desktop mirror shows it: far above the play space, out of sight.
+    private static readonly Vector3 ParkPosition = new(0f, 3000f, 0f);
+    private Camera? _mirrorCam;
+    private RenderTexture? _mirrorRT;
+    private Transform? _faceT;
+    private bool _parked;
+    private GlassButton? _mouseHover;
+
+    /// <summary>The mirror image, or null while the mirror is not rendering.</summary>
+    internal RenderTexture? MirrorTexture => _mirrorCam != null && _mirrorCam.enabled ? _mirrorRT : null;
+
     // ---- lifecycle ----------------------------------------------------------------------------------------
 
     private void Awake()
@@ -112,6 +131,10 @@ public sealed class TabletController : MonoBehaviour
             }
             if (_root != null)
                 Destroy(_root);
+            if (_mirrorCam != null)
+                Destroy(_mirrorCam.gameObject);
+            if (_mirrorRT != null)
+                Destroy(_mirrorRT);
         }
         catch (Exception ex)
         {
@@ -141,36 +164,174 @@ public sealed class TabletController : MonoBehaviour
     {
         try
         {
-            if (!IsOpen && !_closing)
-            {
-                TryPrebuild();
-                return;
-            }
-
-            if (!EnsureBuilt() || _root == null)
-                return;
-
-            if (!Place())
-            {
-                // Player not spawned / transforms missing: keep hidden until they come back.
-                if (_root.activeSelf)
-                    _root.SetActive(false);
-                return;
-            }
-
-            if (!Animate())
-                return; // close finished
-
-            if (IsOpen)
-            {
-                HandlePresses();
-                RefreshIfDue();
-            }
+            LateUpdateTablet();
         }
         catch (Exception ex)
         {
             Log.Once("Tablet.LateUpdate", ex);
         }
+
+        try
+        {
+            SyncMirror();
+        }
+        catch (Exception ex)
+        {
+            Log.Once("Tablet.SyncMirror", ex);
+        }
+    }
+
+    private void LateUpdateTablet()
+    {
+        if (!IsOpen && !_closing)
+        {
+            // Not in a hand: park it out of sight for the desktop mirror, or keep it hidden.
+            if (MirrorWanted && EnsureBuilt() && _root != null)
+            {
+                Park();
+                RefreshIfDue();
+                return;
+            }
+            if (_parked)
+            {
+                _parked = false;
+                ClearMouseHover();
+                if (_root != null)
+                    _root.SetActive(false);
+            }
+            TryPrebuild();
+            return;
+        }
+        if (_parked)
+        {
+            _parked = false;
+            ClearMouseHover();
+        }
+
+        if (!EnsureBuilt() || _root == null)
+            return;
+
+        if (!Place())
+        {
+            // Player not spawned / transforms missing: keep hidden until they come back.
+            if (_root.activeSelf)
+                _root.SetActive(false);
+            return;
+        }
+
+        if (!Animate())
+            return; // close finished
+
+        if (IsOpen)
+        {
+            HandlePresses();
+            RefreshIfDue();
+        }
+    }
+
+    // ---- desktop mirror -----------------------------------------------------------------------------------
+
+    private void Park()
+    {
+        _parked = true;
+        if (!_root!.activeSelf)
+            _root.SetActive(true);
+        _rootT!.SetPositionAndRotation(ParkPosition, Quaternion.identity);
+        _rootT.localScale = Vector3.one;
+        if (_bodyT != null)
+            _bodyT.localScale = Vector3.one;
+    }
+
+    /// <summary>Points the mirror camera at the tablet face (wherever it is) and enables it while wanted.</summary>
+    private void SyncMirror()
+    {
+        bool want = MirrorWanted && _root != null && _root.activeInHierarchy && _faceT != null;
+        if (!want)
+        {
+            if (_mirrorCam != null && _mirrorCam.enabled)
+                _mirrorCam.enabled = false;
+            return;
+        }
+
+        EnsureMirrorCamera();
+        float scale = Mathf.Max(0.01f, _faceT!.lossyScale.y);
+        Vector3 forward = _faceT.forward;   // the face looks toward -forward, so the camera sits on that side
+        _mirrorCam!.transform.SetPositionAndRotation(_faceT.position - forward * (MirrorDistance * scale), _faceT.rotation);
+        _mirrorCam.orthographicSize = TabletLayout.Height * 0.5f * MirrorMargin * scale;
+        _mirrorCam.nearClipPlane = (MirrorDistance - 0.05f) * scale;
+        _mirrorCam.farClipPlane = (MirrorDistance + 0.05f) * scale;
+        _mirrorCam.cullingMask = 1 << GlassTheme.Layer;
+        if (!_mirrorCam.enabled)
+            _mirrorCam.enabled = true;
+    }
+
+    private void EnsureMirrorCamera()
+    {
+        if (_mirrorCam != null)
+            return;
+        _mirrorRT = new RenderTexture(MirrorWidth, MirrorHeight, 24, RenderTextureFormat.ARGB32)
+        {
+            name = "TwistyTabletMirror",
+            antiAliasing = 4,
+        };
+        var go = new GameObject("TwistyMirrorCamera");
+        DontDestroyOnLoad(go);
+        _mirrorCam = go.AddComponent<Camera>();
+        _mirrorCam.enabled = false;
+        _mirrorCam.orthographic = true;
+        _mirrorCam.clearFlags = CameraClearFlags.SolidColor;
+        _mirrorCam.backgroundColor = new Color(0.06f, 0.05f, 0.07f, 1f);
+        _mirrorCam.stereoTargetEye = StereoTargetEyeMask.None;
+        _mirrorCam.allowHDR = false;
+        _mirrorCam.useOcclusionCulling = false;
+        _mirrorCam.targetTexture = _mirrorRT;
+    }
+
+    /// <summary>
+    /// Mouse on the desktop mirror. <paramref name="uv"/> is the pointer in the mirror image (0..1, origin bottom
+    /// left) or null when outside. Hover is shown only while the tablet is parked, so it never fights the fingertip.
+    /// </summary>
+    internal void MirrorPointer(Vector2? uv, bool click)
+    {
+        GlassButton? hit = null;
+        if (uv.HasValue && _faceT != null && _rootT != null && _root != null && _root.activeInHierarchy)
+        {
+            Vector2 p = uv.Value;
+            Vector3 local = new((p.x - 0.5f) * TabletLayout.Width * MirrorMargin, (p.y - 0.5f) * TabletLayout.Height * MirrorMargin, 0f);
+            Vector3 world = _faceT.TransformPoint(local);
+            float best = float.MaxValue;
+            IReadOnlyList<GlassButton> all = GlassButton.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                GlassButton b = all[i];
+                if (b == null || !b.isActiveAndEnabled || !b.transform.IsChildOf(_rootT) || !b.HitTest(world, 0f))
+                    continue;
+                float area = b.Size.x * b.Size.y;   // the smallest button under the pointer is the innermost
+                if (area < best)
+                {
+                    best = area;
+                    hit = b;
+                }
+            }
+        }
+
+        if (_parked && hit != _mouseHover)
+        {
+            ClearMouseHover();
+            if (hit != null)
+                hit.SetHover(true);
+            _mouseHover = hit;
+        }
+
+        if (click && hit != null)
+            hit.Press();
+    }
+
+    private void ClearMouseHover()
+    {
+        if (_mouseHover != null)
+            _mouseHover.SetHover(false);
+        _mouseHover = null;
     }
 
     // ---- public API ---------------------------------------------------------------------------------------
@@ -363,6 +524,7 @@ public sealed class TabletController : MonoBehaviour
         // Everything else is parented under the background so UIKit's depth ordering draws it on top of the glass.
         Transform background = UIKit.Panel(_bodyT, "Background", Vector3.zero,
             new Vector2(TabletLayout.Width, TabletLayout.Height), GlassTone.Base, TabletLayout.OuterRadius).transform;
+        _faceT = background;
 
         _header = new TabletHeader(this, background);
 

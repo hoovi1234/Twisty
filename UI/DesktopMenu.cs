@@ -23,9 +23,13 @@ public sealed class DesktopMenu : MonoBehaviour
     private static readonly string[] ButtonNames = { "None", "X", "A", "L stick", "R stick" };
 
     private const int WindowId = 0x7457;   // "tW"
+    private const int MirrorWindowId = 0x7458;
     private const float BaseHeight = 1080f;
+    private const float MirrorImageWidth = 700f;
 
     private bool _open;
+    private bool _mirrorOpen;
+    private Rect _mirrorRect = new(620, 40, 724, 560);
     private Tab _tab;
     private Rect _rect = new(40, 40, 560, 600);
     private Vector2 _scroll;
@@ -49,22 +53,33 @@ public sealed class DesktopMenu : MonoBehaviour
         {
             Event e = Event.current;
             KeyCode toggle = Settings.DesktopToggleKey != null ? Settings.DesktopToggleKey.Value : KeyCode.F2;
+            KeyCode mirrorKey = Settings.MirrorToggleKey != null ? Settings.MirrorToggleKey.Value : KeyCode.F3;
             if (e.type == EventType.KeyDown && e.keyCode == toggle)
             {
-                SetOpen(!_open);
+                SetOpen(!_open, _mirrorOpen);
                 e.Use();
             }
-            if (!_open)
+            else if (e.type == EventType.KeyDown && e.keyCode == mirrorKey)
+            {
+                SetOpen(_open, !_mirrorOpen);
+                e.Use();
+            }
+            if (!_open && !_mirrorOpen)
                 return;
 
             EnsureStyles();
-            LoadFields();
 
             // Scale with the window height so the menu stays readable on large monitors.
             float scale = Mathf.Max(1f, Screen.height / BaseHeight);
             Matrix4x4 old = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
-            _rect = GUILayout.Window(WindowId, _rect, DrawWindow, "Twisty " + Constants.Version + "   (" + toggle + " to hide)");
+            if (_open)
+            {
+                LoadFields();
+                _rect = GUILayout.Window(WindowId, _rect, DrawWindow, "Twisty " + Constants.Version + "   (" + toggle + " to hide)");
+            }
+            if (_mirrorOpen)
+                _mirrorRect = GUILayout.Window(MirrorWindowId, _mirrorRect, DrawMirror, "Tablet   (" + mirrorKey + " to hide)");
             GUI.matrix = old;
         }
         catch (Exception ex)
@@ -73,18 +88,26 @@ public sealed class DesktopMenu : MonoBehaviour
         }
     }
 
-    private void SetOpen(bool open)
+    private void SetOpen(bool open, bool mirror)
     {
-        if (open == _open)
-            return;
+        bool wasAny = _open || _mirrorOpen;
+        if (open && !_open)
+            _fieldsLoaded = false;
         _open = open;
-        if (open)
+        _mirrorOpen = mirror;
+        TabletController.MirrorWanted = mirror;
+        if (!mirror)
+            TabletController.Instance?.MirrorPointer(null, false);
+
+        bool any = open || mirror;
+        if (any == wasAny)
+            return;
+        if (any)
         {
             _prevCursorVisible = Cursor.visible;
             _prevCursorLock = Cursor.lockState;
             Cursor.visible = true;
             Cursor.lockState = CursorLockMode.None;
-            _fieldsLoaded = false;
         }
         else
         {
@@ -113,9 +136,15 @@ public sealed class DesktopMenu : MonoBehaviour
         _folder = Settings.RecordingFolder.Value;
     }
 
+    private void OnDisable() => TabletController.MirrorWanted = false;
+
     private void DrawWindow(int id)
     {
+        GUILayout.BeginHorizontal();
         _tab = (Tab)GUILayout.Toolbar((int)_tab, TabNames);
+        if (GUILayout.Toggle(_mirrorOpen, "Tablet mirror", GUI.skin.button, GUILayout.Width(120)) != _mirrorOpen)
+            SetOpen(_open, !_mirrorOpen);
+        GUILayout.EndHorizontal();
         GUILayout.Space(6);
         switch (_tab)
         {
@@ -124,6 +153,49 @@ public sealed class DesktopMenu : MonoBehaviour
             case Tab.Ai: DrawAi(); break;
             case Tab.Record: DrawRecord(); break;
         }
+        GUI.DragWindow(new Rect(0, 0, 10000, 22));
+    }
+
+    // ------------------------------------------------------------------ tablet mirror
+
+    /// <summary>
+    /// The real tablet, rendered by its own camera, at the tablet's aspect ratio. The pointer is forwarded as
+    /// image coordinates; clicks press the same buttons the fingertip does.
+    /// </summary>
+    private void DrawMirror(int id)
+    {
+        float h = MirrorImageWidth * TabletLayout.Height / TabletLayout.Width;
+        Rect r = GUILayoutUtility.GetRect(MirrorImageWidth, h, GUILayout.Width(MirrorImageWidth), GUILayout.Height(h));
+        TabletController? tablet = TabletController.Instance;
+        RenderTexture? tex = tablet != null ? tablet.MirrorTexture : null;
+        Event e = Event.current;
+
+        if (tex == null)
+        {
+            if (e.type == EventType.Repaint)
+                GUI.Box(r, "Starting the tablet...");
+        }
+        else
+        {
+            if (e.type == EventType.Repaint)
+                GUI.DrawTexture(r, tex, ScaleMode.StretchToFill, false);
+
+            Vector2? uv = null;
+            if (r.Contains(e.mousePosition))
+                uv = new Vector2((e.mousePosition.x - r.x) / r.width, 1f - (e.mousePosition.y - r.y) / r.height);
+
+            if (e.type == EventType.MouseDown && e.button == 0 && uv.HasValue)
+            {
+                tablet!.MirrorPointer(uv, true);
+                e.Use();
+            }
+            else if (e.type == EventType.Repaint)
+            {
+                tablet!.MirrorPointer(uv, false);
+            }
+        }
+
+        GUILayout.Label("Click the buttons like on the hand tablet. It also works while the tablet is closed in VR.", _wrap);
         GUI.DragWindow(new Rect(0, 0, 10000, 22));
     }
 

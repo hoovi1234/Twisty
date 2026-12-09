@@ -49,6 +49,7 @@ public static class Settings
 
     // Desktop window
     public static ConfigEntry<KeyCode> DesktopToggleKey = null!;
+    public static ConfigEntry<KeyCode> MirrorToggleKey = null!;
 
     // AI (OpenAI-compatible chat completions)
     public static ConfigEntry<string> AiUrl = null!;
@@ -134,6 +135,8 @@ public static class Settings
 
         DesktopToggleKey = cfg.Bind(DesktopSection, "ToggleKey", KeyCode.F2,
             "Key that shows or hides the desktop window (the game window must have focus).");
+        MirrorToggleKey = cfg.Bind(DesktopSection, "MirrorToggleKey", KeyCode.F3,
+            "Key that shows or hides the clickable desktop mirror of the hand tablet.");
 
         AiUrl = cfg.Bind(AiSection, "Url", "",
             "OpenAI-compatible API base URL, e.g. https://api.openai.com/v1 or http://localhost:11434/v1. "

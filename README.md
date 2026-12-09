@@ -29,6 +29,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - **Players**: every player with full stats and flag reasons, plus mute, "show on tablet" and ask the AI (with your own question).
   - **AI**: set the endpoint URL, API key and model, and ask about the whole lobby.
   - **Record**: start or stop recording, choose the outputs, set the ffmpeg path and folder, and bind a controller button.
+- **Tablet mirror** (press **F3**, or **Tablet mirror** in the desktop window): the real hand tablet, rendered on your monitor, and clickable with the mouse. Every page and button works the same as in VR. It also works while the tablet is closed in VR: the tablet then waits out of sight, far above the map, where only the mirror camera sees it.
 - **Recording**: an evidence log and/or a video, started and stopped together (see [Recording](#recording)).
 - **Selection laser**: point at a player and pull the trigger to inspect them.
 - **Time & weather override**: pick any time-of-day slot and clear skies or rain. Only your own view changes, and turning the override off returns to normal server time.
@@ -44,6 +45,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 | **Trigger** on the laser hand | Selects the player the laser is pointing at and opens their Inspect page. |
 | Record button (off by default) | Starts or stops recording. Bind **X**, **A**, left stick click or right stick click on the tablet's Settings page or in the desktop window. |
 | **F2** (keyboard) | Shows or hides the desktop window. Change it with `Desktop.ToggleKey`. |
+| **F3** (keyboard) | Shows or hides the clickable tablet mirror. Change it with `Desktop.MirrorToggleKey`. |
 
 ## Report and mute
 
@@ -127,7 +129,7 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **Environment**: forced time slot and forced weather. These are remembered between sessions.
 - **Tablet**: tablet scale and haptics.
 - **Theme**: `AccentColor` (`#RRGGBB`, default `#EB2B36`) and `TextWeight` (0 normal, 1 bold, 2 heavy; default 1).
-- **Desktop**: `ToggleKey` (default `F2`).
+- **Desktop**: `ToggleKey` (default `F2`) and `MirrorToggleKey` (default `F3`).
 - **AI**: `Url`, `ApiKey` (plain text) and `Model`.
 - **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight` and `VideoFlip`.
 
