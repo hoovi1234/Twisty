@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <Project>
-    <!-- Copy the finished mod to your build folder -->
+    <!-- Copy the finished mod to your build folder, named with the version from PluginInfo.cs (e.g. Twisty-v1.2.0.dll) -->
     <Target Name="CopyToBuild" AfterTargets="Build">
-		<Copy SourceFiles="$(TargetPath)" DestinationFiles="Build/$(MSBuildProjectName).dll"/>
-		<Message Text="$(MSBuildProjectName).dll -> Build/$(MSBuildProjectName).dll" Importance="high"/>
+		<PropertyGroup>
+			<ModVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/PluginInfo.cs')), 'Version\s*=\s*"([^"]+)"').Groups[1].Value)</ModVersion>
+			<BuildFileName>$(MSBuildProjectName)-v$(ModVersion).dll</BuildFileName>
+		</PropertyGroup>
+		<Error Condition="'$(ModVersion)' == ''" Text="Could not read Version from PluginInfo.cs"/>
+		<Copy SourceFiles="$(TargetPath)" DestinationFiles="Build/$(BuildFileName)"/>
+		<Message Text="$(MSBuildProjectName).dll -> Build/$(BuildFileName)" Importance="high"/>
 	</Target>
 
 	<!-- Install to BepInEx -->

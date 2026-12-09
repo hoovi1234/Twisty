@@ -7,7 +7,7 @@ Twisty is a client-side BepInEx 5 mod for Gorilla Tag (Unity, `net472`, C# `late
 ## Build
 
 - `dotnet build -c Release`. Game assemblies are referenced from `$(GamePath)/Gorilla Tag_Data/Managed` (default: the Steam path on Linux/Windows, override with `-p:GamePath=...`). `Assembly-CSharp` is publicized, so private game members are accessible directly.
-- Every build copies the DLL to `Build/Twisty.dll` **and installs it into the game's `BepInEx/plugins/Twisty/`** when that folder exists.
+- Every build copies the DLL to `Build/Twisty-v<version>.dll` (version read from `PluginInfo.cs` by `Directory.Build.targets`) **and installs it into the game as `BepInEx/plugins/Twisty/Twisty.dll`** when that folder exists. Keep the installed name unversioned so updates replace it.
 - There are no tests and the game can't be run from here. .NET analyzers and code style are enforced at build time (`.editorconfig`; a few CA rules are off on purpose), so a warning-free build is the only automated check. Say so when reporting changes.
 - No decompiler is installed. To check a game API, read type/member metadata from `obj/Release/net472/publicized/Assembly-CSharp.dll` with a small `System.Reflection.Metadata` tool in the scratchpad; don't install tools.
 
@@ -24,4 +24,4 @@ Twisty is a client-side BepInEx 5 mod for Gorilla Tag (Unity, `net472`, C# `late
 ## Releases
 
 - Commit directly to `main`.
-- Bump `Constants.Version` in `PluginInfo.cs`, update the README, commit as `vX.Y.Z: <summary>`, tag `vX.Y.Z`, push, then `gh release create vX.Y.Z Build/Twisty.dll` with notes in the format of earlier releases (changes, install steps, SHA-256 of `Twisty.dll`).
+- Bump `Constants.Version` in `PluginInfo.cs`, update the README, commit as `vX.Y.Z: <summary>`, tag `vX.Y.Z`, push, then `gh release create vX.Y.Z Build/Twisty-vX.Y.Z.dll` with notes in the format of earlier releases (changes, install steps that say to delete older `Twisty*.dll`, SHA-256 of the DLL).

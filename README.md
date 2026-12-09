@@ -82,7 +82,7 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 ## Install
 
 1. Install [BepInEx 5.4.x (x64)](https://github.com/BepInEx/BepInEx/releases) into your Gorilla Tag folder, then run the game once.
-2. Copy `Twisty.dll` into `Gorilla Tag/BepInEx/plugins/`.
+2. Download `Twisty-vX.Y.Z.dll` from [Releases](https://github.com/hoovi1234/Twisty/releases) and copy it into `Gorilla Tag/BepInEx/plugins/`. When updating, delete the older `Twisty*.dll` first, so only one copy is loaded.
 3. Start the game.
 
 ## Configuration
@@ -109,7 +109,7 @@ dotnet build -c Release
 dotnet build -c Release -p:GamePath="/path/to/Gorilla Tag"
 ```
 
-The built DLL is copied to `Build/Twisty.dll`. If `BepInEx/plugins` exists under `GamePath`, the DLL is also installed there.
+The built DLL is copied to `Build/Twisty-vX.Y.Z.dll`, using the version in `PluginInfo.cs`. If `BepInEx/plugins` exists under `GamePath`, the DLL is also installed there as `BepInEx/plugins/Twisty/Twisty.dll`. That name has no version, so each build replaces the last one.
 
 ## License
 
