@@ -401,7 +401,10 @@ internal sealed class PlayersPage : TabletPage
 // INSPECT
 // =============================================================================================================
 
-/// <summary>Details of <see cref="PlayerTracker.Selected"/>: identity, platform, frame stats and active flags.</summary>
+/// <summary>
+/// Details of <see cref="PlayerTracker.Selected"/>: identity, platform, account creation date, frame stats and
+/// active flags, plus MUTE and REPORT (through the game's own scoreboard code, see <see cref="Moderation"/>).
+/// </summary>
 internal sealed class InspectPage : TabletPage
 {
     private const int FlagLines = 4;
@@ -411,16 +414,22 @@ internal sealed class InspectPage : TabletPage
     {
         Suspicion.BannableFps, Suspicion.ZeroFps, Suspicion.NonVanillaPacket, Suspicion.GameReport,
         Suspicion.LowFps, Suspicion.FpsMismatch, Suspicion.Teleport, Suspicion.Speed, Suspicion.LongArms, Suspicion.FarTag,
+        Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam,
         Suspicion.ModProperties, Suspicion.BadName, Suspicion.NoUserId,
     };
 
     private readonly GameObject _filled;
     private readonly GameObject _emptyGroup;
 
+    private static readonly ReportReason[] ReportOrder = { ReportReason.Cheating, ReportReason.Toxicity, ReportReason.HateSpeech };
+    private static readonly string[] ReportLabels = { "CHEATING", "TOXICITY", "HATE SPEECH" };
+    private static readonly string[] ReportSentLabels = { "CHEATING SENT", "TOXICITY SENT", "HATE SPEECH SENT" };
+
     private readonly Renderer? _swatch;
     private readonly TextMeshPro _name;
     private readonly TextMeshPro _master;
-    private readonly GlassButton _laser;
+    private readonly GlassButton _mute;
+    private readonly GlassButton _report;
     private readonly GlassButton _emptyLaser;
 
     private readonly TextMeshPro _platform;
@@ -429,6 +438,7 @@ internal sealed class InspectPage : TabletPage
     private readonly TextMeshPro _fpsMin;
     private readonly TextMeshPro _ping;
     private readonly TextMeshPro _source;
+    private readonly TextMeshPro _joined;
 
     private readonly TextMeshPro _severity;
     private readonly TextMeshPro _score;
@@ -438,11 +448,39 @@ internal sealed class InspectPage : TabletPage
     private readonly Renderer?[] _lineDot = new Renderer?[FlagLines];
     private readonly TextMeshPro[] _lineName = new TextMeshPro[FlagLines];
     private readonly TextMeshPro[] _lineReason = new TextMeshPro[FlagLines];
+    private readonly GameObject _flagsGroup;
+
+    private readonly GlassButton _details;
+    private readonly GameObject _detailMenu;
+    private readonly TextMeshPro _detailName;
+    private readonly TextMeshPro _detailSeverity;
+    private readonly TextMeshPro _detailReason;
+    private readonly TextMeshPro _detailWhat;
+    private readonly TextMeshPro _detailPage;
+    private readonly Suspicion[] _activeFlags = new Suspicion[SuspicionInfo.Count];
+    private int _activeCount;
+    private int _detailIndex;
+    private bool _detailsOpen;
+    private PlayerInfo? _detailFor;
+    private int _detailVersion = int.MinValue;
+    private int _detailShownIndex = -1;
+
+    private readonly GameObject _reportMenu;
+    private readonly TextMeshPro _reportCaption;
+    private readonly GlassButton[] _reportButtons = new GlassButton[3];
 
     private PlayerInfo? _bound;
     private int _version = int.MinValue;
     private int _mode = -1; // 0 empty, 1 filled
     private bool _laserShown;
+
+    private bool _reportOpen;
+    private int _muteShown = -1;      // 0 unavailable, 1 unmuted, 2 muted
+    private int _reportShown = -1;    // bit 0..2 = sent per ReportOrder, bit 3 = available, bit 4 = menu open
+    private int _modStamp = -1;
+    private string? _joinedFor;
+    private AccountAge.State _joinedState = (AccountAge.State)(-1);
+    private int _joinedDay = -1;
 
     public InspectPage(TabletController owner, Transform parent) : base(owner, parent, "InspectPage")
     {
@@ -461,14 +499,17 @@ internal sealed class InspectPage : TabletPage
         var swatch = UIKit.Dot(f, "Swatch", new Vector3(L + 0.007f, nameY, TabletLayout.ZContent), 0.012f, Color.white);
         _swatch = TabletLayout.DotRenderer(swatch);
 
-        const float btnW = 0.046f;
+        // MUTE / REPORT / CLEAR (the header already has the LASER toggle).
+        const float btnW = 0.040f;
         const float btnH = 0.018f;
-        float laserX = R - btnW * 0.5f;
-        float clearX = laserX - btnW - G;
-        _laser = TabletLayout.Button(f, "Laser", "LASER", laserX, nameY, btnW, btnH, TabletController.ToggleLaser, 0.6f);
+        float clearX = R - btnW * 0.5f;
+        float reportX = clearX - btnW - G;
+        float muteX = reportX - btnW - G;
+        _mute = TabletLayout.Button(f, "Mute", "MUTE", muteX, nameY, btnW, btnH, OnMute, 0.6f);
+        _report = TabletLayout.Button(f, "Report", "REPORT", reportX, nameY, btnW, btnH, ToggleReportMenu, 0.6f);
         TabletLayout.Button(f, "Clear", "CLEAR", clearX, nameY, btnW, btnH, OnClear, 0.6f);
 
-        float masterRight = clearX - btnW * 0.5f - 0.005f;
+        float masterRight = muteX - btnW * 0.5f - 0.005f;
         const float masterW = 0.036f;
         _master = TabletLayout.Text(f, "Master", masterRight - masterW, nameY, masterW, 0.010f, 0.5f,
             TextAlignmentOptions.Right, GlassTheme.Info, "MASTER");
@@ -492,19 +533,35 @@ internal sealed class InspectPage : TabletPage
         x += statW + G;
         _ping = StatCell(f, "Ping", "PING MS", x, cellY, statW, cellH);
 
-        // Platform source.
+        // Platform source (left) and account creation date (right).
         float sourceY = cellY - cellH * 0.5f - 0.007f;
         const float captionW = 0.05f;
+        const float joinedBlockW = 0.105f;
+        const float joinedCaptionW = 0.03f;
+        float joinedLeft = R - joinedBlockW;
+        float sourceLeft = L + captionW + 0.002f;
         TabletLayout.Text(f, "SourceCaption", L, sourceY, captionW, 0.008f, 0.5f, TextAlignmentOptions.Left,
             GlassTheme.TextDim, "DETECTED VIA");
-        _source = TabletLayout.Text(f, "Source", L + captionW + 0.002f, sourceY, TabletLayout.InnerWidth - captionW - 0.002f,
+        _source = TabletLayout.Text(f, "Source", sourceLeft, sourceY, joinedLeft - 0.004f - sourceLeft,
             0.008f, 0.5f, TextAlignmentOptions.Left, GlassTheme.Text);
+        TabletLayout.Text(f, "JoinedCaption", joinedLeft, sourceY, joinedCaptionW, 0.008f, 0.5f, TextAlignmentOptions.Left,
+            GlassTheme.TextDim, "JOINED");
+        _joined = TabletLayout.Text(f, "Joined", joinedLeft + joinedCaptionW, sourceY, joinedBlockW - joinedCaptionW,
+            0.008f, 0.5f, TextAlignmentOptions.Right, GlassTheme.TextDim);
 
-        // Severity summary.
+        // Severity summary + flag lines, hidden while the report menu covers them.
+        _flagsGroup = new GameObject("Flags");
+        _flagsGroup.transform.SetParent(f, false);
+        Transform fg = _flagsGroup.transform;
         float sevY = sourceY - 0.012f;
-        _severity = TabletLayout.Text(f, "Severity", L, sevY, 0.09f, 0.010f, 0.58f, TextAlignmentOptions.Left, GlassTheme.Good);
-        _score = TabletLayout.Text(f, "Score", L + 0.092f, sevY, 0.06f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim);
-        _flagCount = TabletLayout.Text(f, "FlagCount", R - 0.08f, sevY, 0.08f, 0.010f, 0.5f, TextAlignmentOptions.Right, GlassTheme.TextDim);
+        _severity = TabletLayout.Text(fg, "Severity", L, sevY, 0.09f, 0.010f, 0.58f, TextAlignmentOptions.Left, GlassTheme.Good);
+        _score = TabletLayout.Text(fg, "Score", L + 0.092f, sevY, 0.06f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim);
+        _flagCount = TabletLayout.Text(fg, "FlagCount", R - 0.08f, sevY, 0.08f, 0.010f, 0.5f, TextAlignmentOptions.Right, GlassTheme.TextDim);
+        // DETAILS: every active flag, one at a time, with its full reason and what it means.
+        float detailsLeft = L + 0.156f;
+        float detailsRight = R - 0.084f;
+        _details = TabletLayout.Button(fg, "Details", "DETAILS", (detailsLeft + detailsRight) * 0.5f, sevY,
+            detailsRight - detailsLeft, 0.012f, OpenDetails, 0.5f);
 
         // Flag lines.
         float lineTop = sevY - 0.010f;
@@ -514,7 +571,7 @@ internal sealed class InspectPage : TabletPage
         {
             float ly = lineTop - pitch * (i + 0.5f);
             var go = new GameObject("Flag" + i);
-            go.transform.SetParent(f, false);
+            go.transform.SetParent(fg, false);
             _lineGo[i] = go;
             Transform lt = go.transform;
             var dot = UIKit.Dot(lt, "Dot", new Vector3(L + 0.0035f, ly, TabletLayout.ZContent), 0.005f, GlassTheme.Warn);
@@ -523,6 +580,63 @@ internal sealed class InspectPage : TabletPage
             _lineReason[i] = TabletLayout.Text(lt, "Reason", L + 0.009f + lineNameW + 0.003f, ly,
                 TabletLayout.InnerWidth - 0.012f - lineNameW, pitch, 0.55f, TextAlignmentOptions.Left, GlassTheme.Text);
         }
+
+        // ---- report menu (covers the flags area) ----
+        float menuTop = sevY + 0.007f;
+        float menuBottom = TabletLayout.ContentBottom;
+        float menuH = menuTop - menuBottom;
+        float menuW = TabletLayout.InnerWidth;
+        _reportMenu = UIKit.Panel(f, "ReportMenu", new Vector3(0f, (menuTop + menuBottom) * 0.5f, TabletLayout.ZContent),
+            new Vector2(menuW, menuH), GlassTone.Dark, 0.008f);
+        Transform rm = _reportMenu.transform;
+        float mL = -menuW * 0.5f + 0.006f;
+        float mInner = menuW - 0.012f;
+        float capLocalY = menuH * 0.5f - 0.008f;
+        _reportCaption = TabletLayout.Text(rm, "Caption", mL, capLocalY, mInner, 0.010f, 0.55f, TextAlignmentOptions.Left,
+            GlassTheme.Text, "REPORT FOR");
+        const float reasonH = 0.020f;
+        float reasonY = capLocalY - 0.006f - reasonH * 0.5f;
+        float reasonW = (mInner - G * 2f) / 3f;
+        for (int i = 0; i < ReportOrder.Length; i++)
+        {
+            ReportReason reason = ReportOrder[i];
+            float cx = mL + reasonW * 0.5f + i * (reasonW + G);
+            _reportButtons[i] = TabletLayout.Button(rm, "Report" + reason, ReportLabels[i], cx, reasonY, reasonW, reasonH,
+                () => OnReport(reason), 0.6f, GlassTone.Danger);
+        }
+        const float closeW = 0.05f;
+        const float closeH = 0.015f;
+        float closeY = -menuH * 0.5f + 0.004f + closeH * 0.5f;
+        TabletLayout.Button(rm, "Close", "CLOSE", mL + mInner - closeW * 0.5f, closeY, closeW, closeH, CloseReportMenu, 0.55f);
+        TabletLayout.Text(rm, "Note", mL, closeY, mInner - closeW - 0.006f, 0.008f, 0.45f, TextAlignmentOptions.Left,
+            GlassTheme.TextDim, "Sends the game's own report, once per category.");
+        _reportMenu.SetActive(false);
+
+        // ---- flag details (same area as the report menu) ----
+        _detailMenu = UIKit.Panel(f, "DetailMenu", new Vector3(0f, (menuTop + menuBottom) * 0.5f, TabletLayout.ZContent),
+            new Vector2(menuW, menuH), GlassTone.Dark, 0.008f);
+        Transform dm = _detailMenu.transform;
+        const float navH = 0.013f;
+        const float navCloseW = 0.04f;
+        const float arrowW = 0.016f;
+        const float pageW = 0.024f;
+        float navRight = mL + mInner;
+        TabletLayout.Button(dm, "Close", "CLOSE", navRight - navCloseW * 0.5f, capLocalY, navCloseW, navH, CloseOverlay, 0.5f);
+        float nextX = navRight - navCloseW - G - arrowW * 0.5f;
+        TabletLayout.Button(dm, "Next", ">", nextX, capLocalY, arrowW, navH, () => StepDetail(+1), 0.7f);
+        float pageLeft = nextX - arrowW * 0.5f - pageW;
+        _detailPage = TabletLayout.Text(dm, "Page", pageLeft, capLocalY, pageW, navH, 0.5f, TextAlignmentOptions.Center, GlassTheme.TextDim);
+        float prevX = pageLeft - arrowW * 0.5f;
+        TabletLayout.Button(dm, "Prev", "<", prevX, capLocalY, arrowW, navH, () => StepDetail(-1), 0.7f);
+        float titleW = prevX - arrowW * 0.5f - 0.004f - mL;
+        _detailName = TabletLayout.Text(dm, "Name", mL, capLocalY, titleW, navH, 0.62f, TextAlignmentOptions.Left, GlassTheme.Text);
+        float sevLocalY = capLocalY - 0.011f;
+        _detailSeverity = TabletLayout.Text(dm, "Severity", mL, sevLocalY, mInner, 0.008f, 0.45f, TextAlignmentOptions.Left, GlassTheme.TextDim);
+        _detailReason = TabletLayout.Paragraph(dm, "Reason", 0f, sevLocalY - 0.011f, mInner, 0.014f, 0.55f, GlassTheme.Text, "");
+        _detailReason.alignment = TextAlignmentOptions.Left;
+        _detailWhat = TabletLayout.Paragraph(dm, "What", 0f, sevLocalY - 0.028f, mInner, 0.018f, 0.45f, GlassTheme.TextDim, "");
+        _detailWhat.alignment = TextAlignmentOptions.Left;
+        _detailMenu.SetActive(false);
 
         // ---- empty state ----
         _emptyGroup = new GameObject("Empty");
@@ -557,13 +671,63 @@ internal sealed class InspectPage : TabletPage
         Owner.RefreshNow(force: true);
     }
 
+    private void OnMute()
+    {
+        PlayerInfo? info = PlayerTracker.Instance?.Selected;
+        if (info == null)
+            return;
+        Moderation.SetMuted(info, !Moderation.IsMuted(info));
+        Owner.RefreshNow(force: false);
+    }
+
+    private void ToggleReportMenu() => SetOverlay(_reportOpen ? 0 : 1, refresh: true);
+
+    private void CloseReportMenu() => SetOverlay(0, refresh: true);
+
+    private void CloseOverlay() => SetOverlay(0, refresh: true);
+
+    private void OpenDetails()
+    {
+        _detailIndex = 0;
+        SetOverlay(_detailsOpen ? 0 : 2, refresh: true);
+    }
+
+    private void StepDetail(int dir)
+    {
+        _detailIndex += dir;
+        Owner.RefreshNow(force: false);
+    }
+
+    /// <summary>0 = flags visible, 1 = report menu, 2 = flag details. Pass refresh=false when called from Refresh.</summary>
+    private void SetOverlay(int mode, bool refresh)
+    {
+        _reportOpen = mode == 1;
+        _detailsOpen = mode == 2;
+        TabletLayout.SetActive(_reportMenu, _reportOpen);
+        TabletLayout.SetActive(_detailMenu, _detailsOpen);
+        TabletLayout.SetActive(_flagsGroup, mode == 0);
+        _reportShown = -1;
+        _detailShownIndex = -1;
+        _details.Toggled = _detailsOpen;
+        if (refresh)
+            Owner.RefreshNow(force: false);
+    }
+
+    private void OnReport(ReportReason reason)
+    {
+        PlayerInfo? info = PlayerTracker.Instance?.Selected;
+        if (info == null)
+            return;
+        Moderation.Report(info, reason);
+        Owner.RefreshNow(force: false);
+    }
+
     public override void Refresh(bool force)
     {
         bool laser = TabletController.LaserEnabled;
         if (force || laser != _laserShown)
         {
             _laserShown = laser;
-            _laser.Toggled = laser;
             _emptyLaser.Toggled = laser;
         }
 
@@ -579,10 +743,20 @@ internal sealed class InspectPage : TabletPage
         if (info == null)
         {
             _bound = null;
+            if (_reportOpen || _detailsOpen)
+                SetOverlay(0, refresh: false);
             return;
         }
 
-        if (!force && ReferenceEquals(info, _bound) && info.Version == _version)
+        bool rebind = force || !ReferenceEquals(info, _bound);
+        if (rebind && !ReferenceEquals(info, _bound) && (_reportOpen || _detailsOpen))
+            SetOverlay(0, refresh: false);   // a menu never carries over to another player
+
+        RefreshModeration(info, rebind);
+        RefreshJoined(info, rebind);
+        RefreshDetails(info, rebind);
+
+        if (!rebind && info.Version == _version)
             return;
         _bound = info;
         _version = info.Version;
@@ -641,6 +815,8 @@ internal sealed class InspectPage : TabletPage
         for (int i = line; i < FlagLines; i++)
             TabletLayout.SetActive(_lineGo[i], false);
 
+        TabletLayout.SetActive(_details.gameObject, total > 0);
+
         if (total == 0)
             _flagCount.SetText("NO FLAGS");
         else if (total == 1)
@@ -655,6 +831,131 @@ internal sealed class InspectPage : TabletPage
     {
         TabletLayout.SetInt(t, fps);
         TabletLayout.SetColor(t, TabletLayout.FpsColor(fps));
+    }
+
+    /// <summary>MUTE / REPORT button states and the report menu's per-category buttons.</summary>
+    private void RefreshModeration(PlayerInfo info, bool force)
+    {
+        bool can = Moderation.CanModerate(info);
+        if (!can && _reportOpen)
+            SetOverlay(0, refresh: false);
+
+        // Mute can also change from a stump scoreboard, so it is checked every refresh (a short list scan).
+        bool muted = can && Moderation.IsMuted(info);
+        int muteState = !can ? 0 : muted ? 2 : 1;
+        if (force || muteState != _muteShown)
+        {
+            _muteShown = muteState;
+            _mute.Interactable = can;
+            _mute.Toggled = muted;
+            _mute.SetLabel(muted ? "MUTED" : "MUTE");
+        }
+
+        int state = (can ? 8 : 0) | (_reportOpen ? 16 : 0);
+        if (_reportOpen)
+        {
+            for (int i = 0; i < ReportOrder.Length; i++)
+            {
+                if (Moderation.IsReported(info, ReportOrder[i]))
+                    state |= 1 << i;
+            }
+        }
+        if (force || state != _reportShown || Moderation.Stamp != _modStamp)
+        {
+            _reportShown = state;
+            _modStamp = Moderation.Stamp;
+            _report.Interactable = can;
+            _report.Toggled = _reportOpen;
+            if (_reportOpen)
+            {
+                string name = info.DisplayName.Length > 0 ? info.DisplayName : "PLAYER";
+                _reportCaption.SetText("REPORT " + name + " FOR");
+                for (int i = 0; i < ReportOrder.Length; i++)
+                {
+                    bool sent = (state & (1 << i)) != 0;
+                    _reportButtons[i].SetLabel(sent ? ReportSentLabels[i] : ReportLabels[i]);
+                    _reportButtons[i].Interactable = !sent;
+                }
+            }
+        }
+    }
+
+    /// <summary>Flag details view: one active flag at a time with its full (wrapped) reason and explanation.</summary>
+    private void RefreshDetails(PlayerInfo info, bool force)
+    {
+        if (!_detailsOpen)
+            return;
+        if (!force && ReferenceEquals(info, _detailFor) && info.Version == _detailVersion && _detailIndex == _detailShownIndex)
+            return;
+        _detailFor = info;
+        _detailVersion = info.Version;
+
+        _activeCount = 0;
+        for (int i = 0; i < DisplayOrder.Length; i++)
+        {
+            if (info.HasFlag(DisplayOrder[i]))
+                _activeFlags[_activeCount++] = DisplayOrder[i];
+        }
+        if (_activeCount == 0)
+        {
+            SetOverlay(0, refresh: false);
+            return;
+        }
+
+        _detailIndex = (_detailIndex % _activeCount + _activeCount) % _activeCount;
+        _detailShownIndex = _detailIndex;
+        Suspicion flag = _activeFlags[_detailIndex];
+        Severity sev = SuspicionInfo.SeverityOf(flag);
+        Color c = TabletLayout.SeverityColor(sev);
+
+        _detailName.SetText(SuspicionInfo.Label(flag));
+        TabletLayout.SetColor(_detailName, c);
+        _detailSeverity.SetText(TabletLayout.SeverityLabel(sev));
+        TabletLayout.SetColor(_detailSeverity, c);
+        string reason = info.GetReason(flag);
+        _detailReason.SetText(string.IsNullOrEmpty(reason) ? "-" : reason);
+        _detailWhat.SetText(SuspicionInfo.Describe(flag));
+        _detailPage.SetText("{0}/{1}", _detailIndex + 1, _activeCount);
+    }
+
+    /// <summary>"JOINED" = PlayFab account creation date, with a short age so fresh accounts stand out.</summary>
+    private void RefreshJoined(PlayerInfo info, bool force)
+    {
+        AccountAge.State st = AccountAge.Get(info.UserId, out DateTime created);
+        int day = st == AccountAge.State.Ready ? (int)(created.Ticks / TimeSpan.TicksPerDay) : -1;
+        if (!force && st == _joinedState && day == _joinedDay && string.Equals(info.UserId, _joinedFor, StringComparison.Ordinal))
+            return;
+        _joinedState = st;
+        _joinedDay = day;
+        _joinedFor = info.UserId;
+
+        switch (st)
+        {
+            case AccountAge.State.Ready:
+                _joined.SetText(created.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + " (" + AgeLabel(created) + ")");
+                TabletLayout.SetColor(_joined, GlassTheme.Text);
+                break;
+            case AccountAge.State.Failed:
+                _joined.SetText("UNAVAILABLE");
+                TabletLayout.SetColor(_joined, GlassTheme.TextDim);
+                break;
+            default:
+                _joined.SetText("LOOKING UP");
+                TabletLayout.SetColor(_joined, GlassTheme.TextDim);
+                break;
+        }
+    }
+
+    private static string AgeLabel(DateTime createdUtc)
+    {
+        double days = (DateTime.UtcNow - createdUtc).TotalDays;
+        if (days < 1)
+            return "TODAY";
+        if (days < 60)
+            return (int)days + "D";
+        if (days < 730)
+            return (int)(days / 30.44) + "MO";
+        return (int)(days / 365.25) + "Y";
     }
 }
 
@@ -881,7 +1182,7 @@ internal sealed class SettingsPage : TabletPage
             TextAlignmentOptions.Center, GlassTheme.TextDim, "Y / B: open or close tablet     |     laser + trigger: select player");
     }
 
-    private static TextMeshPro Stepper(Transform parent, string name, string caption, float left, float capY, float y, float w, float h,
+    internal static TextMeshPro Stepper(Transform parent, string name, string caption, float left, float capY, float y, float w, float h,
         Action minus, Action plus)
     {
         const float btnW = 0.026f;
@@ -972,6 +1273,132 @@ internal sealed class SettingsPage : TabletPage
                 _shown = v;
                 Button.Toggled = v == 1;
             }
+        }
+    }
+}
+
+// =============================================================================================================
+// THEME
+// =============================================================================================================
+
+/// <summary>Accent colour picker (preset swatches + fine hue steps) and text weight. Changes apply live and persist.</summary>
+internal sealed class ThemePage : TabletPage
+{
+    private static readonly string[] Presets =
+    {
+        "#EB2B36", "#FF7A1A", "#FFC629", "#8CE62E", "#26D96A", "#1AD9BF",
+        "#26B3FF", "#3366FF", "#7A4DFF", "#BF40F2", "#FF59B3", "#C8CDD6",
+    };
+    private static readonly string[] WeightNames = { "NORMAL", "BOLD", "HEAVY" };
+
+    private const int Columns = 6;
+    private const float HueStep = 1f / 24f;   // 15 degrees
+
+    private readonly GlassButton[] _swatches = new GlassButton[Presets.Length];
+    private readonly Color[] _presetColors = new Color[Presets.Length];
+    private readonly TextMeshPro _hueValue;
+    private readonly TextMeshPro _weightValue;
+    private readonly TextMeshPro _current;
+    private readonly Renderer? _preview;
+
+    private string? _shownHex;
+    private int _shownWeight = -1;
+
+    public ThemePage(TabletController owner, Transform parent) : base(owner, parent, "ThemePage")
+    {
+        const float L = TabletLayout.Left;
+        const float R = TabletLayout.Right;
+        const float G = TabletLayout.Gap;
+
+        // ACCENT COLOUR: two rows of swatches.
+        float capY = TabletLayout.ContentTop - 0.005f;
+        TabletLayout.Text(RootT, "AccentCaption", L, capY, 0.12f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "ACCENT COLOUR");
+        const float swatchH = 0.024f;
+        float swatchW = (TabletLayout.InnerWidth - G * (Columns - 1)) / Columns;
+        float rowTop = capY - 0.005f - swatchH * 0.5f - 0.001f;
+        for (int i = 0; i < Presets.Length; i++)
+        {
+            GlassTheme.TryParseHex(Presets[i], out Color c);
+            _presetColors[i] = c;
+            int col = i % Columns;
+            int row = i / Columns;
+            float cx = L + swatchW * 0.5f + col * (swatchW + G);
+            float cy = rowTop - row * (swatchH + G);
+            Color pick = c;
+            GlassButton b = TabletLayout.Button(RootT, "Swatch" + i, "", cx, cy, swatchW, swatchH, () => PickColor(pick));
+            UIKit.Dot(b.Content, "Colour", new Vector3(0f, 0f, TabletLayout.ZContent), 0.014f, c);
+            _swatches[i] = b;
+        }
+
+        // HUE (fine adjust) and TEXT WEIGHT steppers.
+        const float btnH = 0.022f;
+        float stepCapY = rowTop - swatchH - G - swatchH * 0.5f - 0.007f;
+        float stepY = stepCapY - 0.005f - btnH * 0.5f - 0.002f;
+        float halfW = (TabletLayout.InnerWidth - 0.010f) * 0.5f;
+        _hueValue = SettingsPage.Stepper(RootT, "Hue", "FINE HUE", L, stepCapY, stepY, halfW, btnH, () => StepHue(-1), () => StepHue(+1));
+        _weightValue = SettingsPage.Stepper(RootT, "Weight", "TEXT WEIGHT", L + halfW + 0.010f, stepCapY, stepY, halfW, btnH,
+            () => StepWeight(-1), () => StepWeight(+1));
+
+        // Footer: current colour + RESET.
+        const float footH = 0.016f;
+        float footY = TabletLayout.ContentBottom + footH * 0.5f + 0.001f;
+        var preview = UIKit.Dot(RootT, "Preview", new Vector3(L + 0.006f, footY, TabletLayout.ZContent), 0.010f, GlassTheme.Accent);
+        _preview = TabletLayout.DotRenderer(preview);
+        _current = TabletLayout.Text(RootT, "Current", L + 0.014f, footY, 0.12f, footH, 0.6f, TextAlignmentOptions.Left, GlassTheme.Text);
+        const float resetW = 0.06f;
+        TabletLayout.Button(RootT, "Reset", "RESET", R - resetW * 0.5f, footY, resetW, footH, Reset, 0.55f);
+    }
+
+    private void PickColor(Color c)
+    {
+        GlassTheme.ApplyAccent(c);
+        Owner.RefreshNow(force: true);
+    }
+
+    private void StepHue(int dir)
+    {
+        Color.RGBToHSV(GlassTheme.Accent, out float h, out float sat, out float v);
+        if (sat < 0.05f)
+        {
+            // Grey has no hue to turn; give it colour first.
+            sat = 0.8f;
+            v = Mathf.Max(v, 0.9f);
+        }
+        h = Mathf.Repeat(h + dir * HueStep, 1f);
+        PickColor(Color.HSVToRGB(h, sat, v));
+    }
+
+    private void StepWeight(int dir)
+    {
+        GlassTheme.ApplyTextWeight(GlassTheme.TextWeight + dir);
+        Owner.RefreshNow(force: false);
+    }
+
+    private void Reset()
+    {
+        GlassTheme.ApplyTextWeight(1);
+        PickColor(GlassTheme.DefaultAccent);
+    }
+
+    public override void Refresh(bool force)
+    {
+        Color accent = GlassTheme.Accent;
+        string hex = GlassTheme.ToHex(accent);
+        if (force || !string.Equals(hex, _shownHex, StringComparison.Ordinal))
+        {
+            _shownHex = hex;
+            _hueValue.SetText(hex);
+            _current.SetText("CURRENT  " + hex);
+            TabletLayout.SetDotColor(_preview, accent);
+            for (int i = 0; i < _swatches.Length; i++)
+                _swatches[i].Toggled = string.Equals(GlassTheme.ToHex(_presetColors[i]), hex, StringComparison.Ordinal);
+        }
+
+        int weight = GlassTheme.TextWeight;
+        if (force || weight != _shownWeight)
+        {
+            _shownWeight = weight;
+            _weightValue.SetText(WeightNames[Mathf.Clamp(weight, 0, WeightNames.Length - 1)]);
         }
     }
 }

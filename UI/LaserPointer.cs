@@ -97,6 +97,23 @@ public sealed class LaserPointer : MonoBehaviour
     private void Awake()
     {
         Instance = this;
+        GlassTheme.ThemeChanged += OnThemeChanged;
+    }
+
+    /// <summary>The beam materials are copies of <see cref="GlassTheme.Laser"/>; remake them in the new accent.</summary>
+    private void OnThemeChanged()
+    {
+        if (_beamMat == null || _beamHoverMat == null)
+            return;   // not built yet; BuildVisuals will pick up the current accent
+
+        Material oldMat = _beamMat;
+        Material oldHover = _beamHoverMat;
+        _beamMat = MakeBeamMaterial("TwistyLaserBeam", 1f);
+        _beamHoverMat = MakeBeamMaterial("TwistyLaserBeamHover", 1.7f);
+        if (_beamRenderer != null)
+            _beamRenderer.sharedMaterial = _beamRenderer.sharedMaterial == oldHover ? _beamHoverMat : _beamMat;
+        Destroy(oldMat);
+        Destroy(oldHover);
     }
 
     private void OnDestroy()
@@ -105,6 +122,7 @@ public sealed class LaserPointer : MonoBehaviour
         {
             if (Instance == this)
                 Instance = null;
+            GlassTheme.ThemeChanged -= OnThemeChanged;
             SetHovered(null, tick: false);
             if (_root != null)
                 Destroy(_root);

@@ -12,6 +12,7 @@ public static class Settings
     private const string DetectionSection = "Detection";
     private const string EnvironmentSection = "Environment";
     private const string TabletSection = "Tablet";
+    private const string ThemeSection = "Theme";
 
     // Nametags
     public static ConfigEntry<bool> NametagsEnabled = null!;
@@ -37,6 +38,10 @@ public static class Settings
     // Tablet / laser
     public static ConfigEntry<float> TabletScale = null!;
     public static ConfigEntry<bool> HapticsEnabled = null!;
+
+    // Theme
+    public static ConfigEntry<string> AccentColor = null!;
+    public static ConfigEntry<int> TextWeight = null!;
 
     private static bool s_initialized;
 
@@ -98,5 +103,11 @@ public static class Settings
                 new AcceptableValueRange<float>(0.8f, 2f)));
         HapticsEnabled = cfg.Bind(TabletSection, "Haptics", true,
             "Controller vibration feedback for tablet presses and laser selection.");
+
+        AccentColor = cfg.Bind(ThemeSection, "AccentColor", "#EB2B36",
+            "Accent colour of the glass UI and laser, as #RRGGBB. The tablet's THEME page changes it.");
+        TextWeight = cfg.Bind(ThemeSection, "TextWeight", 1,
+            new ConfigDescription("UI text thickness: 0 = normal, 1 = bold, 2 = heavy.",
+                new AcceptableValueRange<int>(0, 2)));
     }
 }

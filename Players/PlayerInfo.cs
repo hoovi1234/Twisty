@@ -21,6 +21,9 @@ public enum Suspicion
     GameReport = 1 << 10,
     FarTag = 1 << 11,
     BannableFps = 1 << 12,
+    TagSpam = 1 << 13,
+    NameSpam = 1 << 14,
+    ColorSpam = 1 << 15,
 }
 
 public enum Severity
@@ -82,16 +85,17 @@ public static class SuspicionInfo
         Suspicion.LowFps, Suspicion.ZeroFps, Suspicion.FpsMismatch, Suspicion.NonVanillaPacket,
         Suspicion.Teleport, Suspicion.Speed, Suspicion.LongArms, Suspicion.ModProperties,
         Suspicion.BadName, Suspicion.NoUserId, Suspicion.GameReport, Suspicion.FarTag,
-        Suspicion.BannableFps,
+        Suspicion.BannableFps, Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam,
     };
 
-    public const int Count = 13;
+    public const int Count = 16;
 
     public static Severity SeverityOf(Suspicion flag) => flag switch
     {
         Suspicion.BannableFps or Suspicion.ZeroFps or Suspicion.NonVanillaPacket or Suspicion.GameReport => Severity.Likely,
         Suspicion.LowFps or Suspicion.FpsMismatch or Suspicion.Teleport or Suspicion.Speed
-            or Suspicion.LongArms or Suspicion.FarTag => Severity.Suspicious,
+            or Suspicion.LongArms or Suspicion.FarTag or Suspicion.TagSpam or Suspicion.NameSpam
+            or Suspicion.ColorSpam => Severity.Suspicious,
         Suspicion.ModProperties or Suspicion.BadName or Suspicion.NoUserId => Severity.Info,
         _ => Severity.Clean,
     };
@@ -120,6 +124,31 @@ public static class SuspicionInfo
         Suspicion.GameReport => "GAME REPORT",
         Suspicion.FarTag => "FAR TAG",
         Suspicion.BannableFps => "BANNABLE FPS",
+        Suspicion.TagSpam => "TAG SPAM",
+        Suspicion.NameSpam => "NAME SPAM",
+        Suspicion.ColorSpam => "COLOUR SPAM",
+        _ => "",
+    };
+
+    /// <summary>Plain-language explanation of a flag, for the Inspect page's DETAILS view.</summary>
+    public static string Describe(Suspicion flag) => flag switch
+    {
+        Suspicion.BannableFps => "Reported FPS has stayed at or below the bannable limit. A weak or overheating headset can also do this.",
+        Suspicion.ZeroFps => "Packets keep arriving while reporting 0 FPS. The normal game cannot send this, so it points to a spoofed or broken client.",
+        Suspicion.NonVanillaPacket => "The movement packet has bits set that the normal game never uses. Usually a mod menu. A game update could also cause it.",
+        Suspicion.GameReport => "The game's own anti-cheat reported this player. You only see reports your own client made.",
+        Suspicion.LowFps => "Reported FPS has stayed below the low-FPS threshold. Lag switches and FPS limiters do this, and so do weak headsets.",
+        Suspicion.FpsMismatch => "The per-packet FPS and the averaged FPS disagree for seconds at a time, so one of them is probably faked.",
+        Suspicion.Teleport => "Several long position jumps without the game's teleport or portal marker. Heavy packet loss can cause false positives.",
+        Suspicion.Speed => "Moving faster than normal movement allows for several packets in a row. Ropes, boards and being carried are ignored.",
+        Suspicion.LongArms => "A hand is far beyond normal reach from the head for over a second, adjusted for player size.",
+        Suspicion.FarTag => "The master accepted a tag from much farther away than a hand can reach, even allowing for lag.",
+        Suspicion.TagSpam => "Many tags in a very short time. Tag-aura and tag-all mods do this; a big pile-up rarely gets this many.",
+        Suspicion.NameSpam => "The name changed several times within a minute. Name changers in mod menus do this.",
+        Suspicion.ColorSpam => "The colour keeps changing many times a second. Rainbow mods do this; the colour buttons on the computer are far slower.",
+        Suspicion.ModProperties => "The player's room properties contain keys the normal game never uses. Usually other, often harmless, mods.",
+        Suspicion.BadName => "The raw name is longer than 12 characters or uses symbols the normal name entry cannot produce.",
+        Suspicion.NoUserId => "The player has no account ID in the room, which the normal game always provides.",
         _ => "",
     };
 
@@ -333,4 +362,15 @@ public sealed class PlayerInfo
 
     // Far tag
     internal float FarTagUntil = -1f;
+
+    // Rate-based detections: recent event times (ring buffers) and latch expiry.
+    internal readonly float[] TagTimes = { -999f, -999f, -999f, -999f };
+    internal int TagHead;
+    internal float TagSpamUntil = -1f;
+    internal readonly float[] NameChangeTimes = { -999f, -999f, -999f };
+    internal int NameChangeHead;
+    internal float NameSpamUntil = -1f;
+    internal readonly float[] ColorChangeTimes = { -999f, -999f, -999f, -999f, -999f, -999f, -999f, -999f, -999f, -999f };
+    internal int ColorChangeHead;
+    internal float ColorSpamUntil = -1f;
 }

@@ -2,7 +2,10 @@
 
 A client-side player checker for Gorilla Tag (BepInEx 5). It shows nametags above every player, flags signs of cheating, and adds a hand tablet in a translucent red "liquid glass" style. The tablet also lets you force the time of day and the weather, for you only.
 
-Twisty only reads data. It sends nothing to the network: no RPCs, no custom properties, and no reports. It also adds no colliders to the world.
+Twisty only reads data unless you act. It sends no RPCs and no custom properties, and it adds no colliders to the world. Two things do reach the network, both through the game's own systems:
+
+- **Report** and **Mute** on the Inspect page send exactly what the stump scoreboard buttons send. Nothing is sent until you press them.
+- **Joined** looks up the selected player's account creation date with PlayFab's `GetAccountInfo`, once per player per session.
 
 ## Features
 
@@ -12,11 +15,13 @@ Twisty only reads data. It sends nothing to the network: no RPCs, no custom prop
   - their reported FPS (red at 60 or below, which is bannable; amber from 61 to 71; green at 72 or above. Both thresholds are configurable);
   - a suspicion badge with the number of active flags.
 - **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, the game's own anti-cheat reports, and more (see below).
-- **Hand tablet** with four pages:
+- **Hand tablet** with five pages:
   - **Players**: everyone in the room at a glance.
-  - **Inspect**: one player's platform, FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more).
+  - **Inspect**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below).
   - **World**: time of day and weather.
   - **Settings**.
+  - **Theme**: accent colour (12 presets plus a fine hue stepper in 15° steps) and text weight (normal / bold / heavy). Changes apply instantly and are saved.
+- **Bold text** by default, for readability. Set the weight on the Theme page.
 - **Selection laser**: point at a player and pull the trigger to inspect them.
 - **Time & weather override**: pick any time-of-day slot and clear skies or rain. Only your own view changes, and turning the override off returns to normal server time.
 
@@ -27,8 +32,19 @@ Twisty only reads data. It sends nothing to the network: no RPCs, no custom prop
 | **Y** (left controller) | Open the tablet on the left hand. Press again to close it. If the tablet is on the right hand, Y moves it to the left. |
 | **B** (right controller) | Same as Y, for the right hand. |
 | Fingertip of the other hand | Tap tablet buttons. You feel a short vibration when a press registers. |
-| **LASER** button on the tablet | Turns the selection laser on or off. The laser comes from the hand that isn't holding the tablet. |
+| **LASER** button in the tablet header | Turns the selection laser on or off. The laser comes from the hand that isn't holding the tablet. |
 | **Trigger** on the laser hand | Selects the player the laser is pointing at and opens their Inspect page. |
+
+## Report and mute
+
+Open a player on the Inspect page (tap them on PLAYERS, or laser + trigger).
+
+- **MUTE** mutes their voice for you, and **MUTED** unmutes them. The game remembers this across sessions, the same as a scoreboard mute, and any stump scoreboard shows the same state.
+- **REPORT** opens a menu with **CHEATING**, **TOXICITY** and **HATE SPEECH**. Each one sends the game's own report once per player per room, and then reads **SENT**. Reports made on a stump scoreboard count too, so the same category is never sent twice.
+
+Twisty uses the player's line on a loaded scoreboard when there is one, so the result matches pressing the scoreboard buttons. On maps without a scoreboard, it calls the game's own report and mute code directly.
+
+A flag on its own is not proof (see below). Report what you saw the player do.
 
 ## Detection heuristics, and their limits
 
@@ -48,6 +64,9 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 | Speed | Suspicious | Synced velocity above 25 m/s (scaled) for 3 or more packets in a row. Ropes, hoverboards, moving surfaces, and being carried don't count. |
 | Long arms | Suspicious | A hand is more than 1.45× the normal reach from the head (scale-corrected) for 1.5 s or more. |
 | Far tag | Suspicious | The master accepted a tag from more than about 6 m away, after allowing for latency. Checked from the tag broadcast every client receives. |
+| Tag spam | Suspicious | 4 tags within 1.5 s, the pattern of tag-aura and tag-all mods. Stays on for 30 s. |
+| Name spam | Suspicious | 3 name changes within 60 s, typical of mod-menu name changers. Stays on for 60 s. |
+| Colour spam | Suspicious | 10 colour changes within 3 s, typical of rainbow mods. The colour buttons on the computer are much slower. Stays on for 30 s. |
 | Mod properties | Info | The player's Photon custom properties contain keys the vanilla game never uses. These usually come from other (often harmless) mods. You can turn this check off. |
 | Odd name | Info | The raw nickname is longer than 12 characters or has characters that aren't letters or digits, which the vanilla name entry can't produce. |
 | No user ID | Info | The player has no PlayFab user ID in the room. |
@@ -74,6 +93,7 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **Detection**: low-FPS threshold (default 72; also on the tablet's Settings page in steps of 4), bannable-FPS threshold (default 60), how long FPS must stay low, and the mod-properties check. Configs from 1.0.0 that still have the old default of 45 move to 72 automatically.
 - **Environment**: forced time slot and forced weather. These are remembered between sessions.
 - **Tablet**: tablet scale and haptics.
+- **Theme**: `AccentColor` (`#RRGGBB`, default `#EB2B36`) and `TextWeight` (0 normal, 1 bold, 2 heavy; default 1).
 
 ## Building
 

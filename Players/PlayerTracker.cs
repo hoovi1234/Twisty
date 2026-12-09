@@ -261,6 +261,8 @@ public sealed class PlayerTracker : MonoBehaviour
 
             if (!string.Equals(display, info.DisplayName, StringComparison.Ordinal) || !string.Equals(raw, info.RawNickName, StringComparison.Ordinal))
             {
+                if (info.RawNickName.Length > 0 && raw.Length > 0 && !string.Equals(raw, info.RawNickName, StringComparison.Ordinal))
+                    CheatDetector.OnNameChanged(info, Time.time);
                 info.DisplayName = display;
                 info.RawNickName = raw;
                 info.Version++;
@@ -270,6 +272,7 @@ public sealed class PlayerTracker : MonoBehaviour
         Color color = rig.playerColor;
         if (color != info.PlayerColor)
         {
+            CheatDetector.OnColorChanged(info, Time.time);
             info.PlayerColor = color;
             info.Version++;
         }

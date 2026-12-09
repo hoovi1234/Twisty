@@ -13,7 +13,7 @@ namespace Twisty.UI;
 public enum GlassTone { Base, Raised, Accent, Pressed, Hover, Danger, Ok, Warn, Dark }
 
 /// <summary>
-/// The red "liquid glass" look: palette, shared materials, shared meshes and the UI font.
+/// The "liquid glass" look (red by default, any accent via <see cref="ApplyAccent"/>): palette, shared materials, shared meshes and the UI font.
 /// <para>
 /// <b>Cost model.</b> One 128 px premultiplied texture is baked once (rounded rect + bright rim, stronger on the
 /// top edge + glossy sheen arc on the top third + soft inner edge glow + inner shadow at the bottom). Every glass
@@ -34,11 +34,12 @@ public static class GlassTheme
 {
     // ------------------------------------------------------------------ palette (sRGB)
 
-    public static readonly Color Red = new(0.92f, 0.17f, 0.21f, 1f);
-    public static readonly Color RedBright = new(1f, 0.45f, 0.48f, 1f);
-    public static readonly Color RedDeep = new(0.38f, 0.03f, 0.06f, 1f);
+    /// <summary>The default accent (the original red glass), #EB2B36.</summary>
+    public static readonly Color DefaultAccent = new(235f / 255f, 43f / 255f, 54f / 255f, 1f);
     public static readonly Color Text = new(1f, 0.96f, 0.96f, 1f);
-    public static readonly Color TextDim = new(1f, 0.78f, 0.79f, 0.85f);
+
+    /// <summary>Secondary text: white tinted a little toward the accent. Follows <see cref="ApplyAccent"/>.</summary>
+    public static Color TextDim => s_textDim;
     public static readonly Color Good = new(0.42f, 1f, 0.58f, 1f);
     public static readonly Color Warn = new(1f, 0.78f, 0.28f, 1f);
     public static readonly Color Bad = new(1f, 0.32f, 0.26f, 1f);
@@ -115,6 +116,16 @@ public static class GlassTheme
     private static int s_layer;
     private static bool s_layerLocked;
 
+    // Theme state. s_accentN is the accent normalised so its brightest channel is 0.92 (the red default's value),
+    // which keeps every tone equally bright whatever hue is picked.
+    private static Color s_accent = DefaultAccent;
+    private static Color s_accentN = Normalise(DefaultAccent);
+    private static Color s_textDim = DimFor(Normalise(DefaultAccent));
+    private static int s_textWeight = 1;
+
+    /// <summary>Raised after <see cref="ApplyAccent"/> or <see cref="ApplyTextWeight"/> changed something.</summary>
+    internal static event Action? ThemeChanged;
+
     // ------------------------------------------------------------------ public API
 
     /// <summary>
@@ -134,7 +145,7 @@ public static class GlassTheme
     /// <summary>UI font (local nametag font → computer monospace font → TMP default). Null until <see cref="TryInit"/> succeeds.</summary>
     public static TMP_FontAsset? Font => s_font;
 
-    /// <summary>Shared clone of the font material (queue 3008, LEqual ZTest, thin dark-red outline). Never the game's own material.</summary>
+    /// <summary>Shared clone of the font material (queue 3008, LEqual ZTest, accent-tinted outline, text weight). Never the game's own material.</summary>
     public static Material? TextMaterial => s_textMaterial;
 
     /// <summary>Same as <see cref="TextMaterial"/> but in the tablet render-queue band (3028).</summary>
@@ -249,7 +260,7 @@ public static class GlassTheme
     }
 
     /// <summary>
-    /// Additive red (queue 3010, SrcAlpha/One). Uses URP Particles/Unlit when available, which multiplies vertex
+    /// Additive accent colour (queue 3010, SrcAlpha/One). Uses URP Particles/Unlit when available, which multiplies vertex
     /// colours: fade a LineRenderer / strip mesh with vertex colour (alpha or RGB → 0). Untextured.
     /// </summary>
     public static Material Laser
@@ -344,6 +355,201 @@ public static class GlassTheme
         s_firstTryTime = -1f;
     }
 
+    // ------------------------------------------------------------------ theme
+
+    /// <summary>Current accent colour, as picked (not normalised).</summary>
+    public static Color Accent => s_accent;
+
+    /// <summary>Current text weight: 0 normal, 1 bold, 2 heavy.</summary>
+    internal static int TextWeight => s_textWeight;
+
+    /// <summary>Reads the accent and text weight from the config. Creates nothing; safe before <see cref="TryInit"/>.</summary>
+    internal static void LoadThemeSettings()
+    {
+        Color accent = DefaultAccent;
+        if (Twisty.Config.Settings.AccentColor != null && TryParseHex(Twisty.Config.Settings.AccentColor.Value, out Color parsed))
+            accent = parsed;
+        int weight = Twisty.Config.Settings.TextWeight != null ? Twisty.Config.Settings.TextWeight.Value : 1;
+        ApplyAccent(accent, save: false);
+        ApplyTextWeight(weight, save: false);
+    }
+
+    /// <summary>
+    /// Re-tints every glass tone, the laser and the text outline to <paramref name="accent"/>, live: the shared
+    /// materials are updated in place, so existing panels change without being rebuilt. Secondary text already on
+    /// screen is recoloured too. Status colours (danger / ok / warn, FPS colours) do not change.
+    /// </summary>
+    internal static void ApplyAccent(Color accent, bool save = true)
+    {
+        accent.a = 1f;
+        Color oldDim = s_textDim;
+        bool changed = !ApproxEqual(accent, s_accent);
+
+        s_accent = accent;
+        s_accentN = Normalise(accent);
+        s_textDim = DimFor(s_accentN);
+
+        if (save && Twisty.Config.Settings.AccentColor != null)
+            Twisty.Config.Settings.AccentColor.Value = ToHex(accent);
+
+        for (int i = 0; i < s_panels.Length; i++)
+        {
+            Material? m = s_panels[i];
+            if (m != null)
+                SetMaterialColor(m, ToneTint((GlassTone)(i / (MaxDepth + 1) % ToneCount)), true);
+        }
+        if (s_laser != null)
+            SetMaterialColor(s_laser, LaserColor, false);
+        if (s_textMaterial != null)
+            ApplyTextStyle(s_textMaterial);
+        if (s_tabletTextMaterial != null)
+            ApplyTextStyle(s_tabletTextMaterial);
+
+        if (changed && s_ready)
+        {
+            ForEachLabel(t =>
+            {
+                if (ApproxEqual(t.color, oldDim))
+                    t.color = s_textDim;
+            });
+            RaiseThemeChanged();
+        }
+    }
+
+    /// <summary>Sets the text weight (0 normal, 1 bold, 2 heavy) on the shared text materials and re-meshes labels.</summary>
+    internal static void ApplyTextWeight(int weight, bool save = true)
+    {
+        weight = Mathf.Clamp(weight, 0, 2);
+        bool changed = weight != s_textWeight;
+        s_textWeight = weight;
+        if (save && Twisty.Config.Settings.TextWeight != null)
+            Twisty.Config.Settings.TextWeight.Value = weight;
+
+        if (!changed || !s_ready)
+            return;
+
+        if (s_textMaterial != null)
+            ApplyTextStyle(s_textMaterial);
+        if (s_tabletTextMaterial != null)
+            ApplyTextStyle(s_tabletTextMaterial);
+
+        // Thicker faces need more mesh padding; rebuild every label that uses our materials.
+        bool dilate = SupportsDilate;
+        ForEachLabel(t =>
+        {
+            if (!dilate)
+                ApplyWeightStyle(t);
+            t.havePropertiesChanged = true;
+            t.ForceMeshUpdate(true);
+        });
+        RaiseThemeChanged();
+    }
+
+    /// <summary>
+    /// For fonts whose shader cannot dilate (non-SDF), weight falls back to TMP's bold style (added, never removed).
+    /// Called for every new label; a no-op for SDF fonts, where the shared material carries the weight.
+    /// </summary>
+    internal static void ApplyWeightStyle(TextMeshPro t)
+    {
+        if (!SupportsDilate && s_textWeight > 0)
+            t.fontStyle |= FontStyles.Bold;
+    }
+
+    private static bool SupportsDilate => s_textMaterial != null && s_textMaterial.HasProperty(ShaderUtilities.ID_FaceDilate);
+
+    /// <summary>Parses "#RRGGBB" or "RRGGBB" (case-insensitive).</summary>
+    internal static bool TryParseHex(string? hex, out Color color)
+    {
+        color = DefaultAccent;
+        if (string.IsNullOrEmpty(hex))
+            return false;
+        string h = hex!.Trim();
+        if (h.StartsWith("#", StringComparison.Ordinal))
+            h = h.Substring(1);
+        if (h.Length != 6)
+            return false;
+        if (!int.TryParse(h, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out int v))
+            return false;
+        color = new Color32((byte)(v >> 16), (byte)(v >> 8), (byte)v, 255);
+        return true;
+    }
+
+    /// <summary>"#RRGGBB" (upper case).</summary>
+    internal static string ToHex(Color c)
+    {
+        Color32 c32 = c;
+        return "#" + c32.r.ToString("X2") + c32.g.ToString("X2") + c32.b.ToString("X2");
+    }
+
+    private static Color Normalise(Color c)
+    {
+        float max = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+        if (max < 0.05f)
+            return new Color(0.92f, 0.92f, 0.92f, 1f);
+        float k = 0.92f / max;
+        return new Color(c.r * k, c.g * k, c.b * k, 1f);
+    }
+
+    private static Color DimFor(Color accentN) =>
+        new(Mathf.Lerp(1f, accentN.r, 0.24f), Mathf.Lerp(1f, accentN.g, 0.24f), Mathf.Lerp(1f, accentN.b, 0.24f), 0.85f);
+
+    private static bool ApproxEqual(Color a, Color b) =>
+        Mathf.Abs(a.r - b.r) < 0.004f && Mathf.Abs(a.g - b.g) < 0.004f && Mathf.Abs(a.b - b.b) < 0.004f && Mathf.Abs(a.a - b.a) < 0.004f;
+
+    private static void SetMaterialColor(Material m, Color color, bool textured)
+    {
+        if (m.HasProperty(IdSurface))
+        {
+            if (m.HasProperty(IdBaseColor))
+                m.SetColor(IdBaseColor, color);
+        }
+        else if (m.HasProperty(IdSrcBlend))
+        {
+            m.SetColor(IdColor, textured ? FlatGlassColor(color) : color);
+        }
+        else if (m.HasProperty(IdColor))
+        {
+            m.SetColor(IdColor, color);
+        }
+    }
+
+    /// <summary>Calls <paramref name="action"/> for every label (active or not) drawn with one of our text materials.</summary>
+    private static void ForEachLabel(Action<TextMeshPro> action)
+    {
+        if (s_textMaterial == null && s_tabletTextMaterial == null)
+            return;
+        TextMeshPro[] all = Resources.FindObjectsOfTypeAll<TextMeshPro>();
+        for (int i = 0; i < all.Length; i++)
+        {
+            TextMeshPro t = all[i];
+            if (t == null)
+                continue;
+            Material shared = t.fontSharedMaterial;
+            if (shared == null || (shared != s_textMaterial && shared != s_tabletTextMaterial))
+                continue;
+            try
+            {
+                action(t);
+            }
+            catch (Exception ex)
+            {
+                Twisty.Log.Once("GlassTheme.ForEachLabel", ex);
+            }
+        }
+    }
+
+    private static void RaiseThemeChanged()
+    {
+        try
+        {
+            ThemeChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            Twisty.Log.Once("GlassTheme.ThemeChanged", ex);
+        }
+    }
+
     // ------------------------------------------------------------------ internal helpers
 
     /// <summary>The player's VR camera (GTPlayer.mainCamera, falling back to Camera.main).</summary>
@@ -382,21 +588,34 @@ public static class GlassTheme
 
     // sRGB tints multiplied with the baked (neutral, premultiplied) glass. Values above 1 brighten highlights.
     // Alpha scales how much of the background is covered; keep tint.a * 0.9 (max texel alpha) <= 1.
+    // The accent tones are the normalised accent washed toward white by w and scaled by k; with the default red
+    // they reproduce the original hand-tuned values. Danger / Ok / Warn are status colours and stay fixed.
     private static Color ToneTint(GlassTone tone) => tone switch
     {
-        GlassTone.Base => new Color(1.00f, 0.30f, 0.34f, 1.00f),
-        GlassTone.Raised => new Color(1.12f, 0.40f, 0.44f, 1.00f),
-        GlassTone.Hover => new Color(1.32f, 0.60f, 0.64f, 1.00f),
-        GlassTone.Pressed => new Color(1.60f, 0.88f, 0.90f, 1.08f),
-        GlassTone.Accent => new Color(1.45f, 0.30f, 0.34f, 1.06f),
+        GlassTone.Base => AccentMix(0.15f, 1.07f, 1.00f),
+        GlassTone.Raised => AccentMix(0.25f, 1.20f, 1.00f),
+        GlassTone.Hover => AccentMix(0.38f, 1.39f, 1.00f),
+        GlassTone.Pressed => AccentMix(0.55f, 1.66f, 1.08f),
+        GlassTone.Accent => AccentMix(0.10f, 1.55f, 1.06f),
         GlassTone.Danger => new Color(1.30f, 0.10f, 0.14f, 1.08f),
         GlassTone.Ok => new Color(0.40f, 1.15f, 0.62f, 1.00f),
         GlassTone.Warn => new Color(1.25f, 0.80f, 0.25f, 1.00f),
-        GlassTone.Dark => new Color(0.55f, 0.10f, 0.13f, 1.10f),
-        _ => new Color(1.00f, 0.30f, 0.34f, 1.00f),
+        GlassTone.Dark => AccentMix(0.05f, 0.60f, 1.10f),
+        _ => AccentMix(0.15f, 1.07f, 1.00f),
     };
 
-    private static readonly Color LaserColor = new(1f, 0.16f, 0.2f, 0.9f);
+    private static Color AccentMix(float towardWhite, float scale, float alpha)
+    {
+        Color a = s_accentN;
+        return new Color(
+            Mathf.Lerp(a.r, 1f, towardWhite) * scale,
+            Mathf.Lerp(a.g, 1f, towardWhite) * scale,
+            Mathf.Lerp(a.b, 1f, towardWhite) * scale,
+            alpha);
+    }
+
+    private static Color LaserColor =>
+        new(Mathf.Min(1f, s_accentN.r * 1.087f), Mathf.Min(1f, s_accentN.g * 1.087f), Mathf.Min(1f, s_accentN.b * 1.087f), 0.9f);
 
     // ------------------------------------------------------------------ shaders & materials
 
@@ -745,16 +964,27 @@ public static class GlassTheme
         // TMP shaders read ZTest from unity_GUIZTestMode; pin it to LessEqual so walls still hide text.
         m.SetFloat(IdGuiZTest, (float)CompareFunction.LessEqual);
 
-        // A thin dark-red outline keeps text legible over bright scenery behind the glass.
+        ApplyTextStyle(m);
+        return m;
+    }
+
+    // Face dilation per text weight (normal / bold / heavy). SDF only; the outline is added on top.
+    private static readonly float[] WeightDilate = { 0f, 0.22f, 0.40f };
+
+    /// <summary>Weight (face dilation) and a thin dark outline in the accent hue, for legibility over bright scenery.</summary>
+    private static void ApplyTextStyle(Material m)
+    {
+        if (m.HasProperty(ShaderUtilities.ID_FaceDilate))
+            m.SetFloat(ShaderUtilities.ID_FaceDilate, WeightDilate[Mathf.Clamp(s_textWeight, 0, 2)]);
+
         if (m.HasProperty(ShaderUtilities.ID_OutlineWidth))
         {
+            Color a = s_accentN;
             m.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.12f);
-            m.SetColor(ShaderUtilities.ID_OutlineColor, new Color(0.16f, 0f, 0.02f, 0.85f));
+            m.SetColor(ShaderUtilities.ID_OutlineColor, new Color(a.r * 0.17f, a.g * 0.17f, a.b * 0.17f, 0.85f));
             m.EnableKeyword(ShaderUtilities.Keyword_Outline);
-            ShaderUtilities.UpdateShaderRatios(m);
         }
-
-        return m;
+        ShaderUtilities.UpdateShaderRatios(m);
     }
 
 

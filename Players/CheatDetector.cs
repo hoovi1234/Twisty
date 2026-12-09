@@ -60,6 +60,14 @@ public static class CheatDetector
     private const float TagRollbackSeconds = 0.5f;
     private const float FarTagLatchSeconds = 60f;
 
+    // Rate detections: N events (the ring size) within the window.
+    private const float TagSpamWindow = 1.5f;      // 4 tags
+    private const float TagSpamLatchSeconds = 30f;
+    private const float NameSpamWindow = 60f;      // 3 name changes
+    private const float NameSpamLatchSeconds = 60f;
+    private const float ColorSpamWindow = 3f;      // 10 colour changes
+    private const float ColorSpamLatchSeconds = 30f;
+
     // Polling checks
     private const float PropScanInterval = 2f;
     private const float NoUserIdGraceSeconds = 3f;
@@ -301,6 +309,9 @@ public static class CheatDetector
         ExpireTeleport(info, now);
         ExpireLatch(info, Suspicion.Speed, info.SpeedUntil, now);
         ExpireLatch(info, Suspicion.FarTag, info.FarTagUntil, now);
+        ExpireLatch(info, Suspicion.TagSpam, info.TagSpamUntil, now);
+        ExpireLatch(info, Suspicion.NameSpam, info.NameSpamUntil, now);
+        ExpireLatch(info, Suspicion.ColorSpam, info.ColorSpamUntil, now);
         EvaluateLongArms(info, now, fresh);
         EvaluateProperties(info, now);
         EvaluateName(info);
@@ -634,6 +645,12 @@ public static class CheatDetector
     /// <summary>The master broadcast a tag by <paramref name="tagger"/> on <paramref name="taggedRig"/>.</summary>
     internal static void OnTag(PlayerInfo tagger, VRRig taggedRig, float now)
     {
+        if (RecordEvent(tagger.TagTimes, ref tagger.TagHead, now, TagSpamWindow))
+        {
+            tagger.TagSpamUntil = now + TagSpamLatchSeconds;
+            tagger.SetFlag(Suspicion.TagSpam, $"{tagger.TagTimes.Length} tags within {TagSpamWindow:0.0}s");
+        }
+
         var taggerRig = tagger.Rig;
         if (taggerRig == null || taggedRig == null || !tagger.HasPacket || now - tagger.FirstPacketTime < MovementWarmupSeconds)
             return;
@@ -651,6 +668,38 @@ public static class CheatDetector
 
         tagger.FarTagUntil = now + FarTagLatchSeconds;
         tagger.SetFlag(Suspicion.FarTag, $"Tagged from {distance:0.0}m (max {limit:0.0})");
+    }
+
+    /// <summary>The player's nickname changed (not the first time it was seen).</summary>
+    internal static void OnNameChanged(PlayerInfo info, float now)
+    {
+        if (RecordEvent(info.NameChangeTimes, ref info.NameChangeHead, now, NameSpamWindow))
+        {
+            info.NameSpamUntil = now + NameSpamLatchSeconds;
+            info.SetFlag(Suspicion.NameSpam, $"{info.NameChangeTimes.Length} name changes within {NameSpamWindow:0}s");
+        }
+    }
+
+    /// <summary>The player's colour changed (not the first time it was seen).</summary>
+    internal static void OnColorChanged(PlayerInfo info, float now)
+    {
+        if (RecordEvent(info.ColorChangeTimes, ref info.ColorChangeHead, now, ColorSpamWindow))
+        {
+            info.ColorSpamUntil = now + ColorSpamLatchSeconds;
+            info.SetFlag(Suspicion.ColorSpam, $"{info.ColorChangeTimes.Length} colour changes within {ColorSpamWindow:0}s");
+        }
+    }
+
+    /// <summary>
+    /// Stores <paramref name="now"/> in the ring and returns true when the ring is full of events no older than
+    /// <paramref name="window"/> seconds, i.e. ring-size events happened within the window.
+    /// </summary>
+    private static bool RecordEvent(float[] times, ref int head, float now, float window)
+    {
+        times[head] = now;
+        head = (head + 1) % times.Length;
+        float oldest = times[head];   // the slot written longest ago
+        return now - oldest <= window;
     }
 
     // ------------------------------------------------------------------

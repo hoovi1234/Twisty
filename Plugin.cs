@@ -28,6 +28,7 @@ public class Plugin : BaseUnityPlugin
         Log = Logger;
 
         Settings.Init(Config);
+        GlassTheme.LoadThemeSettings();
         HarmonyPatches.Patch();
         GorillaTagger.OnPlayerSpawned(() => MethodUtilities.Attempt(Init));
     }
