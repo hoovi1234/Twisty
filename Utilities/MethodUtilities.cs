@@ -1,5 +1,4 @@
 using System;
-using UnityEngine;
 
 namespace Twisty.Utilities;
 
@@ -9,17 +8,20 @@ namespace Twisty.Utilities;
 public static class MethodUtilities
 {
     /// <summary>
-    /// Returns true if the provided Action caused no errors in execution.
+    /// Runs <paramref name="method"/> and returns true if it completed without throwing.
+    /// Any exception is logged (not rethrown).
     /// </summary>
     public static bool Attempt(Action method)
     {
-        try { method(); }
+        try
+        {
+            method();
+            return true;
+        }
         catch (Exception ex)
         {
-            Debug.LogError(ex);
+            Log.Error(ex.ToString());
             return false;
         }
-
-        return true;
     }
 }

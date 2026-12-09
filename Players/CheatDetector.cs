@@ -1,0 +1,586 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+using Twisty.Config;
+using Twisty.Utilities;
+using UnityEngine;
+
+namespace Twisty.Players;
+
+/// <summary>
+/// Heuristic cheat signals for remote players. Everything a remote client sends is under its control,
+/// so these are hints, not proof.
+/// <para><see cref="OnPacket"/> runs for every received rig serialize (sample collection, latching events);
+/// <see cref="Evaluate"/> runs a few times per second per player (sustained-duration decisions, expiry, polling checks).</para>
+/// Reasons are built only when a flag is raised or its displayed numbers change, never per frame.
+/// </summary>
+public static class CheatDetector
+{
+    // General
+    private const float WarmupSeconds = 5f;          // ignore fps samples right after the first packet
+    private const float MovementWarmupSeconds = 3f;  // ignore movement checks right after the first packet
+    private const float StalePacketSeconds = 1.5f;   // no new sustained flags when packets stopped
+
+    // FPS
+    private const float LowFpsGapTolerance = 1f;     // brief good samples do not break a low streak
+    private const float LowFpsRecoverSeconds = 3f;
+    private const float ZeroFpsSeconds = 2f;
+    private const float ZeroFpsRecoverSeconds = 5f;
+    private const float MismatchDelta = 60f;
+    private const float MismatchSeconds = 5f;
+    private const float MismatchRecoverSeconds = 3f;
+    private const float FpsEmaTimeConstant = 1.5f;
+    private const int MaxPacketFps = 255;
+
+    // Packet bits
+    private const float NonVanillaLatchSeconds = 30f;
+    private const int TeleportBit = 0x100;
+    private const int PortalBit = 0x800000;
+    // Rope, rope-photon-view, hand link (carried/thrown), hoverboard, moving surface: legitimately fast.
+    private const int SpeedExemptMask = TeleportBit | PortalBit | 0x400 | 0x800 | 0x1000 | 0x2000 | 0x8000;
+
+    // Movement
+    private const float TeleportDistance = 6f;
+    private const float TeleportPlausibleSpeed = 30f; // allowance for gaps between packets (packet loss)
+    private const double TeleportMaxPacketGap = 2.0;
+    private const float TeleportWindowSeconds = 30f;
+    private const float TeleportLatchSeconds = 30f;
+    private const int TeleportsToFlag = 2;
+    private const float SpeedLimit = 25f;
+    private const int SpeedPackets = 3;
+    private const float SpeedLatchSeconds = 10f;
+    private const float LongArmsRatio = 1.45f;
+    private const float LongArmsSeconds = 1.5f;
+    private const float LongArmsRecoverSeconds = 3f;
+
+    // Tags
+    private const float TagRange = 6f;
+    private const float TagSlack = 1.5f;
+    private const float TagRollbackSeconds = 0.5f;
+    private const float FarTagLatchSeconds = 60f;
+
+    // Polling checks
+    private const float PropScanInterval = 2f;
+    private const float NoUserIdGraceSeconds = 3f;
+    private const int MaxNameLength = 12;
+    private const int MaxReasonLength = 40;
+
+    private const string ReasonPacketFlags = "Unused packet flag bits set";
+    private const string ReasonCompetitiveBits = "Unused fps/turn bits set";
+    private const string ReasonTurnValue = "Impossible turn setting sent";
+    private const string ReasonStatsBits = "Unused player-stats bits set";
+    private const string ReasonNoUserId = "No user ID in room";
+    private const string ReasonNameChars = "Name has non-alphanumeric chars";
+
+    private static readonly HashSet<string> s_knownPlayerProperties = new(StringComparer.Ordinal)
+    {
+        "didTutorial", "mothershipId", "platform", "gtfcExpirationTime", "isRedTeam",
+    };
+
+    private static readonly List<string> s_unknownKeys = new(8);
+    private static readonly StringBuilder s_reason = new(64);
+
+    // ------------------------------------------------------------------
+    // Per packet
+    // ------------------------------------------------------------------
+
+    internal static void OnPacket(PlayerInfo info, in InputStruct data, Vector3 prevSyncPos, Vector3 newSyncPos, float now)
+    {
+        int packedFields = data.packedFields;
+
+        CheckPacketBits(info, in data, now);
+        SampleFps(info, data.packedCompetitiveData & 0xFF, now);
+
+        bool movementWarm = info.PacketCount > 1 && now - info.FirstPacketTime >= MovementWarmupSeconds;
+        double packetGap = info.LastServerTime >= 0d ? data.serverTimeStamp - info.LastServerTime : -1d;
+        info.LastServerTime = data.serverTimeStamp;
+
+        var rig = info.Rig;
+        float scale = rig != null ? Mathf.Max(0.05f, rig.scaleFactor) : 1f;
+
+        bool teleported = false;
+        if (movementWarm && (packedFields & (TeleportBit | PortalBit)) == 0 && packetGap >= 0d && packetGap <= TeleportMaxPacketGap)
+        {
+            float allowed = Mathf.Max(TeleportDistance, TeleportPlausibleSpeed * (float)packetGap) * scale;
+            float jump = (newSyncPos - prevSyncPos).magnitude;
+            if (jump > allowed)
+            {
+                teleported = true;
+                RegisterTeleport(info, jump, now);
+            }
+        }
+
+        if (movementWarm && !teleported && (packedFields & SpeedExemptMask) == 0 && rig != null)
+            SampleSpeed(info, rig.LatestVelocity().magnitude, scale, now);
+        else
+            info.SpeedStreak = 0;
+    }
+
+    private static void CheckPacketBits(PlayerInfo info, in InputStruct data, float now)
+    {
+        string? why = null;
+        int competitive = data.packedCompetitiveData & 0xFFFF;
+
+        if ((data.packedFields & 0xFF) != 0)
+            why = ReasonPacketFlags;
+        else if ((competitive >> 13) != 0)
+            why = ReasonCompetitiveBits;
+        else if (((competitive >> 8) & 31) >= 30)
+            why = ReasonTurnValue;
+        else if (((ulong)data.packedGTPlayerStats >> 48) != 0)
+            why = ReasonStatsBits;
+
+        if (why == null)
+            return;
+
+        info.NonVanillaUntil = now + NonVanillaLatchSeconds;
+        info.SetFlag(Suspicion.NonVanillaPacket, why);
+    }
+
+    private static void SampleFps(PlayerInfo info, int fps, float now)
+    {
+        if (now - info.FirstPacketTime < WarmupSeconds)
+            return;
+
+        // Zero fps: vanilla only reports 0 after a >2 s frame, during which it sends nothing.
+        if (fps == 0)
+        {
+            if (info.ZeroFpsStart < 0f)
+                info.ZeroFpsStart = now;
+            info.ZeroFpsRecoverStart = -1f;
+        }
+        else
+        {
+            if (info.ZeroFpsRecoverStart < 0f)
+                info.ZeroFpsRecoverStart = now;
+            if (!info.HasFlag(Suspicion.ZeroFps))
+                info.ZeroFpsStart = -1f;
+        }
+
+        // Low fps (zero is handled above).
+        int threshold = LowFpsThreshold();
+        if (fps > 0 && fps < threshold)
+        {
+            if (info.LastLowFpsStart < 0f)
+            {
+                info.LastLowFpsStart = now;
+                info.LowFpsMin = fps;
+            }
+            else if (fps < info.LowFpsMin)
+            {
+                info.LowFpsMin = fps;
+            }
+
+            info.LowFpsRecoverStart = -1f;
+        }
+        else if (fps >= threshold)
+        {
+            if (info.LowFpsRecoverStart < 0f)
+                info.LowFpsRecoverStart = now;
+            if (!info.HasFlag(Suspicion.LowFps) && info.LastLowFpsStart >= 0f && now - info.LowFpsRecoverStart >= LowFpsGapTolerance)
+                ResetLowFps(info);
+        }
+
+        // Packet fps (EMA) vs averaged PlayerStats fps.
+        if (fps > 0)
+        {
+            if (info.FpsEma < 0f)
+            {
+                info.FpsEma = fps;
+            }
+            else
+            {
+                float dt = Mathf.Max(0f, now - info.FpsEmaTime);
+                float alpha = 1f - Mathf.Exp(-dt / FpsEmaTimeConstant);
+                info.FpsEma += (fps - info.FpsEma) * alpha;
+            }
+
+            info.FpsEmaTime = now;
+        }
+
+        int stats = Mathf.Min(info.AvgFps, MaxPacketFps);
+        bool mismatch = info.FpsEma > 0f && stats > 0 && Mathf.Abs(info.FpsEma - stats) > MismatchDelta;
+        if (mismatch)
+        {
+            if (info.FpsMismatchStart < 0f)
+                info.FpsMismatchStart = now;
+            info.FpsMismatchRecoverStart = -1f;
+        }
+        else
+        {
+            if (info.FpsMismatchRecoverStart < 0f)
+                info.FpsMismatchRecoverStart = now;
+            if (!info.HasFlag(Suspicion.FpsMismatch))
+                info.FpsMismatchStart = -1f;
+        }
+    }
+
+    private static void RegisterTeleport(PlayerInfo info, float jump, float now)
+    {
+        var times = info.TeleportTimes;
+        times[info.TeleportHead] = now;
+        info.TeleportHead = (info.TeleportHead + 1) % times.Length;
+
+        int recent = 0;
+        for (int i = 0; i < times.Length; i++)
+        {
+            if (now - times[i] <= TeleportWindowSeconds)
+                recent++;
+        }
+
+        info.TeleportMaxJump = recent <= 1 ? jump : Mathf.Max(info.TeleportMaxJump, jump);
+        if (recent < TeleportsToFlag)
+            return;
+
+        info.TeleportUntil = now + TeleportLatchSeconds;
+        info.SetFlag(Suspicion.Teleport, $"{recent} jumps in 30s, max {info.TeleportMaxJump:0}m");
+    }
+
+    private static void SampleSpeed(PlayerInfo info, float speed, float scale, float now)
+    {
+        if (speed <= SpeedLimit * scale)
+        {
+            info.SpeedStreak = 0;
+            return;
+        }
+
+        info.SpeedStreak++;
+        if (info.SpeedStreak < SpeedPackets)
+            return;
+
+        info.SpeedUntil = now + SpeedLatchSeconds;
+        int shown = Mathf.RoundToInt(speed / scale);
+        if (!info.HasFlag(Suspicion.Speed) || shown > info.SpeedReasonValue)
+        {
+            info.SpeedReasonValue = shown;
+            info.SetFlag(Suspicion.Speed, $"Moving {shown} m/s (>{SpeedLimit:0})");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Periodic (~4 Hz per player)
+    // ------------------------------------------------------------------
+
+    public static void Evaluate(PlayerInfo info, float now)
+    {
+        if (info == null)
+            return;
+
+        bool fresh = info.HasPacket && now - info.LastPacketTime <= StalePacketSeconds;
+
+        EvaluateLowFps(info, now, fresh);
+        EvaluateZeroFps(info, now, fresh);
+        EvaluateMismatch(info, now, fresh);
+        ExpireLatch(info, Suspicion.NonVanillaPacket, info.NonVanillaUntil, now);
+        ExpireTeleport(info, now);
+        ExpireLatch(info, Suspicion.Speed, info.SpeedUntil, now);
+        ExpireLatch(info, Suspicion.FarTag, info.FarTagUntil, now);
+        EvaluateLongArms(info, now, fresh);
+        EvaluateProperties(info, now);
+        EvaluateName(info);
+        EvaluateUserId(info, now);
+    }
+
+    private static void EvaluateLowFps(PlayerInfo info, float now, bool fresh)
+    {
+        bool flagged = info.HasFlag(Suspicion.LowFps);
+        if (flagged)
+        {
+            if (info.LowFpsRecoverStart >= 0f && now - info.LowFpsRecoverStart >= LowFpsRecoverSeconds)
+            {
+                info.ClearFlag(Suspicion.LowFps);
+                ResetLowFps(info);
+                return;
+            }
+
+            UpdateLowFpsReason(info, now);
+            return;
+        }
+
+        if (!fresh || info.LastLowFpsStart < 0f || info.LowFpsRecoverStart >= 0f)
+            return;
+
+        if (now - info.LastLowFpsStart >= LowFpsSeconds())
+            UpdateLowFpsReason(info, now);
+    }
+
+    private static void UpdateLowFpsReason(PlayerInfo info, float now)
+    {
+        if (info.LastLowFpsStart < 0f)
+            return;
+
+        // Freeze the duration while recovering or while packets have stopped.
+        float end = info.LowFpsRecoverStart >= 0f ? info.LowFpsRecoverStart : Mathf.Min(now, info.LastPacketTime);
+        int secs = Mathf.Max(0, (int)(end - info.LastLowFpsStart));
+        int threshold = LowFpsThreshold();
+        int min = info.LowFpsMin == int.MaxValue ? 0 : info.LowFpsMin;
+
+        if (info.HasFlag(Suspicion.LowFps) && secs == info.LowFpsReasonSecs && min == info.LowFpsReasonFps && threshold == info.LowFpsReasonThreshold)
+            return;
+
+        info.LowFpsReasonSecs = secs;
+        info.LowFpsReasonFps = min;
+        info.LowFpsReasonThreshold = threshold;
+        info.SetFlag(Suspicion.LowFps, $"FPS {min} for {secs}s (<{threshold})");
+    }
+
+    private static void ResetLowFps(PlayerInfo info)
+    {
+        info.LastLowFpsStart = -1f;
+        info.LowFpsMin = int.MaxValue;
+        info.LowFpsReasonSecs = -1;
+        info.LowFpsReasonFps = -1;
+    }
+
+    private static void EvaluateZeroFps(PlayerInfo info, float now, bool fresh)
+    {
+        if (info.HasFlag(Suspicion.ZeroFps))
+        {
+            if (info.ZeroFpsRecoverStart >= 0f && now - info.ZeroFpsRecoverStart >= ZeroFpsRecoverSeconds)
+            {
+                info.ClearFlag(Suspicion.ZeroFps);
+                info.ZeroFpsStart = -1f;
+            }
+
+            return;
+        }
+
+        if (fresh && info.ZeroFpsStart >= 0f && info.ZeroFpsRecoverStart < 0f && now - info.ZeroFpsStart >= ZeroFpsSeconds)
+            info.SetFlag(Suspicion.ZeroFps, "FPS 0 while sending packets");
+    }
+
+    private static void EvaluateMismatch(PlayerInfo info, float now, bool fresh)
+    {
+        if (info.HasFlag(Suspicion.FpsMismatch))
+        {
+            if (info.FpsMismatchRecoverStart >= 0f && now - info.FpsMismatchRecoverStart >= MismatchRecoverSeconds)
+            {
+                info.ClearFlag(Suspicion.FpsMismatch);
+                info.FpsMismatchStart = -1f;
+            }
+
+            return;
+        }
+
+        if (!fresh || info.FpsMismatchStart < 0f || info.FpsMismatchRecoverStart >= 0f || now - info.FpsMismatchStart < MismatchSeconds)
+            return;
+
+        info.FpsMismatchReasonA = Mathf.RoundToInt(info.FpsEma);
+        info.FpsMismatchReasonB = Mathf.Min(info.AvgFps, MaxPacketFps);
+        info.SetFlag(Suspicion.FpsMismatch, $"Packet {info.FpsMismatchReasonA} vs stats {info.FpsMismatchReasonB} FPS");
+    }
+
+    private static void ExpireLatch(PlayerInfo info, Suspicion flag, float until, float now)
+    {
+        if (info.HasFlag(flag) && now >= until)
+            info.ClearFlag(flag);
+    }
+
+    private static void ExpireTeleport(PlayerInfo info, float now)
+    {
+        if (info.HasFlag(Suspicion.Teleport) && now >= info.TeleportUntil)
+        {
+            info.ClearFlag(Suspicion.Teleport);
+            info.TeleportMaxJump = 0f;
+        }
+    }
+
+    private static void EvaluateLongArms(PlayerInfo info, float now, bool fresh)
+    {
+        var rig = info.Rig;
+        if (rig == null || !fresh || now - info.FirstPacketTime < MovementWarmupSeconds)
+            return;
+
+        var head = rig.head?.rigTarget;
+        var left = rig.leftHand?.rigTarget;
+        var right = rig.rightHand?.rigTarget;
+        if (head == null || left == null || right == null)
+            return;
+
+        // Measure in rig-local space: removes the rig's (zone-dependent) scale.
+        var root = rig.transform;
+        Vector3 h = root.InverseTransformPoint(head.position);
+        float reach = Mathf.Max(
+            (root.InverseTransformPoint(left.position) - h).magnitude,
+            (root.InverseTransformPoint(right.position) - h).magnitude);
+
+        bool flagged = info.HasFlag(Suspicion.LongArms);
+        if (reach > LongArmsRatio)
+        {
+            if (info.LongArmsStart < 0f)
+                info.LongArmsStart = now;
+            info.LongArmsRecoverStart = -1f;
+
+            if (now - info.LongArmsStart < LongArmsSeconds)
+                return;
+
+            int shown = Mathf.RoundToInt(reach * 100f);
+            if (!flagged || shown >= info.LongArmsReasonCm + 10)
+            {
+                info.LongArmsReasonCm = shown;
+                info.SetFlag(Suspicion.LongArms, $"Reach {reach:0.00}m (>{LongArmsRatio:0.00})");
+            }
+
+            return;
+        }
+
+        if (info.LongArmsRecoverStart < 0f)
+            info.LongArmsRecoverStart = now;
+
+        if (!flagged)
+        {
+            info.LongArmsStart = -1f;
+        }
+        else if (now - info.LongArmsRecoverStart >= LongArmsRecoverSeconds)
+        {
+            info.ClearFlag(Suspicion.LongArms);
+            info.LongArmsStart = -1f;
+            info.LongArmsReasonCm = -1;
+        }
+    }
+
+    private static void EvaluateProperties(PlayerInfo info, float now)
+    {
+        if (Settings.FlagUnknownProperties is { Value: false })
+        {
+            info.ClearFlag(Suspicion.ModProperties);
+            info.PropSignature = 0;
+            return;
+        }
+
+        if (now < info.NextPropScan)
+            return;
+        info.NextPropScan = now + PropScanInterval;
+
+        ExitGames.Client.Photon.Hashtable? props;
+        try
+        {
+            props = info.Player?.GetPlayerRef()?.CustomProperties;
+        }
+        catch (Exception)
+        {
+            return; // player ref not available (left / not a PUN player)
+        }
+
+        if (props == null)
+            return;
+
+        s_unknownKeys.Clear();
+        int signature = 17;
+        foreach (DictionaryEntry entry in (IDictionary)props)
+        {
+            if (entry.Key is not string key || s_knownPlayerProperties.Contains(key))
+                continue;
+            s_unknownKeys.Add(key);
+            signature += key.GetHashCode(); // order independent
+        }
+
+        if (s_unknownKeys.Count == 0)
+        {
+            info.ClearFlag(Suspicion.ModProperties);
+            info.PropSignature = 0;
+            return;
+        }
+
+        signature ^= s_unknownKeys.Count;
+        if (info.HasFlag(Suspicion.ModProperties) && signature == info.PropSignature)
+            return;
+        info.PropSignature = signature;
+
+        s_unknownKeys.Sort(StringComparer.Ordinal);
+        var sb = s_reason;
+        sb.Length = 0;
+        sb.Append("Props: ");
+        int shown = 0;
+        for (; shown < s_unknownKeys.Count && shown < 3; shown++)
+        {
+            if (shown > 0)
+                sb.Append(", ");
+            sb.Append(TextUtil.Clean(s_unknownKeys[shown], 12));
+        }
+
+        if (s_unknownKeys.Count > shown)
+            sb.Append(" +").Append(s_unknownKeys.Count - shown);
+
+        info.SetFlag(Suspicion.ModProperties, TextUtil.Clean(sb.ToString(), MaxReasonLength));
+    }
+
+    private static void EvaluateName(PlayerInfo info)
+    {
+        string raw = info.RawNickName;
+        if (ReferenceEquals(info.BadNameCheckedFor, raw))
+            return;
+        info.BadNameCheckedFor = raw;
+
+        if (string.IsNullOrEmpty(raw))
+        {
+            info.ClearFlag(Suspicion.BadName);
+            return;
+        }
+
+        if (raw.Length > MaxNameLength)
+            info.SetFlag(Suspicion.BadName, $"Name is {raw.Length} chars (>{MaxNameLength})");
+        else if (!TextUtil.IsAlphaNumeric(raw))
+            info.SetFlag(Suspicion.BadName, ReasonNameChars);
+        else
+            info.ClearFlag(Suspicion.BadName);
+    }
+
+    private static void EvaluateUserId(PlayerInfo info, float now)
+    {
+        var ns = NetworkSystem.Instance;
+        bool inRoom = ns != null && ns.InRoom;
+        if (inRoom && now - info.TrackedSince >= NoUserIdGraceSeconds && string.IsNullOrEmpty(info.Player?.UserId))
+            info.SetFlag(Suspicion.NoUserId, ReasonNoUserId);
+        else if (!string.IsNullOrEmpty(info.UserId))
+            info.ClearFlag(Suspicion.NoUserId);
+    }
+
+    // ------------------------------------------------------------------
+    // Events forwarded by PlayerTracker
+    // ------------------------------------------------------------------
+
+    /// <summary>The game's own anti-cheat (MonkeAgent.SendReport) reported this player.</summary>
+    internal static void OnGameReport(PlayerInfo info, string? reason)
+    {
+        reason ??= "";
+        if (info.HasFlag(Suspicion.GameReport) && string.Equals(info.LastGameReportRaw, reason, StringComparison.Ordinal))
+            return;
+        info.LastGameReportRaw = reason;
+
+        string text = TextUtil.Clean(reason, MaxReasonLength);
+        if (text.Length == 0)
+            text = "Reported by game anti-cheat";
+        info.SetFlag(Suspicion.GameReport, text);
+        Log.Info($"Game anti-cheat report observed for {info.DisplayName} ({info.UserId}): {text}");
+    }
+
+    /// <summary>The master broadcast a tag by <paramref name="tagger"/> on <paramref name="taggedRig"/>.</summary>
+    internal static void OnTag(PlayerInfo tagger, VRRig taggedRig, float now)
+    {
+        var taggerRig = tagger.Rig;
+        if (taggerRig == null || taggedRig == null || !tagger.HasPacket || now - tagger.FirstPacketTime < MovementWarmupSeconds)
+            return;
+
+        Vector3 taggedPos = taggedRig.isOfflineVRRig ? taggedRig.transform.position : taggedRig.syncPos;
+        float scale = Mathf.Max(0.05f, taggerRig.scaleFactor);
+        float limit = TagRange * scale + TagSlack;
+        float distance = (taggerRig.syncPos - taggedPos).magnitude;
+        if (distance <= limit)
+            return;
+
+        // Same rollback test the master uses, with a longer window for our extra latency.
+        if (taggerRig.CheckTagDistanceRollback(taggedRig, TagRange + TagSlack, TagRollbackSeconds))
+            return;
+
+        tagger.FarTagUntil = now + FarTagLatchSeconds;
+        tagger.SetFlag(Suspicion.FarTag, $"Tagged from {distance:0.0}m (max {limit:0.0})");
+    }
+
+    // ------------------------------------------------------------------
+
+    private static int LowFpsThreshold() => Settings.LowFpsThreshold?.Value ?? 45;
+
+    private static float LowFpsSeconds() => Settings.LowFpsSeconds?.Value ?? 4f;
+}

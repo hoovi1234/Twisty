@@ -1,0 +1,324 @@
+using System;
+using UnityEngine;
+
+namespace Twisty.Players;
+
+/// <summary>Individual detection signals. A player can carry several at once.</summary>
+[Flags]
+public enum Suspicion
+{
+    None = 0,
+    LowFps = 1 << 0,
+    ZeroFps = 1 << 1,
+    FpsMismatch = 1 << 2,
+    NonVanillaPacket = 1 << 3,
+    Teleport = 1 << 4,
+    Speed = 1 << 5,
+    LongArms = 1 << 6,
+    ModProperties = 1 << 7,
+    BadName = 1 << 8,
+    NoUserId = 1 << 9,
+    GameReport = 1 << 10,
+    FarTag = 1 << 11,
+}
+
+public enum Severity
+{
+    Clean = 0,
+    Info = 1,
+    Suspicious = 2,
+    Likely = 3,
+}
+
+public enum GTPlatform
+{
+    Unknown,
+    Steam,
+    OculusPC,
+    /// <summary>PC VR, but Steam vs Oculus PC could not be told apart.</summary>
+    PC,
+    Quest,
+    Pico,
+    PSVR,
+}
+
+public struct PlatformResult
+{
+    public GTPlatform Platform;
+
+    /// <summary>Human-readable description of where the verdict came from (constant strings, never null after detection).</summary>
+    public string Source;
+
+    /// <summary>True only when the verdict comes from the session's Photon "platform" property.</summary>
+    public bool Confident;
+
+    public static PlatformResult Unknown => new() { Platform = GTPlatform.Unknown, Source = "", Confident = false };
+
+    /// <summary>Short upper-case label, e.g. "STEAM", "QUEST?" ("?" suffix when not confident). Never allocates.</summary>
+    public string Short => Platform switch
+    {
+        GTPlatform.Steam => Confident ? "STEAM" : "STEAM?",
+        GTPlatform.OculusPC => Confident ? "OCULUS PC" : "OCULUS PC?",
+        GTPlatform.PC => Confident ? "PC" : "PC?",
+        GTPlatform.Quest => Confident ? "QUEST" : "QUEST?",
+        GTPlatform.Pico => Confident ? "PICO" : "PICO?",
+        GTPlatform.PSVR => Confident ? "PSVR" : "PSVR?",
+        _ => "?",
+    };
+
+    public bool SameAs(in PlatformResult other) =>
+        Platform == other.Platform && Confident == other.Confident && string.Equals(Source, other.Source, StringComparison.Ordinal);
+
+    public override string ToString() => Short;
+}
+
+/// <summary>Static metadata about <see cref="Suspicion"/> flags.</summary>
+public static class SuspicionInfo
+{
+    /// <summary>All single flags in bit order (index == bit index).</summary>
+    public static readonly Suspicion[] All =
+    {
+        Suspicion.LowFps, Suspicion.ZeroFps, Suspicion.FpsMismatch, Suspicion.NonVanillaPacket,
+        Suspicion.Teleport, Suspicion.Speed, Suspicion.LongArms, Suspicion.ModProperties,
+        Suspicion.BadName, Suspicion.NoUserId, Suspicion.GameReport, Suspicion.FarTag,
+    };
+
+    public const int Count = 12;
+
+    public static Severity SeverityOf(Suspicion flag) => flag switch
+    {
+        Suspicion.ZeroFps or Suspicion.NonVanillaPacket or Suspicion.GameReport => Severity.Likely,
+        Suspicion.LowFps or Suspicion.FpsMismatch or Suspicion.Teleport or Suspicion.Speed
+            or Suspicion.LongArms or Suspicion.FarTag => Severity.Suspicious,
+        Suspicion.ModProperties or Suspicion.BadName or Suspicion.NoUserId => Severity.Info,
+        _ => Severity.Clean,
+    };
+
+    public static int ScoreOf(Severity severity) => severity switch
+    {
+        Severity.Likely => 3,
+        Severity.Suspicious => 2,
+        Severity.Info => 1,
+        _ => 0,
+    };
+
+    /// <summary>Short upper-case label for UI lists. Never allocates.</summary>
+    public static string Label(Suspicion flag) => flag switch
+    {
+        Suspicion.LowFps => "LOW FPS",
+        Suspicion.ZeroFps => "ZERO FPS",
+        Suspicion.FpsMismatch => "FPS MISMATCH",
+        Suspicion.NonVanillaPacket => "MODDED PACKET",
+        Suspicion.Teleport => "TELEPORT",
+        Suspicion.Speed => "SPEED",
+        Suspicion.LongArms => "LONG ARMS",
+        Suspicion.ModProperties => "MOD PROPERTIES",
+        Suspicion.BadName => "ODD NAME",
+        Suspicion.NoUserId => "NO USER ID",
+        Suspicion.GameReport => "GAME REPORT",
+        Suspicion.FarTag => "FAR TAG",
+        _ => "",
+    };
+
+    /// <summary>Bit index of a single flag, or -1 if <paramref name="flag"/> is not exactly one known bit.</summary>
+    public static int IndexOf(Suspicion flag)
+    {
+        int v = (int)flag;
+        if (v == 0 || (v & (v - 1)) != 0)
+            return -1;
+
+        int index = 0;
+        while ((v >>= 1) != 0)
+            index++;
+        return index < Count ? index : -1;
+    }
+}
+
+/// <summary>
+/// Everything Twisty knows about one remote player. Owned and updated by <see cref="PlayerTracker"/>
+/// on the main thread; UI reads it and compares <see cref="Version"/> to know when to refresh.
+/// A new instance is created whenever a different player occupies a (pooled) rig.
+/// </summary>
+public sealed class PlayerInfo
+{
+    public VRRig Rig;
+    public NetPlayer? Player;
+    public string UserId = "";
+    public int ActorNumber;
+
+    /// <summary>Sanitized visible name (alphanumerics, upper-case, rich-text safe).</summary>
+    public string DisplayName = "";
+
+    /// <summary>Raw Photon NickName exactly as received (may contain anything; do not render unsanitized).</summary>
+    public string RawNickName = "";
+
+    public bool IsMaster;
+    public Color PlayerColor;
+    public PlatformResult Platform = PlatformResult.Unknown;
+
+    // Net stats
+    public bool HasPacket;
+    public int PacketCount;
+    public float LastPacketTime;
+
+    /// <summary>Latest per-packet FPS (VRRig.fps), -1 until the first packet.</summary>
+    public int Fps = -1;
+
+    /// <summary>Averaged FPS from RigContainer.PlayerStats, -1 unknown.</summary>
+    public int AvgFps = -1;
+
+    /// <summary>Minimum per-packet FPS over the last ~10 s, -1 unknown.</summary>
+    public int MinFps = -1;
+
+    /// <summary>PlayerStats.Ping in ms, -1 unknown.</summary>
+    public int Ping = -1;
+
+    // Detection
+    public Suspicion Flags;
+    public Severity Level;
+    public int Score;
+
+    /// <summary>Incremented whenever any UI-visible value changes.</summary>
+    public int Version;
+
+    public float LastLowFpsStart = -1f;
+
+    private readonly string[] _reasons = new string[SuspicionInfo.Count];
+
+    public PlayerInfo(VRRig rig, NetPlayer? player)
+    {
+        Rig = rig;
+        Player = player;
+        for (int i = 0; i < _reasons.Length; i++)
+            _reasons[i] = "";
+        for (int i = 0; i < FpsBucketSecond.Length; i++)
+            FpsBucketSecond[i] = int.MinValue;
+    }
+
+    /// <summary>Reason text for an active flag, or "" when the flag is not set.</summary>
+    public string GetReason(Suspicion flag)
+    {
+        int i = SuspicionInfo.IndexOf(flag);
+        return i >= 0 && (Flags & flag) != 0 ? _reasons[i] : "";
+    }
+
+    /// <summary>Sets a single flag with its reason. Bumps <see cref="Version"/> only if something changed.</summary>
+    public void SetFlag(Suspicion flag, string reason)
+    {
+        int i = SuspicionInfo.IndexOf(flag);
+        if (i < 0)
+            return;
+
+        reason ??= "";
+        bool wasSet = (Flags & flag) != 0;
+        if (wasSet && string.Equals(_reasons[i], reason, StringComparison.Ordinal))
+            return;
+
+        _reasons[i] = reason;
+        Flags |= flag;
+        if (!wasSet)
+            RecomputeSeverity();
+        Version++;
+    }
+
+    public void ClearFlag(Suspicion flag)
+    {
+        if ((Flags & flag) == 0)
+            return;
+
+        Flags &= ~flag;
+        int i = SuspicionInfo.IndexOf(flag);
+        if (i >= 0)
+            _reasons[i] = "";
+        RecomputeSeverity();
+        Version++;
+    }
+
+    public bool HasFlag(Suspicion flag) => (Flags & flag) != 0;
+
+    private void RecomputeSeverity()
+    {
+        var level = Severity.Clean;
+        int score = 0;
+        var all = SuspicionInfo.All;
+        for (int i = 0; i < all.Length; i++)
+        {
+            if ((Flags & all[i]) == 0)
+                continue;
+            var s = SuspicionInfo.SeverityOf(all[i]);
+            if (s > level)
+                level = s;
+            score += SuspicionInfo.ScoreOf(s);
+        }
+
+        Level = level;
+        Score = score;
+    }
+
+    // ------------------------------------------------------------------
+    // Internal state for PlayerTracker / CheatDetector / PlatformDetector
+    // ------------------------------------------------------------------
+
+    internal int SeenFrame;
+    internal float TrackedSince;
+    internal float FirstPacketTime = -1f;
+    internal bool PlatformDirty = true;
+    internal string? LastVisibleName;
+    internal string? LastNickName;
+
+    // Rolling 10 s minimum of per-packet fps: one bucket per whole second.
+    internal readonly int[] FpsBucketMin = new int[10];
+    internal readonly int[] FpsBucketSecond = new int[10];
+
+    // Low FPS
+    internal int LowFpsMin = int.MaxValue;
+    internal float LowFpsRecoverStart = -1f;
+    internal int LowFpsReasonFps = -1;
+    internal int LowFpsReasonSecs = -1;
+    internal int LowFpsReasonThreshold = -1;
+
+    // Zero FPS
+    internal float ZeroFpsStart = -1f;
+    internal float ZeroFpsRecoverStart = -1f;
+
+    // FPS mismatch
+    internal float FpsEma = -1f;
+    internal float FpsEmaTime;
+    internal float FpsMismatchStart = -1f;
+    internal float FpsMismatchRecoverStart = -1f;
+    internal int FpsMismatchReasonA = -1;
+    internal int FpsMismatchReasonB = -1;
+
+    // Non-vanilla packet bits
+    internal float NonVanillaUntil = -1f;
+
+    // Teleport
+    internal readonly float[] TeleportTimes = { -999f, -999f, -999f, -999f };
+    internal int TeleportHead;
+    internal float TeleportUntil = -1f;
+    internal float TeleportMaxJump;
+    internal double LastServerTime = -1d;
+
+    // Speed
+    internal int SpeedStreak;
+    internal float SpeedUntil = -1f;
+    internal int SpeedReasonValue = -1;
+
+    // Long arms
+    internal float LongArmsStart = -1f;
+    internal float LongArmsRecoverStart = -1f;
+    internal int LongArmsReasonCm = -1;
+
+    // Custom properties
+    internal float NextPropScan;
+    internal int PropSignature;
+
+    // Name
+    internal string? BadNameCheckedFor;
+
+    // Game report
+    internal string? LastGameReportRaw;
+
+    // Far tag
+    internal float FarTagUntil = -1f;
+}

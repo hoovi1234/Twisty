@@ -1,0 +1,87 @@
+using BepInEx.Configuration;
+
+namespace Twisty.Config;
+
+/// <summary>
+/// All persisted user settings (BepInEx/config/com.hoovi1234.twisty.cfg).
+/// Entries are bound once in <see cref="Init"/> from <c>Plugin.Awake</c>; every entry is non-null afterwards.
+/// </summary>
+public static class Settings
+{
+    private const string NametagSection = "Nametags";
+    private const string DetectionSection = "Detection";
+    private const string EnvironmentSection = "Environment";
+    private const string TabletSection = "Tablet";
+
+    // Nametags
+    public static ConfigEntry<bool> NametagsEnabled = null!;
+    public static ConfigEntry<bool> NametagShowPlatform = null!;
+    public static ConfigEntry<bool> NametagShowFps = null!;
+    public static ConfigEntry<bool> NametagShowFlags = null!;
+    public static ConfigEntry<float> NametagMaxDistance = null!;
+    public static ConfigEntry<float> NametagScale = null!;
+
+    // Detection
+    public static ConfigEntry<int> LowFpsThreshold = null!;
+    public static ConfigEntry<float> LowFpsSeconds = null!;
+    public static ConfigEntry<bool> FlagUnknownProperties = null!;
+
+    // Environment (persisted)
+    public static ConfigEntry<bool> ForceTime = null!;
+    public static ConfigEntry<int> ForcedTimeIndex = null!;
+    public static ConfigEntry<bool> ForceWeather = null!;
+    public static ConfigEntry<bool> ForcedRain = null!;
+
+    // Tablet / laser
+    public static ConfigEntry<float> TabletScale = null!;
+    public static ConfigEntry<bool> HapticsEnabled = null!;
+
+    private static bool s_initialized;
+
+    public static void Init(ConfigFile cfg)
+    {
+        if (s_initialized)
+            return;
+        s_initialized = true;
+
+        NametagsEnabled = cfg.Bind(NametagSection, "Enabled", true,
+            "Show a nametag above every other player.");
+        NametagShowPlatform = cfg.Bind(NametagSection, "ShowPlatform", true,
+            "Show the detected platform (Steam / Oculus PC / Quest) on nametags.");
+        NametagShowFps = cfg.Bind(NametagSection, "ShowFps", true,
+            "Show the player's reported frame rate on nametags.");
+        NametagShowFlags = cfg.Bind(NametagSection, "ShowFlags", true,
+            "Show a suspicion badge on nametags when a player has detection flags.");
+        NametagMaxDistance = cfg.Bind(NametagSection, "MaxDistance", 40f,
+            new ConfigDescription("Hide nametags of players farther than this (metres).",
+                new AcceptableValueRange<float>(2f, 500f)));
+        NametagScale = cfg.Bind(NametagSection, "Scale", 1f,
+            new ConfigDescription("Nametag size multiplier.",
+                new AcceptableValueRange<float>(0.25f, 4f)));
+
+        LowFpsThreshold = cfg.Bind(DetectionSection, "LowFpsThreshold", 45,
+            new ConfigDescription("Reported FPS strictly below this counts as low.",
+                new AcceptableValueRange<int>(1, 240)));
+        LowFpsSeconds = cfg.Bind(DetectionSection, "LowFpsSeconds", 4f,
+            new ConfigDescription("How long (seconds) FPS must stay low before the player is flagged.",
+                new AcceptableValueRange<float>(0.5f, 120f)));
+        FlagUnknownProperties = cfg.Bind(DetectionSection, "FlagUnknownProperties", true,
+            "Flag players whose Photon custom properties contain keys the vanilla game never uses (often other mods; informational only).");
+
+        ForceTime = cfg.Bind(EnvironmentSection, "ForceTime", false,
+            "Force a fixed time of day (client side only).");
+        ForcedTimeIndex = cfg.Bind(EnvironmentSection, "ForcedTimeIndex", 4,
+            new ConfigDescription("Time-of-day slot to force (4 = noon).",
+                new AcceptableValueRange<int>(0, 15)));
+        ForceWeather = cfg.Bind(EnvironmentSection, "ForceWeather", false,
+            "Force the weather (client side only).");
+        ForcedRain = cfg.Bind(EnvironmentSection, "ForcedRain", false,
+            "Forced weather: true = rain, false = clear skies.");
+
+        TabletScale = cfg.Bind(TabletSection, "Scale", 1f,
+            new ConfigDescription("Tablet size multiplier.",
+                new AcceptableValueRange<float>(0.5f, 2f)));
+        HapticsEnabled = cfg.Bind(TabletSection, "Haptics", true,
+            "Controller vibration feedback for tablet presses and laser selection.");
+    }
+}
