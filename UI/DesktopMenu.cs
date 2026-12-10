@@ -507,7 +507,8 @@ public sealed class DesktopMenu : MonoBehaviour
         GUILayout.Label("Controller button that toggles recording");
         Settings.RecordButton.Value = GUILayout.Toolbar(Settings.RecordButton.Value, ButtonNames);
 
-        GUILayout.Label("ffmpeg executable (under Proton use a Windows build, e.g. C:\\ffmpeg\\bin\\ffmpeg.exe)", _wrap);
+        DrawFfmpeg();
+        GUILayout.Label("Your own ffmpeg (optional; empty = the one Twisty downloads. Under Proton it must be a Windows build)", _wrap);
         GUILayout.BeginHorizontal();
         _ffmpeg = GUILayout.TextField(_ffmpeg, 300);
         if (_ffmpeg != Settings.FfmpegPath.Value && GUILayout.Button("Save", GUILayout.Width(70)))
@@ -538,14 +539,41 @@ public sealed class DesktopMenu : MonoBehaviour
         DrawCamera();
     }
 
+    private void DrawFfmpeg()
+    {
+        switch (FfmpegSetup.Current)
+        {
+            case FfmpegSetup.State.Downloading:
+                GUILayout.Label(string.Format(CultureInfo.InvariantCulture, "Getting ffmpeg for video: {0:0}% of {1} MB",
+                    FfmpegSetup.Progress * 100f, FfmpegSetup.DownloadMb), _wrap);
+                return;
+            case FfmpegSetup.State.Unpacking:
+                GUILayout.Label("Getting ffmpeg for video: unpacking", _wrap);
+                return;
+        }
+        string? exe = FfmpegSetup.Executable;
+        if (exe != null)
+        {
+            GUILayout.Label("Videos are MP4 (H.264), made with " + exe, _wrap);
+            return;
+        }
+        if (FfmpegSetup.Current == FfmpegSetup.State.Failed)
+            GUILayout.Label(FfmpegSetup.Error ?? "Getting ffmpeg failed.", _wrap);
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Video needs ffmpeg. Twisty gets it the first time you record (" + FfmpegSetup.DownloadMb + " MB, once).", _wrap);
+        if (GUILayout.Button("Get it now", GUILayout.Width(90)) && Recorder.Instance != null)
+            FfmpegSetup.Begin(Recorder.Instance);
+        GUILayout.EndHorizontal();
+    }
+
     private void DrawCamera()
     {
         GUILayout.Label("Hand camera", _bold);
         Settings.CameraEnabled.Value = GUILayout.Toggle(Settings.CameraEnabled.Value,
-            " Hold X (left) or A (right) for a second to take out the camera, again to put it away");
+            " Hold X or A for a second to put the camera in front of you, again to put it away");
         if (Settings.CameraEnabled.Value && (!HandCam.HandCamera.Usable(true) || !HandCam.HandCamera.Usable(false)))
             GUILayout.Label("X or A is also the record or Jarvis button, so the camera skips that hand. Pick another button for them to use both.", _wrap);
-        Settings.CameraTriggerShutter.Value = GUILayout.Toggle(Settings.CameraTriggerShutter.Value, " The trigger on the camera hand takes a photo");
+        Settings.CameraTriggerShutter.Value = GUILayout.Toggle(Settings.CameraTriggerShutter.Value, " The trigger on a hand holding the camera takes a photo");
         Settings.CameraShowTwistyUi.Value = GUILayout.Toggle(Settings.CameraShowTwistyUi.Value, " Show Twisty's nametags and tablet in photos and videos");
         GUILayout.BeginHorizontal();
         GUILayout.Label("Photos go to " + HandCam.HandCamera.PhotoFolder, _wrap);

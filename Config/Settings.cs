@@ -83,7 +83,8 @@ public static class Settings
 
     public static ConfigEntry<bool> CameraEnabled = null!;
     public static ConfigEntry<float> CameraHoldSeconds = null!;
-    public static ConfigEntry<float> CameraStickLength = null!;
+    public static ConfigEntry<int> CameraFov = null!;
+    public static ConfigEntry<int> CameraSmooth = null!;
     public static ConfigEntry<int> CameraPhotoHeight = null!;
     public static ConfigEntry<bool> CameraTriggerShutter = null!;
     public static ConfigEntry<bool> CameraShowTwistyUi = null!;
@@ -230,17 +231,19 @@ public static class Settings
             "Base URL of a SearXNG server with JSON output enabled, e.g. http://localhost:8888.");
 
         CameraEnabled = cfg.Bind(CameraSection, "Enabled", true,
-            "Hold X (left hand) or A (right hand) to take out the camera; hold again to put it away.");
+            "Hold X or A to put the camera in front of you; hold again to put it away (or bring it back if it is far away).");
         CameraHoldSeconds = cfg.Bind(CameraSection, "HoldSeconds", 1f,
-            new ConfigDescription("How long to hold X or A to take out or put away the camera.", new AcceptableValueRange<float>(0.3f, 3f)));
-        CameraStickLength = cfg.Bind(CameraSection, "StickLength", 0.8f,
-            new ConfigDescription("Selfie stick length in VLOG mode, in metres at normal size.", new AcceptableValueRange<float>(0.3f, 1.5f)));
+            new ConfigDescription("How long to hold X or A to take out, bring back or put away the camera.", new AcceptableValueRange<float>(0.3f, 3f)));
+        CameraFov = cfg.Bind(CameraSection, "Fov", 70,
+            new ConfigDescription("Field of view in degrees (the FOV buttons on the camera step by 10).", new AcceptableValueRange<int>(20, 110)));
+        CameraSmooth = cfg.Bind(CameraSection, "Smooth", 2,
+            new ConfigDescription("How much the lens smooths out shaky movement: 0 off, 5 most.", new AcceptableValueRange<int>(0, 5)));
         CameraPhotoHeight = cfg.Bind(CameraSection, "PhotoHeight", 1080,
             new ConfigDescription("Photo height in pixels (16:9).", new AcceptableValueRange<int>(360, 2160)));
         CameraTriggerShutter = cfg.Bind(CameraSection, "TriggerShutter", true,
-            "The trigger on the hand holding the camera takes a photo.");
+            "The trigger on a hand holding the camera by a handle takes a photo.");
         CameraShowTwistyUi = cfg.Bind(CameraSection, "ShowTwistyUi", false,
-            "Include Twisty's nametags, tablet and selfie stick in photos and videos.");
+            "Include Twisty's nametags and tablet in photos and videos.");
         CameraFolder = cfg.Bind(CameraSection, "Folder", "",
             "Where photos go. Empty = BepInEx/Twisty/Photos. Camera videos go to the recording folder.");
 
@@ -250,9 +253,10 @@ public static class Settings
         RecordLog = cfg.Bind(RecordingSection, "Log", true,
             "Record an evidence log (players' positions, speed, FPS, flags) as JSON lines.");
         RecordVideo = cfg.Bind(RecordingSection, "Video", true,
-            "Record the desktop view to an MP4 with ffmpeg.");
-        FfmpegPath = cfg.Bind(RecordingSection, "FfmpegPath", "ffmpeg",
-            "ffmpeg executable. On Linux under Proton use a Windows build, e.g. C:\\ffmpeg\\bin\\ffmpeg.exe.");
+            "Record the desktop view to an MP4 (H.264, with ffmpeg).");
+        FfmpegPath = cfg.Bind(RecordingSection, "FfmpegPath", "",
+            "ffmpeg executable for video. Empty (or just ffmpeg) = the copy Twisty downloads to BepInEx/Twisty/ffmpeg the first time "
+            + "you record, or one on PATH. A path of your own must be a Windows build, also on Linux under Proton.");
         RecordingFolder = cfg.Bind(RecordingSection, "Folder", "",
             "Where recordings go. Empty = BepInEx/Twisty/Recordings.");
         VideoFps = cfg.Bind(RecordingSection, "VideoFps", 30,

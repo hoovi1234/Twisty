@@ -33,6 +33,8 @@
 			<HintPath>$(GameAssemblyPath)/netstandard.dll</HintPath>
 			<Private>false</Private>
 		</Reference>
+		<!-- ZipArchive, for unpacking the ffmpeg download (Recording/FfmpegSetup.cs); the game ships it too. -->
+		<Reference Include="System.IO.Compression" />
 		<Reference Include="$(GameAssemblyPath)/*.dll"
 		           Exclude="$(GameAssemblyPath)/Assembly-CSharp.dll;$(GameAssemblyPath)/mscorlib.dll;$(GameAssemblyPath)/System*.dll;$(GameAssemblyPath)/netstandard.dll;$(GameAssemblyPath)/Mono.*.dll;$(GameAssemblyPath)/Microsoft.*.dll">
 			<HintPath>%(Identity)</HintPath>

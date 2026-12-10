@@ -172,8 +172,9 @@ public sealed class Recorder : MonoBehaviour
     public void StartRecording() => StartRecording(fromCamera: false);
 
     /// <summary>
-    /// Starts the log and video. <paramref name="fromCamera"/>: the video comes from <see cref="CameraSource"/> at 16:9
-    /// (and is always on, whatever <c>Recording.Video</c> says); the log follows its setting either way.
+    /// Starts the log and video. <paramref name="fromCamera"/>: only video, from <see cref="CameraSource"/> at 16:9
+    /// (whatever <c>Recording.Log</c> and <c>Recording.Video</c> say). Video needs ffmpeg: with none found, this starts
+    /// its one-time download (<see cref="FfmpegSetup"/>) and records without video (a camera recording doesn't start).
     /// </summary>
     public void StartRecording(bool fromCamera)
     {
@@ -202,7 +203,7 @@ public sealed class Recorder : MonoBehaviour
         string stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture);
         bool any = false;
 
-        if (Settings.RecordLog == null || Settings.RecordLog.Value)
+        if (!fromCamera && (Settings.RecordLog == null || Settings.RecordLog.Value))
         {
             try
             {
@@ -221,11 +222,21 @@ public sealed class Recorder : MonoBehaviour
 
         if (fromCamera || Settings.RecordVideo == null || Settings.RecordVideo.Value)
         {
-            string path = Path.Combine(folder, (fromCamera ? "twisty-cam-" : "twisty-") + stamp + ".mp4");
-            if (StartVideo(path))
+            string? ffmpeg = FfmpegSetup.Executable;
+            if (ffmpeg == null)
             {
-                LastVideoPath = path;
-                any = true;
+                FfmpegSetup.Begin(this);
+                LastError = "Video: getting ffmpeg first (a one-time " + FfmpegSetup.DownloadMb.ToString(CultureInfo.InvariantCulture)
+                    + " MB download). Start again once it's ready.";
+            }
+            else
+            {
+                string path = Path.Combine(folder, (fromCamera ? "twisty-cam-" : "twisty-") + stamp + ".mp4");
+                if (StartVideo(path, ffmpeg))
+                {
+                    LastVideoPath = path;
+                    any = true;
+                }
             }
         }
 
@@ -341,7 +352,7 @@ public sealed class Recorder : MonoBehaviour
 
     // ------------------------------------------------------------------ video
 
-    private bool StartVideo(string path)
+    private bool StartVideo(string path, string ffmpeg)
     {
         if (!SystemInfo.supportsAsyncGPUReadback)
         {
@@ -362,7 +373,6 @@ public sealed class Recorder : MonoBehaviour
         bool autoFlip = _fromCamera || !SystemInfo.graphicsUVStartsAtTop;
         bool flip = flipSetting == 1 || (flipSetting == 0 && autoFlip);
 
-        string ffmpeg = Settings.FfmpegPath != null && !string.IsNullOrWhiteSpace(Settings.FfmpegPath.Value) ? Settings.FfmpegPath.Value.Trim() : "ffmpeg";
         string args = string.Format(CultureInfo.InvariantCulture,
             "-hide_banner -loglevel error -y -f rawvideo -pix_fmt rgba -s {0}x{1} -use_wallclock_as_timestamps 1 -i - {2}-r {3} -c:v libx264 -preset ultrafast -crf 23 -pix_fmt yuv420p \"{4}\"",
             w, h, flip ? "-vf vflip " : "", fps, path);
@@ -389,7 +399,7 @@ public sealed class Recorder : MonoBehaviour
         }
         catch (Exception ex)
         {
-            LastError = "Video: could not start ffmpeg (" + ffmpeg + "): " + ex.Message + ". Set Recording.FfmpegPath.";
+            LastError = "Video: could not start ffmpeg (" + ffmpeg + "): " + ex.Message + ". Set Recording.FfmpegPath, or clear it to use the downloaded copy.";
             _ffmpeg = null;
             _stdin = null;
             return false;

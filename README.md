@@ -14,6 +14,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Jarvis vision** (on by default) sends a picture of your view to the AI endpoint, only when a question needs it ("what am I looking at?"). The picture is whatever you can see: other players and their nametags, and anything on a screen or sign, which can include the room code on a scoreboard or the computer. Turn it off with `Jarvis.Vision` or on the desktop Jarvis tab.
 - **Jarvis in mic** (off by default) plays Jarvis's spoken answer into your own outgoing voice chat, through the game's voice stream, so the players in your room hear it.
 - **Jarvis actions**, when you ask for them: a colour change sends the game's own colour update (the same as the computer's colour screen), a name change goes through the computer's own server name check, and cosmetics change through the wardrobe's own equip button, for items your account owns only.
+- **ffmpeg download**: the first time you record video and no ffmpeg is found, Twisty downloads a Windows build of ffmpeg 6.1 (55 MB, once) from [ffbinaries on GitHub](https://github.com/ffbinaries/ffbinaries-prebuilt/releases/tag/v6.1), checks it against a fixed SHA-256, and keeps it in `BepInEx/Twisty/ffmpeg`. Only the file is requested; nothing about you or the game is sent. It never happens if you set `Recording.FfmpegPath` to your own ffmpeg.
 - **Jarvis web search** sends only the search query to the search service: Tavily or Brave with your key, your SearXNG server, or by default Wikipedia and DuckDuckGo's instant-answer API.
 
 ## Features
@@ -45,7 +46,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Lobby hop**: leaves the room and joins a random public room for the map you are in (or the map selected on the game's computer), the same as walking into the map's join trigger. It can land in the same room when that is the only match.
 - **Media controls**: previous, play/pause and next for the music or video playing on your computer (see [Media controls](#media-controls)).
 - **Jarvis**: a push-to-talk voice assistant that can see your view, search the web and change your colour, name and cosmetics (see [Jarvis](#jarvis)).
-- **Hand camera**: hold **X** or **A** for a second to take out a camera for photos and video, held in your hand or on a selfie stick for vlogging (see [Hand camera](#hand-camera)).
+- **Hand camera**: hold **X** or **A** for a second to take out a camera for photos and video, that floats in front of you and that you carry by its handles (see [Hand camera](#hand-camera)).
 
 ## Controls (Quest Touch controllers, SteamVR bindings)
 
@@ -57,8 +58,9 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 | **LASER** button in the tablet header | Turns the selection laser on or off. The laser comes from the hand that isn't holding the tablet. |
 | **Trigger** on the laser hand | Selects the player the laser is pointing at and opens their Inspect page. |
 | **Left stick click** (hold or tap) | Talk to Jarvis. Hold it while you speak, or tap it to start and tap again to stop. Change the button in the desktop window's Jarvis tab. |
-| Hold **X** or **A** (about a second) | Takes out the hand camera in that hand; hold again to put it away. Holding the other hand's button moves it across. |
-| **Trigger** on the camera hand | Takes a photo. |
+| Hold **X** or **A** (about a second) | Puts the camera in front of you; hold again to put it away, or to bring it back if it is far away. |
+| **Grip** on a camera handle | Picks up the camera; let go and it stays there. |
+| **Trigger** on a hand holding the camera | Takes a photo. |
 | Record button (off by default) | Starts or stops recording. Bind **X**, **A**, left stick click or right stick click on the tablet's Settings page or in the desktop window. |
 | **F2** (keyboard) | Shows or hides the desktop window. Change it with `Desktop.ToggleKey`. |
 | **F3** (keyboard) | Shows or hides the clickable tablet mirror. Change it with `Desktop.MirrorToggleKey`. |
@@ -143,20 +145,23 @@ It answers in one to three short sentences and knows who is in your lobby (names
 
 ## Hand camera
 
-Hold **X** (left hand) or **A** (right hand) for about a second; you feel two light ticks, then the camera appears in that hand, in the same glass style as the tablet. Hold the same button again to put it away. The camera and the tablet each take a hand: opening one in a hand that holds the other puts the other away.
+Hold **X** (left hand) or **A** (right hand) for about a second; you feel two light ticks, then the camera appears in front of you, a little below eye level, in the same glass style as the tablet. Hold again to put it away. If you've left it somewhere far away or behind you, the hold brings it back in front of you instead.
 
-The camera's screen shows a live picture. Press its buttons with the fingertip of your other hand:
+The camera has a handle on each side. Squeeze **grip** on a handle to pick it up and carry it; hold both handles for a steadier shot, and tilt it by raising one side. Let go and it stays where it is, floating, so you can set it up and film yourself.
 
-- **PHOTO** (or the trigger on the hand holding the camera) saves a 16:9 JPEG, 1080p by default, to `BepInEx/Twisty/Photos`, with a flash and a shutter click only you hear.
-- **REC** records video from the camera, through the same recorder as the desktop recording (so ffmpeg must be set up; see [Recording](#recording)). Videos are `twisty-cam-<date>.mp4` in the recording folder. While the screen is being recorded, the camera can't start its own recording.
-- **HANDHELD** holds the camera just above your hand the way the tablet is held, screen turned toward you, so the lens looks where you look. It is about the tablet's size and follows `Tablet.Scale`.
-- **VLOG** puts it on the end of a selfie stick. The camera keeps itself level and turned toward you, so you stay in the shot while the stick goes where you point it.
-- **FLIP** swaps front and back lens: a selfie in your hand, or a forward view from the end of the stick. Selfie previews are mirrored like a phone; the saved photos and videos are not.
-- **-** and **+** zoom from 1x to 3.7x.
+The screen on the left shows a live picture; a blinking red dot and the time show while it records. Press the buttons with a fingertip:
 
-The camera sees what the game's own third-person camera sees, so your own gorilla shows up in selfies and vlogs. Twisty's nametags, the tablet and the selfie stick are left out unless you turn on `Camera.ShowTwistyUi`. Everything stays on your PC: nothing reaches the game's network.
+- **FLIP** (under the screen) switches between the lens on the back and the front lens above the screen, which looks at whoever is looking at the screen. The front lens's preview is mirrored like a phone selfie; the saved photos and videos are not.
+- **SMOOTH - / +** sets how much the lens smooths out shaky movement, from OFF to 5. The preview, photos and videos all use the smoothed view.
+- **FOV - / +** sets the field of view, from 20 to 110 degrees in steps of 10.
+- **REC** records MP4 video from the camera, through the same recorder as the desktop recording. Press it again (it reads STOP) to finish. Videos are `twisty-cam-<date>.mp4` in the recording folder, with no evidence log next to them. The very first time, REC fetches ffmpeg first (see [Recording](#recording)); the line under the screen shows the progress, then press REC again. While the screen is being recorded, the camera can't start its own recording.
+- **PHOTO** (or the trigger on a hand holding a handle) saves a 16:9 JPEG, 1080p by default, to `BepInEx/Twisty/Photos`, with a flash and a shutter click only you hear.
 
-The hold doesn't work on a hand whose X or A is also the record button or Jarvis's button, since those act the moment you press. While the camera is in your laser hand, the laser is off and that trigger is the shutter.
+SMOOTH and FOV are saved in the config, so they stay the way you left them. The camera is about the tablet's size and follows `Tablet.Scale`.
+
+The camera sees what the game's own third-person camera sees, so your own gorilla shows up when you turn it toward yourself. Twisty's nametags and the tablet are left out unless you turn on `Camera.ShowTwistyUi`. Everything stays on your PC: nothing reaches the game's network, and other players don't see the camera.
+
+The hold doesn't work on a hand whose X or A is also the record button or Jarvis's button, since those act the moment you press. While a hand holds the camera, that hand's laser is off and its trigger is the shutter.
 
 ## Media controls
 
@@ -170,7 +175,9 @@ The **MEDIA** row on the World page has **<<** (previous), **PLAY/PAUSE** and **
 One toggle starts and stops both outputs. Use the **REC** button on the tablet's Settings page, the desktop window, or a bound controller button. While recording, the tablet header shows `REC m:ss`. Files go to `BepInEx/Twisty/Recordings` (change it with `Recording.Folder`).
 
 - **Evidence log** (`twisty-<date>.jsonl`): four lines a second. Each line has every player's name, user ID, actor number, platform, position, speed, reach, FPS, ping and active flags with reasons.
-- **Video** (`twisty-<date>.mp4`): the desktop view at 30 fps and 720p by default (`Recording.VideoFps`, `Recording.VideoHeight`), encoded to H.264 by [ffmpeg](https://ffmpeg.org/). There is no audio. You need ffmpeg installed. On Linux under Proton, point `Recording.FfmpegPath` at a **Windows** build, for example `C:\ffmpeg\bin\ffmpeg.exe` inside the Proton prefix. If a video comes out upside down, set `Recording.VideoFlip` to 1 or 2.
+- **Video** (`twisty-<date>.mp4`): the desktop view at 30 fps and 720p by default (`Recording.VideoFps`, `Recording.VideoHeight`), encoded to H.264 MP4 by [ffmpeg](https://ffmpeg.org/). There is no audio. If a video comes out upside down, set `Recording.VideoFlip` to 1 or 2.
+
+Video needs ffmpeg, and you don't have to install it. The first time you record and none is found (in `BepInEx/Twisty/ffmpeg`, or on PATH), Twisty downloads it once (55 MB; see the network list at the top). That first recording has only the evidence log; recordings after the download have video. The desktop window's Record tab shows the progress and has a **Get it now** button. To use your own ffmpeg instead, set `Recording.FfmpegPath`; it must be a **Windows** build, also on Linux under Proton.
 
 If ffmpeg cannot start, the log still records, and the desktop window's Record tab shows the problem.
 
@@ -193,7 +200,7 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **AI**: `Url`, `ApiKey` (plain text) and `Model`.
 - **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, an optional separate `Url` and `ApiKey` for the speech APIs, `SpeechProvider`, `NvidiaVoice`, `NvidiaTtsUrl`, `NvidiaSttUrl`, `Language`, `Actions`, `WebSearch`, `SearchProvider` (auto, tavily, brave, searxng, wikipedia), `SearchKey` (plain text), `SearchUrl`, `Vision` and `VisionModel`.
 - **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight` and `VideoFlip`.
-- **Camera**: `Enabled`, `HoldSeconds` (default 1), `StickLength` (metres, default 0.8), `PhotoHeight` (default 1080), `TriggerShutter`, `ShowTwistyUi` and `Folder` (photos).
+- **Camera**: `Enabled`, `HoldSeconds` (default 1), `Fov` (degrees, default 70), `Smooth` (0 to 5, default 2), `PhotoHeight` (default 1080), `TriggerShutter`, `ShowTwistyUi` and `Folder` (photos).
 
 ## Building
 
