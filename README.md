@@ -37,7 +37,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - **Players**: every player with full stats and flag reasons, plus mute, "show on tablet" and ask the AI (with your own question).
   - **AI**: set the endpoint URL, API key and model, and ask about the whole lobby.
   - **Jarvis**: turn Jarvis on or off, pick its button, voice and models, choose whether it also speaks into your mic and what it may do (vision, actions, web search, search key), and type questions to it.
-  - **Record**: start or stop recording, choose the outputs, set the ffmpeg path and folder, and bind a controller button.
+  - **Record**: start or stop recording, choose the outputs, set the ffmpeg path and folder, and bind a controller button. Also the hand camera's settings and its photo folder.
 - **Tablet mirror** (press **F3**, or **Tablet mirror** in the desktop window): the real hand tablet, rendered on your monitor, and clickable with the mouse. Every page and button works the same as in VR. It also works while the tablet is closed in VR: the tablet then waits out of sight, far above the map, where only the mirror camera sees it.
 - **Recording**: an evidence log and/or a video, started and stopped together (see [Recording](#recording)).
 - **Selection laser**: point at a player and pull the trigger to inspect them.
@@ -45,6 +45,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Lobby hop**: leaves the room and joins a random public room for the map you are in (or the map selected on the game's computer), the same as walking into the map's join trigger. It can land in the same room when that is the only match.
 - **Media controls**: previous, play/pause and next for the music or video playing on your computer (see [Media controls](#media-controls)).
 - **Jarvis**: a push-to-talk voice assistant that can see your view, search the web and change your colour, name and cosmetics (see [Jarvis](#jarvis)).
+- **Hand camera**: hold **X** or **A** for a second to take out a camera for photos and video, held in your hand or on a selfie stick for vlogging (see [Hand camera](#hand-camera)).
 
 ## Controls (Quest Touch controllers, SteamVR bindings)
 
@@ -56,6 +57,8 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 | **LASER** button in the tablet header | Turns the selection laser on or off. The laser comes from the hand that isn't holding the tablet. |
 | **Trigger** on the laser hand | Selects the player the laser is pointing at and opens their Inspect page. |
 | **Left stick click** (hold or tap) | Talk to Jarvis. Hold it while you speak, or tap it to start and tap again to stop. Change the button in the desktop window's Jarvis tab. |
+| Hold **X** or **A** (about a second) | Takes out the hand camera in that hand; hold again to put it away. Holding the other hand's button moves it across. |
+| **Trigger** on the camera hand | Takes a photo. |
 | Record button (off by default) | Starts or stops recording. Bind **X**, **A**, left stick click or right stick click on the tablet's Settings page or in the desktop window. |
 | **F2** (keyboard) | Shows or hides the desktop window. Change it with `Desktop.ToggleKey`. |
 | **F3** (keyboard) | Shows or hides the clickable tablet mirror. Change it with `Desktop.MirrorToggleKey`. |
@@ -138,6 +141,23 @@ It answers in one to three short sentences and knows who is in your lobby (names
 - **Microphone**: in a room Jarvis listens to the same microphone audio the game's voice chat uses, so the mic is never opened twice. Outside a room it opens the default microphone itself. Players in your room still hear you while you talk to Jarvis.
 - **Button clash**: if Jarvis and recording are bound to the same button, Jarvis stays off until you change one of them.
 
+## Hand camera
+
+Hold **X** (left hand) or **A** (right hand) for about a second; you feel two light ticks, then the camera appears in that hand, in the same glass style as the tablet. Hold the same button again to put it away. The camera and the tablet each take a hand: opening one in a hand that holds the other puts the other away.
+
+The camera's screen shows a live picture. Press its buttons with the fingertip of your other hand:
+
+- **PHOTO** (or the trigger on the hand holding the camera) saves a 16:9 JPEG, 1080p by default, to `BepInEx/Twisty/Photos`, with a flash and a shutter click only you hear.
+- **REC** records video from the camera, through the same recorder as the desktop recording (so ffmpeg must be set up; see [Recording](#recording)). Videos are `twisty-cam-<date>.mp4` in the recording folder. While the screen is being recorded, the camera can't start its own recording.
+- **HANDHELD** holds the camera in your hand, lens pointing where your hand points.
+- **VLOG** puts it on the end of a selfie stick. The camera keeps itself level and turned toward you, so you stay in the shot while the stick goes where you point it.
+- **FLIP** swaps front and back lens: a selfie in your hand, or a forward view from the end of the stick. Selfie previews are mirrored like a phone; the saved photos and videos are not.
+- **-** and **+** zoom from 1x to 3.7x.
+
+The camera sees what the game's own third-person camera sees, so your own gorilla shows up in selfies and vlogs. Twisty's nametags, the tablet and the selfie stick are left out unless you turn on `Camera.ShowTwistyUi`. Everything stays on your PC: nothing reaches the game's network.
+
+The hold doesn't work on a hand whose X or A is also the record button or Jarvis's button, since those act the moment you press. While the camera is in your laser hand, the laser is off and that trigger is the shutter.
+
 ## Media controls
 
 The **MEDIA** row on the World page has **<<** (previous), **PLAY/PAUSE** and **>>** (next). Nothing reaches the game's network.
@@ -173,6 +193,7 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **AI**: `Url`, `ApiKey` (plain text) and `Model`.
 - **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, an optional separate `Url` and `ApiKey` for the speech APIs, `SpeechProvider`, `NvidiaVoice`, `NvidiaTtsUrl`, `NvidiaSttUrl`, `Language`, `Actions`, `WebSearch`, `SearchProvider` (auto, tavily, brave, searxng, wikipedia), `SearchKey` (plain text), `SearchUrl`, `Vision` and `VisionModel`.
 - **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight` and `VideoFlip`.
+- **Camera**: `Enabled`, `HoldSeconds` (default 1), `StickLength` (metres, default 0.8), `PhotoHeight` (default 1080), `TriggerShutter`, `ShowTwistyUi` and `Folder` (photos).
 
 ## Building
 

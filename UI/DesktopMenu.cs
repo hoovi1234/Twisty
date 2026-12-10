@@ -533,5 +533,31 @@ public sealed class DesktopMenu : MonoBehaviour
             GUILayout.Label("Last video: " + rec.LastVideoPath, _wrap);
         if (!string.IsNullOrEmpty(rec.LastError))
             GUILayout.Label("Problem: " + rec.LastError, _wrap);
+
+        GUILayout.Space(10);
+        DrawCamera();
+    }
+
+    private void DrawCamera()
+    {
+        GUILayout.Label("Hand camera", _bold);
+        Settings.CameraEnabled.Value = GUILayout.Toggle(Settings.CameraEnabled.Value,
+            " Hold X (left) or A (right) for a second to take out the camera, again to put it away");
+        if (Settings.CameraEnabled.Value && (!HandCam.HandCamera.Usable(true) || !HandCam.HandCamera.Usable(false)))
+            GUILayout.Label("X or A is also the record or Jarvis button, so the camera skips that hand. Pick another button for them to use both.", _wrap);
+        Settings.CameraTriggerShutter.Value = GUILayout.Toggle(Settings.CameraTriggerShutter.Value, " The trigger on the camera hand takes a photo");
+        Settings.CameraShowTwistyUi.Value = GUILayout.Toggle(Settings.CameraShowTwistyUi.Value, " Show Twisty's nametags and tablet in photos and videos");
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Photos go to " + HandCam.HandCamera.PhotoFolder, _wrap);
+        if (GUILayout.Button("Open", GUILayout.Width(70)))
+        {
+            string folder = HandCam.HandCamera.PhotoFolder;
+            Directory.CreateDirectory(folder);
+            Application.OpenURL(new Uri(Path.GetFullPath(folder)).AbsoluteUri);
+        }
+        GUILayout.EndHorizontal();
+        HandCam.HandCamera? cam = HandCam.HandCamera.Instance;
+        if (cam != null && cam.LastPhotoPath != null)
+            GUILayout.Label("Last photo: " + cam.LastPhotoPath, _wrap);
     }
 }

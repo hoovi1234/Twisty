@@ -18,6 +18,7 @@ public static class Settings
     private const string AiSection = "AI";
     private const string RecordingSection = "Recording";
     private const string JarvisSection = "Jarvis";
+    private const string CameraSection = "Camera";
 
     // Nametags
     public static ConfigEntry<bool> NametagsEnabled = null!;
@@ -79,6 +80,14 @@ public static class Settings
     public static ConfigEntry<string> JarvisSearchProvider = null!;
     public static ConfigEntry<string> JarvisSearchKey = null!;
     public static ConfigEntry<string> JarvisSearchUrl = null!;
+
+    public static ConfigEntry<bool> CameraEnabled = null!;
+    public static ConfigEntry<float> CameraHoldSeconds = null!;
+    public static ConfigEntry<float> CameraStickLength = null!;
+    public static ConfigEntry<int> CameraPhotoHeight = null!;
+    public static ConfigEntry<bool> CameraTriggerShutter = null!;
+    public static ConfigEntry<bool> CameraShowTwistyUi = null!;
+    public static ConfigEntry<string> CameraFolder = null!;
 
     public static ConfigEntry<int> RecordButton = null!;
     public static ConfigEntry<bool> RecordLog = null!;
@@ -219,6 +228,21 @@ public static class Settings
             "Tavily or Brave Search API key (plain text).");
         JarvisSearchUrl = cfg.Bind(JarvisSection, "SearchUrl", "",
             "Base URL of a SearXNG server with JSON output enabled, e.g. http://localhost:8888.");
+
+        CameraEnabled = cfg.Bind(CameraSection, "Enabled", true,
+            "Hold X (left hand) or A (right hand) to take out the camera; hold again to put it away.");
+        CameraHoldSeconds = cfg.Bind(CameraSection, "HoldSeconds", 1f,
+            new ConfigDescription("How long to hold X or A to take out or put away the camera.", new AcceptableValueRange<float>(0.3f, 3f)));
+        CameraStickLength = cfg.Bind(CameraSection, "StickLength", 0.8f,
+            new ConfigDescription("Selfie stick length in VLOG mode, in metres at normal size.", new AcceptableValueRange<float>(0.3f, 1.5f)));
+        CameraPhotoHeight = cfg.Bind(CameraSection, "PhotoHeight", 1080,
+            new ConfigDescription("Photo height in pixels (16:9).", new AcceptableValueRange<int>(360, 2160)));
+        CameraTriggerShutter = cfg.Bind(CameraSection, "TriggerShutter", true,
+            "The trigger on the hand holding the camera takes a photo.");
+        CameraShowTwistyUi = cfg.Bind(CameraSection, "ShowTwistyUi", false,
+            "Include Twisty's nametags, tablet and selfie stick in photos and videos.");
+        CameraFolder = cfg.Bind(CameraSection, "Folder", "",
+            "Where photos go. Empty = BepInEx/Twisty/Photos. Camera videos go to the recording folder.");
 
         RecordButton = cfg.Bind(RecordingSection, "Button", 0,
             new ConfigDescription("Controller button that starts/stops recording: 0 none, 1 X, 2 A, 3 left stick click, 4 right stick click.",

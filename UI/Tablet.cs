@@ -350,6 +350,7 @@ public sealed class TabletController : MonoBehaviour
         if (IsOpen && !switching && !_closing)
             return;
 
+        HandCam.HandCamera.Instance?.CloseIfIn(leftHand);   // one thing per hand
         IsOpen = true;
         _closing = false;
         InLeftHand = leftHand;

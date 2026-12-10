@@ -81,6 +81,20 @@ public sealed class Recorder : MonoBehaviour
     private int _dropped;
     private float _nextFrame;
     private Coroutine? _capture;
+    private bool _fromCamera;
+
+    /// <summary>A source of video frames other than the screen (the hand camera, <c>HandCam/HandCamera.cs</c>).</summary>
+    internal interface IFrameSource
+    {
+        /// <summary>The latest frame, or null when there is none right now (the frame is then skipped).</summary>
+        RenderTexture? Frame { get; }
+    }
+
+    /// <summary>Set by the hand camera; used by <see cref="StartRecording(bool)"/> with <c>fromCamera</c>.</summary>
+    internal static IFrameSource? CameraSource;
+
+    /// <summary>True while recording video from <see cref="CameraSource"/> instead of the screen.</summary>
+    public bool RecordingFromCamera => IsRecording && _fromCamera;
 
     // ---- record button
     private bool _prevButton;
@@ -155,10 +169,22 @@ public sealed class Recorder : MonoBehaviour
 
     // ------------------------------------------------------------------ start / stop
 
-    public void StartRecording()
+    public void StartRecording() => StartRecording(fromCamera: false);
+
+    /// <summary>
+    /// Starts the log and video. <paramref name="fromCamera"/>: the video comes from <see cref="CameraSource"/> at 16:9
+    /// (and is always on, whatever <c>Recording.Video</c> says); the log follows its setting either way.
+    /// </summary>
+    public void StartRecording(bool fromCamera)
     {
         if (IsRecording)
             return;
+        if (fromCamera && CameraSource == null)
+        {
+            LastError = "The camera is not open.";
+            return;
+        }
+        _fromCamera = fromCamera;
         LastError = null;
         _dropped = 0;
 
@@ -193,9 +219,9 @@ public sealed class Recorder : MonoBehaviour
             }
         }
 
-        if (Settings.RecordVideo == null || Settings.RecordVideo.Value)
+        if (fromCamera || Settings.RecordVideo == null || Settings.RecordVideo.Value)
         {
-            string path = Path.Combine(folder, "twisty-" + stamp + ".mp4");
+            string path = Path.Combine(folder, (fromCamera ? "twisty-cam-" : "twisty-") + stamp + ".mp4");
             if (StartVideo(path))
             {
                 LastVideoPath = path;
@@ -324,13 +350,17 @@ public sealed class Recorder : MonoBehaviour
         }
 
         int sw = Mathf.Max(2, Screen.width), sh = Mathf.Max(2, Screen.height);
-        int h = Mathf.Min(Settings.VideoHeight != null ? Settings.VideoHeight.Value : 720, sh) & ~1;
-        int w = Mathf.RoundToInt(h * (float)sw / sh) & ~1;
+        int wantH = Settings.VideoHeight != null ? Settings.VideoHeight.Value : 720;
+        // The camera renders its own frames at 16:9; the screen is captured at the window's aspect, no taller than it.
+        int h = (_fromCamera ? wantH : Mathf.Min(wantH, sh)) & ~1;
+        int w = (_fromCamera ? Mathf.RoundToInt(h * 16f / 9f) : Mathf.RoundToInt(h * (float)sw / sh)) & ~1;
         int fps = Settings.VideoFps != null ? Settings.VideoFps.Value : 30;
         int flipSetting = Settings.VideoFlip != null ? Settings.VideoFlip.Value : 0;
         // ScreenCapture output is upside down on top-origin APIs (D3D/Vulkan) and the readback starts at the
-        // bottom row; the two cancel out there. On OpenGL only the readback flip remains.
-        bool flip = flipSetting == 1 || (flipSetting == 0 && !SystemInfo.graphicsUVStartsAtTop);
+        // bottom row; the two cancel out there. On OpenGL only the readback flip remains. A camera's render texture
+        // is never upside down, so its frames always need the flip (the same readback makes the Jarvis picture).
+        bool autoFlip = _fromCamera || !SystemInfo.graphicsUVStartsAtTop;
+        bool flip = flipSetting == 1 || (flipSetting == 0 && autoFlip);
 
         string ffmpeg = Settings.FfmpegPath != null && !string.IsNullOrWhiteSpace(Settings.FfmpegPath.Value) ? Settings.FfmpegPath.Value.Trim() : "ffmpeg";
         string args = string.Format(CultureInfo.InvariantCulture,
@@ -421,11 +451,21 @@ public sealed class Recorder : MonoBehaviour
 
             try
             {
-                // The window can be resized mid-recording; the output size stays fixed.
-                if (_full.width != Screen.width || _full.height != Screen.height)
-                    EnsureTextures(Mathf.Max(2, Screen.width), Mathf.Max(2, Screen.height), _scaled.width, _scaled.height);
-                ScreenCapture.CaptureScreenshotIntoRenderTexture(_full);
-                Graphics.Blit(_full, _scaled);
+                if (_fromCamera)
+                {
+                    RenderTexture? frame = CameraSource?.Frame;
+                    if (frame == null)
+                        continue;
+                    Graphics.Blit(frame, _scaled);
+                }
+                else
+                {
+                    // The window can be resized mid-recording; the output size stays fixed.
+                    if (_full.width != Screen.width || _full.height != Screen.height)
+                        EnsureTextures(Mathf.Max(2, Screen.width), Mathf.Max(2, Screen.height), _scaled.width, _scaled.height);
+                    ScreenCapture.CaptureScreenshotIntoRenderTexture(_full);
+                    Graphics.Blit(_full, _scaled);
+                }
                 _inFlight++;
                 AsyncGPUReadback.Request(_scaled, 0, TextureFormat.RGBA32, OnReadback);
             }

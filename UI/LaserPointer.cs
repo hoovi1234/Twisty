@@ -197,6 +197,14 @@ public sealed class LaserPointer : MonoBehaviour
             _suspended = false;
         }
 
+        // The hand holding the camera uses its trigger as the shutter, and the other hand pokes the camera's buttons.
+        HandCam.HandCamera? camera = HandCam.HandCamera.Instance;
+        if (!_suspended && camera != null && camera.IsOpen)
+        {
+            Vector3? tip = HandInput.FingerTip(laserLeft);
+            _suspended = camera.InLeftHand == laserLeft || (tip.HasValue && camera.IsNear(tip.Value, SuspendEnterMargin));
+        }
+
         if (_suspended)
         {
             SetHovered(null, tick: false);

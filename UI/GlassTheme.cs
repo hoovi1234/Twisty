@@ -155,6 +155,14 @@ public static class GlassTheme
     /// <summary>Same as <see cref="TextMaterial"/> but in the tablet render-queue band (3028).</summary>
     internal static Material? TabletTextMaterial => s_tabletTextMaterial;
 
+    /// <summary>
+    /// A new opaque, unlit material showing <paramref name="texture"/> (a live camera picture) in a band's solid queue, so
+    /// it draws over that band's glass and under its text. The caller owns and destroys it.
+    /// </summary>
+    internal static Material CreateScreenMaterial(Texture texture, int band) =>
+        CreateTransparent("Twisty_Screen", BlendMode.One, BlendMode.Zero, QueueSolid + Mathf.Clamp(band, 0, BandCount - 1) * QueueBandStep,
+            Color.white, texture, false);
+
     /// <summary>The text material for a render-queue band (see <see cref="UIKit.ComputeBand"/>).</summary>
     internal static Material? TextMaterialFor(int band) => band switch
     {

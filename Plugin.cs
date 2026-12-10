@@ -48,6 +48,7 @@ public class Plugin : BaseUnityPlugin
         AddComponentSafe<TabletController>(_root);
         AddComponentSafe<LaserPointer>(_root);
         AddComponentSafe<Recording.Recorder>(_root);
+        AddComponentSafe<HandCam.HandCamera>(_root);
         AddComponentSafe<Jarvis.JarvisController>(_root);
         AddComponentSafe<DesktopMenu>(_root);
 
