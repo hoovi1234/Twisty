@@ -149,7 +149,7 @@ The camera's screen shows a live picture. Press its buttons with the fingertip o
 
 - **PHOTO** (or the trigger on the hand holding the camera) saves a 16:9 JPEG, 1080p by default, to `BepInEx/Twisty/Photos`, with a flash and a shutter click only you hear.
 - **REC** records video from the camera, through the same recorder as the desktop recording (so ffmpeg must be set up; see [Recording](#recording)). Videos are `twisty-cam-<date>.mp4` in the recording folder. While the screen is being recorded, the camera can't start its own recording.
-- **HANDHELD** holds the camera in your hand, lens pointing where your hand points.
+- **HANDHELD** holds the camera just above your hand the way the tablet is held, screen turned toward you, so the lens looks where you look. It is about the tablet's size and follows `Tablet.Scale`.
 - **VLOG** puts it on the end of a selfie stick. The camera keeps itself level and turned toward you, so you stay in the shot while the stick goes where you point it.
 - **FLIP** swaps front and back lens: a selfie in your hand, or a forward view from the end of the stick. Selfie previews are mirrored like a phone; the saved photos and videos are not.
 - **-** and **+** zoom from 1x to 3.7x.

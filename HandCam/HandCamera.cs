@@ -21,7 +21,7 @@ namespace Twisty.HandCam;
 /// <para>
 /// The device is drawn in the tablet's glass style: a live preview screen, PHOTO and REC, HANDHELD / VLOG, zoom and
 /// FLIP, pressed with the other hand's fingertip like the tablet; the holding hand's trigger also takes a photo.
-/// HANDHELD holds it in your hand, lens forward. VLOG puts it on the end of a selfie stick, turned to keep you framed
+/// HANDHELD holds it above your hand the way the tablet is held, screen toward you, lens where you look. VLOG puts it on the end of a selfie stick, turned to keep you framed
 /// with a level horizon. FLIP swaps front and back lens.
 /// </para>
 /// <para>
@@ -57,6 +57,8 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     private const float PreviewFps = 30f;
     private const int PreviewWidth = 512, PreviewHeight = 288;
     private const float MinEffectiveScale = 0.8f;
+    /// <summary>The device is designed at 0.20 x 0.12 m and shown this much bigger, about the tablet's size.</summary>
+    private const float DeviceScale = 1.45f;
     private static readonly float[] s_fovs = { 72f, 58f, 44f, 32f, 22f };
 
     private GameObject? _root;
@@ -305,19 +307,27 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         if (controller == null || hand == null || head == null || _rootT == null || _bodyT == null || _stickT == null)
             return false;
 
-        float scale = Mathf.Max(HandInput.PlayerScale, MinEffectiveScale);
+        float playerScale = HandInput.PlayerScale;
+        float userScale = Settings.TabletScale != null ? Mathf.Clamp(Settings.TabletScale.Value, 0.8f, 2f) : 1f;
+        float scale = Mathf.Max(playerScale, MinEffectiveScale);   // stick and lens: the player's size
+        float size = Mathf.Max(userScale * playerScale, MinEffectiveScale) * DeviceScale;   // the device: like the tablet
         Vector3 handPos = hand.position;
         Vector3 fwd = controller.forward;
-        Vector3 up = controller.up;
         bool vlog = CurrentMode == Mode.Vlog;
 
         Vector3 targetPos;
         Quaternion targetRot;
         if (!vlog)
         {
-            // In the hand: lens where the hand points, screen toward you, a little above the knuckles.
-            targetPos = handPos + fwd * (0.05f * scale) + up * (0.07f * scale);
-            targetRot = Quaternion.LookRotation(fwd, up);
+            // Placed like the tablet: just above the hand, level, screen turned to your head, so the lens looks where
+            // you look.
+            Vector3 towardHead = head.position - handPos;
+            towardHead.y = 0f;
+            float flat = towardHead.magnitude;
+            towardHead = flat > 1e-4f ? towardHead / flat : Vector3.zero;
+            targetPos = handPos + Vector3.up * ((H * 0.5f + 0.015f) * size) + towardHead * (0.04f * playerScale);
+            Vector3 look = targetPos - head.position;
+            targetRot = look.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(look, Vector3.up) : Quaternion.LookRotation(fwd, Vector3.up);
             TabletLayout.SetActive(_stickT.gameObject, false);
         }
         else
@@ -334,7 +344,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             if (away.sqrMagnitude < 1e-6f)
                 away = fwd;
             targetRot = Quaternion.LookRotation(away, Vector3.up);
-            targetPos = tip + targetRot * Vector3.up * (H * 0.5f * scale);
+            targetPos = tip + targetRot * Vector3.up * (H * 0.5f * size);
         }
 
         Transform? frame = ReferenceFrame();
@@ -348,15 +358,15 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         }
         else
         {
-            // The stick end floats a little (a gimbal); the handheld follows the hand closely.
+            // The stick end floats a little (a gimbal); the handheld follows like the tablet.
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
-            _smoothPos = Vector3.Lerp(_smoothPos, localPos, 1f - Mathf.Exp(-(vlog ? 14f : 28f) * dt));
-            _smoothRot = Quaternion.Slerp(_smoothRot, localRot, 1f - Mathf.Exp(-(vlog ? 7f : 20f) * dt));
+            _smoothPos = Vector3.Lerp(_smoothPos, localPos, 1f - Mathf.Exp(-(vlog ? 14f : 25f) * dt));
+            _smoothRot = Quaternion.Slerp(_smoothRot, localRot, 1f - Mathf.Exp(-(vlog ? 7f : 18f) * dt));
         }
         Vector3 pos = frame != null ? frame.TransformPoint(_smoothPos) : _smoothPos;
         Quaternion rot = frame != null ? frame.rotation * _smoothRot : _smoothRot;
         _bodyT.parent!.SetPositionAndRotation(pos, rot);
-        _bodyT.parent.localScale = new Vector3(scale, scale, scale);
+        _bodyT.parent.localScale = new Vector3(size, size, size);
         return true;
     }
 
