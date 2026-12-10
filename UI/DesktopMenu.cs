@@ -40,7 +40,7 @@ public sealed class DesktopMenu : MonoBehaviour
     private string _lobbyQuestion = "";
     private string _aiUrl = "", _aiKey = "", _aiModel = "", _ffmpeg = "", _folder = "";
     private string _jVoice = "", _jTts = "", _jStt = "", _jUrl = "", _jKey = "", _jAsk = "";
-    private string _sProvider = "", _sKey = "", _sUrl = "";
+    private string _sProvider = "", _sKey = "", _sUrl = "", _jSpeech = "", _jNvVoice = "";
     private bool _fieldsLoaded;
     private string? _selectedKey;
     private bool _prevCursorVisible;
@@ -142,6 +142,8 @@ public sealed class DesktopMenu : MonoBehaviour
         _jUrl = Settings.JarvisUrl.Value;
         _jKey = Settings.JarvisApiKey.Value;
         _sProvider = Settings.JarvisSearchProvider.Value;
+        _jSpeech = Settings.JarvisSpeechProvider.Value;
+        _jNvVoice = Settings.JarvisNvidiaVoice.Value;
         _sKey = Settings.JarvisSearchKey.Value;
         _sUrl = Settings.JarvisSearchUrl.Value;
     }
@@ -385,7 +387,18 @@ public sealed class DesktopMenu : MonoBehaviour
         GUILayout.EndHorizontal();
 
         GUILayout.Space(6);
-        GUILayout.Label("Speech (OpenAI-compatible /audio/transcriptions and /audio/speech)", _bold);
+        bool nvidia = Jarvis.JarvisController.UseNvidiaSpeech;
+        GUILayout.Label(nvidia ? "Speech: NVIDIA (Parakeet speech-to-text, Magpie voice), same key as the AI tab"
+            : "Speech: OpenAI-compatible /audio/transcriptions and /audio/speech", _bold);
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Provider", GUILayout.Width(70));
+        _jSpeech = GUILayout.TextField(_jSpeech, 10, GUILayout.Width(80));
+        GUILayout.Label("auto, openai or nvidia");
+        GUILayout.EndHorizontal();
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("NV voice", GUILayout.Width(70));
+        _jNvVoice = GUILayout.TextField(_jNvVoice, 80);
+        GUILayout.EndHorizontal();
         GUILayout.BeginHorizontal();
         GUILayout.Label("Voice", GUILayout.Width(70));
         _jVoice = GUILayout.TextField(_jVoice, 60);
@@ -398,7 +411,8 @@ public sealed class DesktopMenu : MonoBehaviour
         _jUrl = GUILayout.TextField(_jUrl, 300);
         _jKey = GUILayout.PasswordField(_jKey, '*', 300);
         bool dirty = _jVoice != Settings.JarvisVoice.Value || _jTts != Settings.JarvisTtsModel.Value || _jStt != Settings.JarvisSttModel.Value
-            || _jUrl != Settings.JarvisUrl.Value || _jKey != Settings.JarvisApiKey.Value;
+            || _jUrl != Settings.JarvisUrl.Value || _jKey != Settings.JarvisApiKey.Value
+            || _jSpeech != Settings.JarvisSpeechProvider.Value || _jNvVoice != Settings.JarvisNvidiaVoice.Value;
         GUI.enabled = dirty;
         if (GUILayout.Button(dirty ? "Save" : "Saved"))
         {
@@ -407,6 +421,8 @@ public sealed class DesktopMenu : MonoBehaviour
             Settings.JarvisSttModel.Value = _jStt.Trim();
             Settings.JarvisUrl.Value = _jUrl.Trim();
             Settings.JarvisApiKey.Value = _jKey.Trim();
+            Settings.JarvisSpeechProvider.Value = _jSpeech.Trim().ToLowerInvariant();
+            Settings.JarvisNvidiaVoice.Value = _jNvVoice.Trim();
         }
         GUI.enabled = true;
 

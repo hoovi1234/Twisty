@@ -67,6 +67,11 @@ public static class Settings
     public static ConfigEntry<string> JarvisSttModel = null!;
     public static ConfigEntry<string> JarvisUrl = null!;
     public static ConfigEntry<string> JarvisApiKey = null!;
+    public static ConfigEntry<string> JarvisSpeechProvider = null!;
+    public static ConfigEntry<string> JarvisNvidiaVoice = null!;
+    public static ConfigEntry<string> JarvisNvidiaTtsUrl = null!;
+    public static ConfigEntry<string> JarvisNvidiaSttUrl = null!;
+    public static ConfigEntry<string> JarvisLanguage = null!;
     public static ConfigEntry<bool> JarvisActions = null!;
     public static ConfigEntry<bool> JarvisWebSearch = null!;
     public static ConfigEntry<string> JarvisSearchProvider = null!;
@@ -181,6 +186,19 @@ public static class Settings
             "Base URL for speech-to-text and text-to-speech. Empty = the AI Url. Use this when your chat endpoint has no audio API.");
         JarvisApiKey = cfg.Bind(JarvisSection, "ApiKey", "",
             "API key for Url above (plain text). Empty = the AI ApiKey.");
+        JarvisSpeechProvider = cfg.Bind(JarvisSection, "SpeechProvider", "auto",
+            "Speech API style: auto, openai or nvidia. auto picks nvidia when the speech URL (or the AI Url) is an "
+            + "nvidia.com address, so NVIDIA NIM users get NVIDIA's own speech models with the same API key.");
+        JarvisNvidiaVoice = cfg.Bind(JarvisSection, "NvidiaVoice", "Magpie-Multilingual.EN-US.Aria",
+            "NVIDIA Magpie voice, e.g. Magpie-Multilingual.EN-US.Aria, .Mia or .Sofia; .Jason, .Leo or .Ray for a male voice.");
+        JarvisNvidiaTtsUrl = cfg.Bind(JarvisSection, "NvidiaTtsUrl",
+            "https://877104f7-e885-42b9-8de8-f6e4c6303969.invocation.api.nvcf.nvidia.com/v1/audio/synthesize",
+            "NVIDIA text-to-speech endpoint (Magpie TTS multilingual on build.nvidia.com).");
+        JarvisNvidiaSttUrl = cfg.Bind(JarvisSection, "NvidiaSttUrl",
+            "https://1598d209-5e27-4d3c-8079-4751568b1081.invocation.api.nvcf.nvidia.com/v1/audio/transcriptions",
+            "NVIDIA speech-to-text endpoint (Parakeet CTC 1.1B ASR on build.nvidia.com).");
+        JarvisLanguage = cfg.Bind(JarvisSection, "Language", "en-US",
+            "Language code for NVIDIA speech, e.g. en-US.");
         JarvisActions = cfg.Bind(JarvisSection, "Actions", true,
             "Let Jarvis change your colour and name and put on or take off cosmetics you own, when you ask it to. "
             + "It uses the game's computer and wardrobe code, so the game's name check and ownership rules apply.");

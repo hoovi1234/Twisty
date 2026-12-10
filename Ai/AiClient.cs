@@ -250,7 +250,7 @@ internal static class AiClient
         try
         {
             JObject json = JObject.Parse(body);
-            string? msg = (string?)json["error"]?["message"] ?? (string?)json["error"] ?? (string?)json["message"];
+            string? msg = (string?)json["error"]?["message"] ?? (string?)json["error"] ?? (string?)json["message"] ?? (string?)json["detail"];
             if (!string.IsNullOrEmpty(msg))
                 return msg!.Length > 160 ? msg.Substring(0, 160) : msg;
         }

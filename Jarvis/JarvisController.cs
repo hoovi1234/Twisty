@@ -438,15 +438,18 @@ public sealed class JarvisController : MonoBehaviour
 
     private static IEnumerator Transcribe(byte[] wav, Result result)
     {
+        bool nvidia = UseNvidiaSpeech;
         var form = new List<IMultipartFormSection>
         {
             new MultipartFormFileSection("file", wav, "speech.wav", "audio/wav"),
-            new MultipartFormDataSection("model", Settings.JarvisSttModel != null ? Settings.JarvisSttModel.Value.Trim() : "whisper-1"),
+            nvidia
+                ? new MultipartFormDataSection("language", Language())
+                : new MultipartFormDataSection("model", Settings.JarvisSttModel != null ? Settings.JarvisSttModel.Value.Trim() : "whisper-1"),
         };
         UnityWebRequest req;
         try
         {
-            req = UnityWebRequest.Post(AudioBase() + "/audio/transcriptions", form);
+            req = UnityWebRequest.Post(nvidia ? Settings.JarvisNvidiaSttUrl.Value.Trim() : AudioBase() + "/audio/transcriptions", form);
             req.timeout = TimeoutSeconds;
             Authorize(req, AudioKey());
         }
@@ -705,6 +708,11 @@ public sealed class JarvisController : MonoBehaviour
     {
         if (text.Length > MaxSpokenChars)
             text = text.Substring(0, MaxSpokenChars);
+        if (UseNvidiaSpeech)
+        {
+            yield return NvidiaSpeech(text, done, failed);
+            yield break;
+        }
         string model = Settings.JarvisTtsModel != null ? Settings.JarvisTtsModel.Value.Trim() : "tts-1";
         var body = new JObject
         {
@@ -739,6 +747,72 @@ public sealed class JarvisController : MonoBehaviour
             }
             done(data);
         }
+    }
+
+    /// <summary>
+    /// NVIDIA's Magpie text-to-speech (build.nvidia.com): multipart form fields, WAV back. Not the OpenAI format,
+    /// but the same API key as NVIDIA's chat models.
+    /// </summary>
+    private static IEnumerator NvidiaSpeech(string text, Action<byte[]> done, Action<string> failed)
+    {
+        var form = new List<IMultipartFormSection>
+        {
+            new MultipartFormDataSection("text", text),
+            new MultipartFormDataSection("language", Language()),
+            new MultipartFormDataSection("voice", (Settings.JarvisNvidiaVoice?.Value ?? "").Trim()),
+            new MultipartFormDataSection("encoding", "LINEAR_PCM"),
+            new MultipartFormDataSection("sample_rate_hz", "44100"),
+        };
+        UnityWebRequest req;
+        try
+        {
+            req = UnityWebRequest.Post(Settings.JarvisNvidiaTtsUrl.Value.Trim(), form);
+            req.timeout = TimeoutSeconds;
+            Authorize(req, AudioKey());
+        }
+        catch (Exception ex)
+        {
+            failed("bad URL: " + ex.Message);
+            yield break;
+        }
+
+        using (req)
+        {
+            yield return req.SendWebRequest();
+            byte[]? data = req.downloadHandler != null ? req.downloadHandler.data : null;
+            if (req.result != UnityWebRequest.Result.Success || data == null || data.Length == 0)
+            {
+                string err = data != null && data.Length > 0 ? Encoding.UTF8.GetString(data) : "";
+                failed(Failure("text-to-speech", req, err));
+                yield break;
+            }
+            done(data);
+        }
+    }
+
+    /// <summary>
+    /// True when speech goes to NVIDIA's own speech models: SpeechProvider says so, or it is "auto" and the speech
+    /// URL (or, without one, the AI URL) is an nvidia.com address, as for NVIDIA NIM chat users.
+    /// </summary>
+    internal static bool UseNvidiaSpeech
+    {
+        get
+        {
+            string p = (Settings.JarvisSpeechProvider?.Value ?? "auto").Trim().ToLowerInvariant();
+            if (p == "nvidia")
+                return true;
+            if (p == "openai")
+                return false;
+            string own = Settings.JarvisUrl != null ? Settings.JarvisUrl.Value : "";
+            string url = string.IsNullOrWhiteSpace(own) ? Settings.AiUrl.Value : own;
+            return url.IndexOf("nvidia.com", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+    }
+
+    private static string Language()
+    {
+        string l = (Settings.JarvisLanguage?.Value ?? "").Trim();
+        return l.Length > 0 ? l : "en-US";
     }
 
     private static UnityWebRequest JsonPost(string url, JObject body, string key)

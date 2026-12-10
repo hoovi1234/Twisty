@@ -128,7 +128,10 @@ It answers in one to three short sentences and knows who is in your lobby (names
 - **Web search**: ask about anything current or factual and Jarvis searches first. With no key it uses Wikipedia and DuckDuckGo instant answers (good for facts, not news). For full web results, add a [Tavily](https://tavily.com) key (starts with `tvly-`) or a [Brave Search API](https://brave.com/search/api/) key on the desktop Jarvis tab, or point it at your own SearXNG server. Turn it off with `Jarvis.WebSearch`.
 - Actions and search need an AI model that supports tool calls (OpenAI's do; on Ollama, pick a model with tool support). Without that, Jarvis still answers, just without them.
 
-- **Setup**: Jarvis uses the AI tab's endpoint and model for its answers, plus two speech APIs at the same address: `/audio/transcriptions` (speech-to-text, model `whisper-1` by default) and `/audio/speech` (text-to-speech, model `tts-1`, voice `fable` by default). OpenAI has all three. If your chat server has no audio API (for example a local Ollama), set a separate speech URL and key on the Jarvis tab.
+- **Setup**: Jarvis uses the AI tab's endpoint, key and model for its answers, plus speech-to-text and text-to-speech:
+  - **NVIDIA NIM** (`https://integrate.api.nvidia.com/v1`): nothing else to set. Jarvis sees the NVIDIA address and uses NVIDIA's own hosted speech models with the same `nvapi-` key: Parakeet for speech-to-text and the Magpie voice `Magpie-Multilingual.EN-US.Aria` (`Jarvis.NvidiaVoice`; `.Mia` and `.Sofia`, or `.Jason`, `.Leo` and `.Ray` for a male voice).
+  - **OpenAI and compatible servers**: `/audio/transcriptions` (model `whisper-1` by default) and `/audio/speech` (model `tts-1`, voice `fable` by default) at the same address.
+  - If your chat server has no audio API (for example a local Ollama), set a separate speech URL and key on the Jarvis tab. `Jarvis.SpeechProvider` (auto, openai, nvidia) overrides the detection.
 - **Jarvis in mic**: turn on **JARVIS IN MIC** (tablet Settings page) or "Also speak into my microphone" (desktop Jarvis tab) and the spoken answer also goes into your outgoing voice chat, in place of your microphone while it plays. This only works in a room, and if you use push-to-talk in Gorilla Tag the game only sends it while you hold that button.
 - **Microphone**: in a room Jarvis listens to the same microphone audio the game's voice chat uses, so the mic is never opened twice. Outside a room it opens the default microphone itself. Players in your room still hear you while you talk to Jarvis.
 - **Button clash**: if Jarvis and recording are bound to the same button, Jarvis stays off until you change one of them.
@@ -166,7 +169,7 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **Theme**: `AccentColor` (`#RRGGBB`, default `#EB2B36`) and `TextWeight` (0 normal, 1 bold, 2 heavy; default 1).
 - **Desktop**: `ToggleKey` (default `F2`) and `MirrorToggleKey` (default `F3`).
 - **AI**: `Url`, `ApiKey` (plain text) and `Model`.
-- **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, an optional separate `Url` and `ApiKey` for the speech APIs, `Actions`, `WebSearch`, `SearchProvider` (auto, tavily, brave, searxng, wikipedia), `SearchKey` (plain text) and `SearchUrl`.
+- **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, an optional separate `Url` and `ApiKey` for the speech APIs, `SpeechProvider`, `NvidiaVoice`, `NvidiaTtsUrl`, `NvidiaSttUrl`, `Language`, `Actions`, `WebSearch`, `SearchProvider` (auto, tavily, brave, searxng, wikipedia), `SearchKey` (plain text) and `SearchUrl`.
 - **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight` and `VideoFlip`.
 
 ## Building
