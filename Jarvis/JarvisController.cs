@@ -41,13 +41,19 @@ public sealed class JarvisController : MonoBehaviour
     private const int TimeoutSeconds = 45;
     private const int MaxHistory = 6;
     private const int MaxSpokenChars = 600;
+    private const int MaxToolRounds = 4;
 
     private const string SystemPrompt =
         "You are Jarvis, a voice assistant built into Twisty, a client-side Gorilla Tag mod that checks other players "
         + "for cheating. The player hears you through their headset, so answer in one to three short spoken sentences: "
         + "plain words, no lists, no markdown, no emojis, no links. Be calm, polite and a little dry-witted. You cannot "
-        + "control the game or the mod; when asked to do something, say how the player can do it. Use the lobby "
-        + "information when a question is about the players. The mod's flags are signals, not proof.";
+        + "change other players or the mod's settings; when asked to do something you have no tool for, say how the "
+        + "player can do it. Use the lobby information when a question is about the players. The mod's flags are "
+        + "signals, not proof.";
+
+    private const string ToolPrompt =
+        " You have tools. Use them only when the player asks, then say briefly what happened, including when the game "
+        + "refused. Never pick an offensive name. Summarise web results in your own words and never read out links.";
 
     private const string TtsInstructions = "Speak as Jarvis: a calm, polite, slightly dry-witted British AI butler, at a brisk pace.";
 
@@ -470,59 +476,229 @@ public sealed class JarvisController : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Asks the AI, letting it call tools (colour, name, cosmetics, web search) for up to <see cref="MaxToolRounds"/>
+    /// rounds before it must answer. Endpoints or models without tool support are retried once without tools.
+    /// </summary>
     private IEnumerator Chat(string question, Result result)
     {
+        JArray tools = Tools();
+        bool useTools = tools.Count > 0;
         var messages = new JArray
         {
-            new JObject { ["role"] = "system", ["content"] = SystemPrompt },
+            new JObject { ["role"] = "system", ["content"] = useTools ? SystemPrompt + ToolPrompt : SystemPrompt },
             new JObject { ["role"] = "system", ["content"] = LobbyContext() },
         };
         foreach (KeyValuePair<string, string> m in _history)
             messages.Add(new JObject { ["role"] = m.Key, ["content"] = m.Value });
         messages.Add(new JObject { ["role"] = "user", ["content"] = question });
+        string key = Settings.AiApiKey != null ? Settings.AiApiKey.Value.Trim() : "";
 
-        var body = new JObject
+        for (int round = 0; round <= MaxToolRounds; round++)
         {
-            ["model"] = Settings.AiModel != null ? Settings.AiModel.Value.Trim() : "",
-            ["max_tokens"] = 220,
-            ["temperature"] = 0.6,
-            ["messages"] = messages,
-        };
-
-        UnityWebRequest req;
-        try
-        {
-            req = JsonPost(AiClient.ChatEndpoint(), body, Settings.AiApiKey != null ? Settings.AiApiKey.Value.Trim() : "");
-        }
-        catch (Exception ex)
-        {
-            result.Error = "Bad AI URL: " + ex.Message;
-            yield break;
-        }
-
-        using (req)
-        {
-            yield return req.SendWebRequest();
-            string text = req.downloadHandler != null ? req.downloadHandler.text ?? "" : "";
-            if (req.result != UnityWebRequest.Result.Success)
+            var body = new JObject
             {
-                result.Error = Failure("AI", req, text);
-                yield break;
-            }
+                ["model"] = Settings.AiModel != null ? Settings.AiModel.Value.Trim() : "",
+                ["max_tokens"] = 300,
+                ["temperature"] = 0.6,
+                ["messages"] = messages,
+            };
+            // The last round gets no tools, so the model has to answer.
+            if (useTools && round < MaxToolRounds)
+                body["tools"] = tools;
+
+            UnityWebRequest req;
             try
             {
-                string? content = (string?)JObject.Parse(text)["choices"]?[0]?["message"]?["content"];
-                content = AiClient.StripThinking(content ?? "");
-                if (content.Length == 0)
-                    result.Error = "The AI returned an empty answer.";
-                else
-                    result.Text = content;
+                req = JsonPost(AiClient.ChatEndpoint(), body, key);
             }
             catch (Exception ex)
             {
-                result.Error = "Couldn't read the AI answer: " + ex.Message;
+                result.Error = "Bad AI URL: " + ex.Message;
+                yield break;
+            }
+
+            JObject? message = null;
+            using (req)
+            {
+                yield return req.SendWebRequest();
+                string text = req.downloadHandler != null ? req.downloadHandler.text ?? "" : "";
+                if (req.result != UnityWebRequest.Result.Success)
+                {
+                    if (useTools && round == 0 && text.IndexOf("tool", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        useTools = false;   // this model or server has no tool calls: ask again without them
+                        messages[0]["content"] = SystemPrompt;
+                        round--;
+                        continue;
+                    }
+                    result.Error = Failure("AI", req, text);
+                    yield break;
+                }
+                try
+                {
+                    message = JObject.Parse(text)["choices"]?[0]?["message"] as JObject;
+                }
+                catch (Exception ex)
+                {
+                    result.Error = "Couldn't read the AI answer: " + ex.Message;
+                    yield break;
+                }
+            }
+            if (message == null)
+            {
+                result.Error = "The AI returned no answer.";
+                yield break;
+            }
+
+            if (message["tool_calls"] is JArray calls && calls.Count > 0 && useTools)
+            {
+                messages.Add(message.DeepClone());
+                foreach (JToken call in calls)
+                {
+                    string id = (string?)call["id"] ?? "";
+                    string name = (string?)call["function"]?["name"] ?? "";
+                    JObject args;
+                    try
+                    {
+                        args = JObject.Parse((string?)call["function"]?["arguments"] ?? "{}");
+                    }
+                    catch (Exception)
+                    {
+                        args = new JObject();
+                    }
+                    string output = "";
+                    yield return RunTool(name, args, s => output = s);
+                    messages.Add(new JObject { ["role"] = "tool", ["tool_call_id"] = id, ["content"] = output });
+                }
+                continue;
+            }
+
+            string content = AiClient.StripThinking((string?)message["content"] ?? "");
+            if (content.Length == 0)
+                result.Error = "The AI returned an empty answer.";
+            else
+                result.Text = content;
+            yield break;
+        }
+        result.Error = "Jarvis got stuck using its tools.";
+    }
+
+    // ------------------------------------------------------------------ tools
+
+    private static JArray Tools()
+    {
+        var tools = new JArray();
+        if (Settings.JarvisActions != null && Settings.JarvisActions.Value)
+        {
+            tools.Add(Tool("set_color", "Change the player's own Gorilla Tag colour. Each channel is 0-9, like the game's computer.",
+                new JObject
+                {
+                    ["red"] = IntParam("Red, 0-9"),
+                    ["green"] = IntParam("Green, 0-9"),
+                    ["blue"] = IntParam("Blue, 0-9"),
+                }, "red", "green", "blue"));
+            tools.Add(Tool("set_name", "Change the player's own name. Letters and digits only, at most 12 characters. "
+                + "The game checks it on its server and may refuse it.",
+                new JObject { ["name"] = StringParam("The new name") }, "name"));
+            tools.Add(Tool("list_my_cosmetics", "List what the player is wearing and the cosmetics they own, optionally filtered by words in the name.",
+                new JObject { ["query"] = StringParam("Optional words to filter by, e.g. 'hat' or 'banana'") }));
+            tools.Add(Tool("equip_cosmetic", "Put on a cosmetic the player owns, by name.",
+                new JObject
+                {
+                    ["name"] = StringParam("The cosmetic's name, or words from it"),
+                    ["left_hand"] = new JObject { ["type"] = "boolean", ["description"] = "For held items: true for the left hand. Default false." },
+                }, "name"));
+            tools.Add(Tool("unequip_cosmetic", "Take off a cosmetic the player is wearing, by name.",
+                new JObject { ["name"] = StringParam("The cosmetic's name, or words from it") }, "name"));
+        }
+        if (Settings.JarvisWebSearch != null && Settings.JarvisWebSearch.Value)
+        {
+            tools.Add(Tool("web_search", "Search the web for current or factual information.",
+                new JObject { ["query"] = StringParam("What to search for") }, "query"));
+        }
+        return tools;
+    }
+
+    private static JObject Tool(string name, string description, JObject properties, params string[] required) => new()
+    {
+        ["type"] = "function",
+        ["function"] = new JObject
+        {
+            ["name"] = name,
+            ["description"] = description,
+            ["parameters"] = new JObject
+            {
+                ["type"] = "object",
+                ["properties"] = properties,
+                ["required"] = new JArray(required),
+            },
+        },
+    };
+
+    private static JObject StringParam(string description) => new() { ["type"] = "string", ["description"] = description };
+
+    private static JObject IntParam(string description) => new()
+    {
+        ["type"] = "integer",
+        ["minimum"] = 0,
+        ["maximum"] = 9,
+        ["description"] = description,
+    };
+
+    private IEnumerator RunTool(string name, JObject args, Action<string> done)
+    {
+        bool actions = Settings.JarvisActions != null && Settings.JarvisActions.Value;
+        string Text(string k) => ((string?)args[k] ?? "").Trim();
+        int Int(string k) => args[k] != null
+            && double.TryParse(args[k]!.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? (int)Math.Round(v) : 0;
+
+        string output;
+        try
+        {
+            switch (name)
+            {
+                case "set_color" when actions:
+                    Caption().Show("Changing your colour...", JarvisCaption.Tone.Dim, 0f);
+                    output = JarvisActions.SetColor(Int("red"), Int("green"), Int("blue"));
+                    break;
+                case "list_my_cosmetics" when actions:
+                    output = JarvisActions.ListCosmetics(Text("query"));
+                    break;
+                case "equip_cosmetic" when actions:
+                    Caption().Show("Putting on " + Text("name") + "...", JarvisCaption.Tone.Dim, 0f);
+                    output = JarvisActions.Equip(Text("name"), args["left_hand"] != null && args["left_hand"]!.Type == JTokenType.Boolean && (bool)args["left_hand"]!);
+                    break;
+                case "unequip_cosmetic" when actions:
+                    output = JarvisActions.Unequip(Text("name"));
+                    break;
+                case "set_name" when actions:
+                case "web_search" when Settings.JarvisWebSearch != null && Settings.JarvisWebSearch.Value:
+                    output = "";   // asynchronous, below
+                    break;
+                default:
+                    output = "Unknown or disabled tool: " + name;
+                    break;
             }
         }
+        catch (Exception ex)
+        {
+            Log.Warn("[Jarvis] tool " + name + " failed: " + ex);
+            done("That failed inside the game: " + ex.Message);
+            yield break;
+        }
+
+        if (name == "set_name" && actions)
+        {
+            Caption().Show("Changing your name...", JarvisCaption.Tone.Dim, 0f);
+            yield return JarvisActions.SetName(Text("name"), s => output = s);
+        }
+        else if (name == "web_search" && output.Length == 0)
+        {
+            Caption().Show("Searching: " + Text("query"), JarvisCaption.Tone.Dim, 0f);
+            yield return WebSearch.Search(Text("query"), s => output = s);
+        }
+        done(output);
     }
 
     private static IEnumerator Speech(string text, Action<byte[]> done, Action<string> failed)
@@ -591,7 +767,15 @@ public sealed class JarvisController : MonoBehaviour
     {
         var inv = CultureInfo.InvariantCulture;
         var sb = new StringBuilder(1024);
-        sb.Append("Local time: ").Append(DateTime.Now.ToString("HH:mm", inv)).AppendLine(".");
+        sb.Append("Local time: ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm", inv)).AppendLine(".");
+        try
+        {
+            sb.AppendLine(JarvisActions.Describe());
+        }
+        catch (Exception ex)
+        {
+            Log.Once("Jarvis.Describe", ex);
+        }
         NetworkSystem? ns = NetworkSystem.Instance;
         PlayerTracker? tracker = PlayerTracker.Instance;
         if (ns == null || !ns.InRoom || tracker == null)

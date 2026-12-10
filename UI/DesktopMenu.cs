@@ -40,6 +40,7 @@ public sealed class DesktopMenu : MonoBehaviour
     private string _lobbyQuestion = "";
     private string _aiUrl = "", _aiKey = "", _aiModel = "", _ffmpeg = "", _folder = "";
     private string _jVoice = "", _jTts = "", _jStt = "", _jUrl = "", _jKey = "", _jAsk = "";
+    private string _sProvider = "", _sKey = "", _sUrl = "";
     private bool _fieldsLoaded;
     private string? _selectedKey;
     private bool _prevCursorVisible;
@@ -140,6 +141,9 @@ public sealed class DesktopMenu : MonoBehaviour
         _jStt = Settings.JarvisSttModel.Value;
         _jUrl = Settings.JarvisUrl.Value;
         _jKey = Settings.JarvisApiKey.Value;
+        _sProvider = Settings.JarvisSearchProvider.Value;
+        _sKey = Settings.JarvisSearchKey.Value;
+        _sUrl = Settings.JarvisSearchUrl.Value;
     }
 
     private void OnDisable() => TabletController.MirrorWanted = false;
@@ -403,6 +407,29 @@ public sealed class DesktopMenu : MonoBehaviour
             Settings.JarvisSttModel.Value = _jStt.Trim();
             Settings.JarvisUrl.Value = _jUrl.Trim();
             Settings.JarvisApiKey.Value = _jKey.Trim();
+        }
+        GUI.enabled = true;
+
+        GUILayout.Space(6);
+        GUILayout.Label("What Jarvis may do (needs a model with tool calls)", _bold);
+        Settings.JarvisActions.Value = GUILayout.Toggle(Settings.JarvisActions.Value,
+            " Change my colour and name, and put on or take off cosmetics I own");
+        Settings.JarvisWebSearch.Value = GUILayout.Toggle(Settings.JarvisWebSearch.Value, " Search the web");
+        GUILayout.Label("Search: provider (auto, tavily, brave, searxng, wikipedia), API key, SearXNG URL. Now using: "
+            + Jarvis.WebSearch.Provider, _wrap);
+        GUILayout.BeginHorizontal();
+        _sProvider = GUILayout.TextField(_sProvider, 20, GUILayout.Width(90));
+        _sKey = GUILayout.PasswordField(_sKey, '*', 200);
+        GUILayout.EndHorizontal();
+        _sUrl = GUILayout.TextField(_sUrl, 300);
+        bool searchDirty = _sProvider != Settings.JarvisSearchProvider.Value || _sKey != Settings.JarvisSearchKey.Value
+            || _sUrl != Settings.JarvisSearchUrl.Value;
+        GUI.enabled = searchDirty;
+        if (GUILayout.Button(searchDirty ? "Save search settings" : "Search settings saved"))
+        {
+            Settings.JarvisSearchProvider.Value = _sProvider.Trim().ToLowerInvariant();
+            Settings.JarvisSearchKey.Value = _sKey.Trim();
+            Settings.JarvisSearchUrl.Value = _sUrl.Trim();
         }
         GUI.enabled = true;
 

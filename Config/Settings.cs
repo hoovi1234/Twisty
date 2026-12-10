@@ -67,6 +67,11 @@ public static class Settings
     public static ConfigEntry<string> JarvisSttModel = null!;
     public static ConfigEntry<string> JarvisUrl = null!;
     public static ConfigEntry<string> JarvisApiKey = null!;
+    public static ConfigEntry<bool> JarvisActions = null!;
+    public static ConfigEntry<bool> JarvisWebSearch = null!;
+    public static ConfigEntry<string> JarvisSearchProvider = null!;
+    public static ConfigEntry<string> JarvisSearchKey = null!;
+    public static ConfigEntry<string> JarvisSearchUrl = null!;
 
     public static ConfigEntry<int> RecordButton = null!;
     public static ConfigEntry<bool> RecordLog = null!;
@@ -176,6 +181,18 @@ public static class Settings
             "Base URL for speech-to-text and text-to-speech. Empty = the AI Url. Use this when your chat endpoint has no audio API.");
         JarvisApiKey = cfg.Bind(JarvisSection, "ApiKey", "",
             "API key for Url above (plain text). Empty = the AI ApiKey.");
+        JarvisActions = cfg.Bind(JarvisSection, "Actions", true,
+            "Let Jarvis change your colour and name and put on or take off cosmetics you own, when you ask it to. "
+            + "It uses the game's computer and wardrobe code, so the game's name check and ownership rules apply.");
+        JarvisWebSearch = cfg.Bind(JarvisSection, "WebSearch", true,
+            "Let Jarvis search the web to answer questions. Needs an AI model that supports tool calls.");
+        JarvisSearchProvider = cfg.Bind(JarvisSection, "SearchProvider", "auto",
+            "auto, tavily, brave, searxng or wikipedia. auto: Tavily for a tvly- key, Brave for any other key, "
+            + "SearXNG when SearchUrl is set, else Wikipedia plus DuckDuckGo instant answers (no key, facts only).");
+        JarvisSearchKey = cfg.Bind(JarvisSection, "SearchKey", "",
+            "Tavily or Brave Search API key (plain text).");
+        JarvisSearchUrl = cfg.Bind(JarvisSection, "SearchUrl", "",
+            "Base URL of a SearXNG server with JSON output enabled, e.g. http://localhost:8888.");
 
         RecordButton = cfg.Bind(RecordingSection, "Button", 0,
             new ConfigDescription("Controller button that starts/stops recording: 0 none, 1 X, 2 A, 3 left stick click, 4 right stick click.",
