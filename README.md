@@ -10,7 +10,8 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Joined** looks up the selected player's account creation date with PlayFab's `GetAccountInfo`, once per player per session.
 - **Join**, **Hop** and **Disconnect** (desktop window Lobby tab, and **HOP** / **DISCONNECT** on the tablet's World page) use the game's own join-by-code, public-room join and leave calls.
 - **Ask AI** sends the player's (or the whole lobby's) display names, numbers and flag reasons to the OpenAI-compatible endpoint **you** configure. User IDs and the room code are not sent. Nothing is sent until you ask, and nothing at all if no URL is set.
-- **Jarvis** sends what you say while you hold its button (as audio, for speech-to-text), your question, the last few exchanges and the lobby's display names, platforms, FPS and flag names to that same endpoint (or to a separate speech URL you set). User IDs and the room code are not sent.
+- **Jarvis** sends what you say while you hold its button (as audio, for speech-to-text), your question, the last few exchanges and the lobby's display names, platforms, FPS and flag names to that same endpoint (or to a separate speech URL you set). User IDs and the room code are not sent, except as part of a vision picture (next line).
+- **Jarvis vision** (on by default) sends a picture of your view to the AI endpoint, only when a question needs it ("what am I looking at?"). The picture is whatever you can see: other players and their nametags, and anything on a screen or sign, which can include the room code on a scoreboard or the computer. Turn it off with `Jarvis.Vision` or on the desktop Jarvis tab.
 - **Jarvis in mic** (off by default) plays Jarvis's spoken answer into your own outgoing voice chat, through the game's voice stream, so the players in your room hear it.
 - **Jarvis actions**, when you ask for them: a colour change sends the game's own colour update (the same as the computer's colour screen), a name change goes through the computer's own server name check, and cosmetics change through the wardrobe's own equip button, for items your account owns only.
 - **Jarvis web search** sends only the search query to the search service: Tavily or Brave with your key, your SearXNG server, or by default Wikipedia and DuckDuckGo's instant-answer API.
@@ -35,7 +36,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - **Lobby**: join a room by code, hop to another public room, or disconnect.
   - **Players**: every player with full stats and flag reasons, plus mute, "show on tablet" and ask the AI (with your own question).
   - **AI**: set the endpoint URL, API key and model, and ask about the whole lobby.
-  - **Jarvis**: turn Jarvis on or off, pick its button, voice and models, choose whether it also speaks into your mic and what it may do (actions, web search, search key), and type questions to it.
+  - **Jarvis**: turn Jarvis on or off, pick its button, voice and models, choose whether it also speaks into your mic and what it may do (vision, actions, web search, search key), and type questions to it.
   - **Record**: start or stop recording, choose the outputs, set the ffmpeg path and folder, and bind a controller button.
 - **Tablet mirror** (press **F3**, or **Tablet mirror** in the desktop window): the real hand tablet, rendered on your monitor, and clickable with the mouse. Every page and button works the same as in VR. It also works while the tablet is closed in VR: the tablet then waits out of sight, far above the map, where only the mirror camera sees it.
 - **Recording**: an evidence log and/or a video, started and stopped together (see [Recording](#recording)).
@@ -43,7 +44,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Time & weather override**: pick any time-of-day slot and clear skies or rain. Only your own view changes, and turning the override off returns to normal server time.
 - **Lobby hop**: leaves the room and joins a random public room for the map you are in (or the map selected on the game's computer), the same as walking into the map's join trigger. It can land in the same room when that is the only match.
 - **Media controls**: previous, play/pause and next for the music or video playing on your computer (see [Media controls](#media-controls)).
-- **Jarvis**: a push-to-talk voice assistant (see [Jarvis](#jarvis)).
+- **Jarvis**: a push-to-talk voice assistant that can see your view, search the web and change your colour, name and cosmetics (see [Jarvis](#jarvis)).
 
 ## Controls (Quest Touch controllers, SteamVR bindings)
 
@@ -124,9 +125,10 @@ Jarvis is a voice assistant on a controller button (left stick click by default)
 
 It answers in one to three short sentences and knows who is in your lobby (names, platforms, FPS and flags) and your own name, colour and outfit, so you can ask things like "who here is suspicious?" or "what does long arms mean?". It remembers the last three exchanges.
 
-- **Actions**: ask "make me bright blue", "change my name to BANANA" or "put on my party hat" and Jarvis does it, the same way the game's computer and wardrobe would. Colours use the computer's 0-9 per channel. Names are letters and digits, at most 12, and the game's server checks them, so it can refuse one (Jarvis tells you). Cosmetics: only items your account owns, by name or words from the name; Jarvis asks which one when several match, and can list what you own or are wearing. Turn actions off on the desktop Jarvis tab (`Jarvis.Actions`).
+- **Vision**: ask "what am I looking at?", "who's in front of me?" or "what does that sign say?". Jarvis takes a picture of your view at the moment you ask (without its own caption) and a vision model describes it. With NVIDIA NIM that model is `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (the Ultra models can't see); elsewhere it is your AI model, which must accept images. Change it with `Jarvis.VisionModel`. The last picture sent is kept in `BepInEx/cache/Twisty/jarvis-view.jpg`, so you can check what Jarvis saw.
+- **Actions**: ask "make me bright blue", "change my name to BANANA" or "put on my party hat" and Jarvis does it, the same way the game's computer and wardrobe would. Colours use the computer's 0-9 per channel. Names are letters and digits, at most 12, and the game's server checks them, so it can refuse one (Jarvis tells you). Cosmetics: only items your account owns, by name or words from the name; Jarvis asks which one when several match, and can list what you own or are wearing. Taking things off also works by kind ("take off my hat") or "everything". Turn actions off on the desktop Jarvis tab (`Jarvis.Actions`).
 - **Web search**: ask about anything current or factual and Jarvis searches first. With no key it uses Wikipedia and DuckDuckGo instant answers (good for facts, not news). For full web results, add a [Tavily](https://tavily.com) key (starts with `tvly-`) or a [Brave Search API](https://brave.com/search/api/) key on the desktop Jarvis tab, or point it at your own SearXNG server. Turn it off with `Jarvis.WebSearch`.
-- Actions and search need an AI model that supports tool calls (OpenAI's do; on Ollama, pick a model with tool support). Without that, Jarvis still answers, just without them.
+- Vision, actions and search need an AI model that supports tool calls (OpenAI's do; on Ollama, pick a model with tool support). Without that, Jarvis still answers, just without them.
 
 - **Setup**: Jarvis uses the AI tab's endpoint, key and model for its answers, plus speech-to-text and text-to-speech:
   - **NVIDIA NIM** (`https://integrate.api.nvidia.com/v1`): nothing else to set. Jarvis sees the NVIDIA address and uses NVIDIA's own hosted speech models with the same `nvapi-` key: Parakeet for speech-to-text and the Magpie voice `Magpie-Multilingual.EN-US.Aria` (`Jarvis.NvidiaVoice`; `.Mia` and `.Sofia`, or `.Jason`, `.Leo` and `.Ray` for a male voice).
@@ -169,7 +171,7 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **Theme**: `AccentColor` (`#RRGGBB`, default `#EB2B36`) and `TextWeight` (0 normal, 1 bold, 2 heavy; default 1).
 - **Desktop**: `ToggleKey` (default `F2`) and `MirrorToggleKey` (default `F3`).
 - **AI**: `Url`, `ApiKey` (plain text) and `Model`.
-- **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, an optional separate `Url` and `ApiKey` for the speech APIs, `SpeechProvider`, `NvidiaVoice`, `NvidiaTtsUrl`, `NvidiaSttUrl`, `Language`, `Actions`, `WebSearch`, `SearchProvider` (auto, tavily, brave, searxng, wikipedia), `SearchKey` (plain text) and `SearchUrl`.
+- **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, an optional separate `Url` and `ApiKey` for the speech APIs, `SpeechProvider`, `NvidiaVoice`, `NvidiaTtsUrl`, `NvidiaSttUrl`, `Language`, `Actions`, `WebSearch`, `SearchProvider` (auto, tavily, brave, searxng, wikipedia), `SearchKey` (plain text), `SearchUrl`, `Vision` and `VisionModel`.
 - **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight` and `VideoFlip`.
 
 ## Building

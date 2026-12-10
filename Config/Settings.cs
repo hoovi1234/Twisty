@@ -74,6 +74,8 @@ public static class Settings
     public static ConfigEntry<string> JarvisLanguage = null!;
     public static ConfigEntry<bool> JarvisActions = null!;
     public static ConfigEntry<bool> JarvisWebSearch = null!;
+    public static ConfigEntry<bool> JarvisVision = null!;
+    public static ConfigEntry<string> JarvisVisionModel = null!;
     public static ConfigEntry<string> JarvisSearchProvider = null!;
     public static ConfigEntry<string> JarvisSearchKey = null!;
     public static ConfigEntry<string> JarvisSearchUrl = null!;
@@ -204,6 +206,12 @@ public static class Settings
             + "It uses the game's computer and wardrobe code, so the game's name check and ownership rules apply.");
         JarvisWebSearch = cfg.Bind(JarvisSection, "WebSearch", true,
             "Let Jarvis search the web to answer questions. Needs an AI model that supports tool calls.");
+        JarvisVision = cfg.Bind(JarvisSection, "Vision", true,
+            "Let Jarvis see what you see. When a question needs it, a picture of your view (taken as you ask) is sent to "
+            + "the AI endpoint. It shows whatever is in view, including other players' names and any visible room code.");
+        JarvisVisionModel = cfg.Bind(JarvisSection, "VisionModel", "",
+            "Model that looks at the picture, at the AI Url. Empty = auto: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning "
+            + "on NVIDIA (the Ultra models can't see), otherwise the AI model.");
         JarvisSearchProvider = cfg.Bind(JarvisSection, "SearchProvider", "auto",
             "auto, tavily, brave, searxng or wikipedia. auto: Tavily for a tvly- key, Brave for any other key, "
             + "SearXNG when SearchUrl is set, else Wikipedia plus DuckDuckGo instant answers (no key, facts only).");

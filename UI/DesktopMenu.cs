@@ -40,7 +40,7 @@ public sealed class DesktopMenu : MonoBehaviour
     private string _lobbyQuestion = "";
     private string _aiUrl = "", _aiKey = "", _aiModel = "", _ffmpeg = "", _folder = "";
     private string _jVoice = "", _jTts = "", _jStt = "", _jUrl = "", _jKey = "", _jAsk = "";
-    private string _sProvider = "", _sKey = "", _sUrl = "", _jSpeech = "", _jNvVoice = "";
+    private string _sProvider = "", _sKey = "", _sUrl = "", _jSpeech = "", _jNvVoice = "", _jVision = "";
     private bool _fieldsLoaded;
     private string? _selectedKey;
     private bool _prevCursorVisible;
@@ -144,6 +144,7 @@ public sealed class DesktopMenu : MonoBehaviour
         _sProvider = Settings.JarvisSearchProvider.Value;
         _jSpeech = Settings.JarvisSpeechProvider.Value;
         _jNvVoice = Settings.JarvisNvidiaVoice.Value;
+        _jVision = Settings.JarvisVisionModel.Value;
         _sKey = Settings.JarvisSearchKey.Value;
         _sUrl = Settings.JarvisSearchUrl.Value;
     }
@@ -430,6 +431,15 @@ public sealed class DesktopMenu : MonoBehaviour
         GUILayout.Label("What Jarvis may do (needs a model with tool calls)", _bold);
         Settings.JarvisActions.Value = GUILayout.Toggle(Settings.JarvisActions.Value,
             " Change my colour and name, and put on or take off cosmetics I own");
+        Settings.JarvisVision.Value = GUILayout.Toggle(Settings.JarvisVision.Value,
+            " See what I see (sends a picture of my view to the AI when a question needs it)");
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Vision model", GUILayout.Width(90));
+        _jVision = GUILayout.TextField(_jVision, 120);
+        if (_jVision != Settings.JarvisVisionModel.Value && GUILayout.Button("Save", GUILayout.Width(70)))
+            Settings.JarvisVisionModel.Value = _jVision.Trim();
+        GUILayout.EndHorizontal();
+        GUILayout.Label("Empty = " + Jarvis.JarvisController.VisionModel, _wrap);
         Settings.JarvisWebSearch.Value = GUILayout.Toggle(Settings.JarvisWebSearch.Value, " Search the web");
         GUILayout.Label("Search: provider (auto, tavily, brave, searxng, wikipedia), API key, SearXNG URL. Now using: "
             + Jarvis.WebSearch.Provider, _wrap);

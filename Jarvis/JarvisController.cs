@@ -2,7 +2,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text;
+using BepInEx;
 using Newtonsoft.Json.Linq;
 using Photon.Voice;
 using Photon.Voice.Unity;
@@ -19,14 +21,16 @@ namespace Twisty.Jarvis;
 /// Jarvis, a push-to-talk voice assistant. Hold the Jarvis button (default: left stick click) and speak, or tap it to
 /// start and tap again to stop. The recording goes to the speech-to-text API, the words go to the AI chat endpoint
 /// with a short summary of the lobby, and the answer comes back as speech that only this player hears, unless
-/// <see cref="Settings.JarvisSpeakInMic"/> also plays it into the game's voice chat.
+/// <see cref="Settings.JarvisSpeakInMic"/> also plays it into the game's voice chat. With tools the model can change
+/// your colour, name and cosmetics, search the web and look at your view (<see cref="ViewCapture"/>).
 /// <para>
 /// The microphone is read through a <see cref="VoiceTap"/> on the game's own voice stream, so it is never opened
 /// twice. Outside a room (no voice stream) Unity's microphone is used directly. Requests run as coroutines on the
 /// main thread; a new press cancels whatever is in flight.
 /// </para>
 /// <para>Sent data: the recorded speech (only while the button is held), the transcript, the last few exchanges and
-/// players' display names, platforms, FPS and flag names. Not sent: user IDs, the room code.</para>
+/// players' display names, platforms, FPS and flag names. Not sent: user IDs, the room code. The one exception is a
+/// vision picture, sent only when the model asks to look: it holds whatever is in view.</para>
 /// </summary>
 public sealed class JarvisController : MonoBehaviour
 {
@@ -41,6 +45,7 @@ public sealed class JarvisController : MonoBehaviour
     private const int TimeoutSeconds = 45;
     private const int MaxHistory = 6;
     private const int MaxSpokenChars = 600;
+    private const string NvidiaVisionModel = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning";
     private const int MaxToolRounds = 4;
 
     private const string SystemPrompt =
@@ -54,6 +59,15 @@ public sealed class JarvisController : MonoBehaviour
     private const string ToolPrompt =
         " You have tools. Use them only when the player asks, then say briefly what happened, including when the game "
         + "refused. Never pick an offensive name. Summarise web results in your own words and never read out links.";
+
+    private const string SightPrompt =
+        " You can't see anything unless you call the look tool; call it whenever the question is about what is around "
+        + "the player or what they are looking at.";
+
+    private const string VisionPrompt =
+        "You are the eyes of a voice assistant. The picture is what a Gorilla Tag player sees in VR right now. Answer "
+        + "the question about it in a few plain sentences. The gorillas are other players; floating labels above them "
+        + "are name tags (name, platform, FPS, number of cheat flags). Say so if you can't tell.";
 
     private const string TtsInstructions = "Speak as Jarvis: a calm, polite, slightly dry-witted British AI butler, at a brisk pace.";
 
@@ -79,6 +93,8 @@ public sealed class JarvisController : MonoBehaviour
     private AudioSource _source = null!;
     private AudioClip? _speech;
     private JarvisCaption? _caption;
+    private ViewCapture? _view;
+    private ViewCapture.Shot? _shot;   // taken as the current question was asked
 
     private void Awake()
     {
@@ -93,6 +109,7 @@ public sealed class JarvisController : MonoBehaviour
     private void OnDestroy()
     {
         CancelAll();
+        _view?.Destroy();
         _caption?.Destroy();
         if (Instance == this)
             Instance = null;
@@ -149,6 +166,7 @@ public sealed class JarvisController : MonoBehaviour
         CancelAll();
         if (!CheckConfigured())
             return;
+        TakeView();
         StartCoroutine(Pipeline(null, text, _request));
     }
 
@@ -296,6 +314,7 @@ public sealed class JarvisController : MonoBehaviour
         }
 
         byte[] wav = WavAudio.Encode16(samples, count, rate, channels);
+        TakeView();
         StartCoroutine(Pipeline(wav, null, _request));
     }
 
@@ -488,9 +507,10 @@ public sealed class JarvisController : MonoBehaviour
     {
         JArray tools = Tools();
         bool useTools = tools.Count > 0;
+        string system = !useTools ? SystemPrompt : SystemPrompt + ToolPrompt + (VisionOn ? SightPrompt : "");
         var messages = new JArray
         {
-            new JObject { ["role"] = "system", ["content"] = useTools ? SystemPrompt + ToolPrompt : SystemPrompt },
+            new JObject { ["role"] = "system", ["content"] = system },
             new JObject { ["role"] = "system", ["content"] = LobbyContext() },
         };
         foreach (KeyValuePair<string, string> m in _history)
@@ -503,7 +523,7 @@ public sealed class JarvisController : MonoBehaviour
             var body = new JObject
             {
                 ["model"] = Settings.AiModel != null ? Settings.AiModel.Value.Trim() : "",
-                ["max_tokens"] = 300,
+                ["max_tokens"] = 500,   // room for reasoning models, which think before they answer
                 ["temperature"] = 0.6,
                 ["messages"] = messages,
             };
@@ -621,6 +641,13 @@ public sealed class JarvisController : MonoBehaviour
             tools.Add(Tool("web_search", "Search the web for current or factual information.",
                 new JObject { ["query"] = StringParam("What to search for") }, "query"));
         }
+        if (VisionOn)
+        {
+            tools.Add(Tool("look", "See what the player sees in their headset (a picture of their view, with name tags). Use it "
+                + "whenever the question is about what they are looking at, who is in front of them, what something looks "
+                + "like or says, or anything else visual.",
+                new JObject { ["question"] = StringParam("What to find out from the picture") }, "question"));
+        }
         return tools;
     }
 
@@ -653,32 +680,47 @@ public sealed class JarvisController : MonoBehaviour
     private IEnumerator RunTool(string name, JObject args, Action<string> done)
     {
         bool actions = Settings.JarvisActions != null && Settings.JarvisActions.Value;
+        bool search = Settings.JarvisWebSearch != null && Settings.JarvisWebSearch.Value;
         string Text(string k) => ((string?)args[k] ?? "").Trim();
         int Int(string k) => args[k] != null
             && double.TryParse(args[k]!.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? (int)Math.Round(v) : 0;
+        bool Flag(string k) => args[k] != null && args[k]!.Type == JTokenType.Boolean && (bool)args[k]!;
+        void Say(string caption) => Caption().Show(caption, JarvisCaption.Tone.Dim, 0f);
 
-        string output;
+        string output = "";
+        string? failure = null;
+        void Result(string s) => output = s;
+        IEnumerator? slow = null;
         try
         {
             switch (name)
             {
                 case "set_color" when actions:
-                    Caption().Show("Changing your colour...", JarvisCaption.Tone.Dim, 0f);
+                    Say("Changing your colour...");
                     output = JarvisActions.SetColor(Int("red"), Int("green"), Int("blue"));
+                    break;
+                case "set_name" when actions:
+                    Say("Changing your name...");
+                    slow = JarvisActions.SetName(Text("name"), Result);
                     break;
                 case "list_my_cosmetics" when actions:
                     output = JarvisActions.ListCosmetics(Text("query"));
                     break;
                 case "equip_cosmetic" when actions:
-                    Caption().Show("Putting on " + Text("name") + "...", JarvisCaption.Tone.Dim, 0f);
-                    output = JarvisActions.Equip(Text("name"), args["left_hand"] != null && args["left_hand"]!.Type == JTokenType.Boolean && (bool)args["left_hand"]!);
+                    Say("Putting on " + Text("name") + "...");
+                    slow = JarvisActions.Equip(Text("name"), Flag("left_hand"), Result);
                     break;
                 case "unequip_cosmetic" when actions:
-                    output = JarvisActions.Unequip(Text("name"));
+                    Say("Taking off " + Text("name") + "...");
+                    slow = JarvisActions.Unequip(Text("name"), Result);
                     break;
-                case "set_name" when actions:
-                case "web_search" when Settings.JarvisWebSearch != null && Settings.JarvisWebSearch.Value:
-                    output = "";   // asynchronous, below
+                case "web_search" when search:
+                    Say("Searching: " + Text("query"));
+                    slow = WebSearch.Search(Text("query"), Result);
+                    break;
+                case "look" when VisionOn:
+                    Say("Looking...");
+                    slow = Look(Text("question"), Result);
                     break;
                 default:
                     output = "Unknown or disabled tool: " + name;
@@ -687,22 +729,141 @@ public sealed class JarvisController : MonoBehaviour
         }
         catch (Exception ex)
         {
-            Log.Warn("[Jarvis] tool " + name + " failed: " + ex);
-            done("That failed inside the game: " + ex.Message);
+            failure = ex.ToString();
+        }
+        if (slow != null)
+            yield return Guarded(slow, ex => failure = ex.ToString());
+
+        if (failure != null)
+        {
+            Log.Warn("[Jarvis] tool " + name + " failed: " + failure);
+            output = "That failed inside the game.";
+        }
+        Log.Info("[Jarvis] " + name + " " + args.ToString(Newtonsoft.Json.Formatting.None) + " -> "
+            + (output.Length > 200 ? output.Substring(0, 200) + "..." : output));
+        done(output);
+    }
+
+    /// <summary>
+    /// Runs a coroutine (and the ones it yields) so that an exception is reported instead of silently ending the whole
+    /// chain, which would leave Jarvis stuck on its last caption.
+    /// </summary>
+    private static IEnumerator Guarded(IEnumerator inner, Action<Exception> failed)
+    {
+        while (true)
+        {
+            object? current;
+            try
+            {
+                if (!inner.MoveNext())
+                    yield break;
+                current = inner.Current;
+            }
+            catch (Exception ex)
+            {
+                failed(ex);
+                yield break;
+            }
+            yield return current is IEnumerator nested ? Guarded(nested, failed) : current;
+        }
+    }
+
+    // ------------------------------------------------------------------ vision
+
+    private static bool VisionOn => Settings.JarvisVision != null && Settings.JarvisVision.Value;
+
+    /// <summary>The model that looks at pictures: the setting, else NVIDIA's omni model on NVIDIA, else the AI model.</summary>
+    internal static string VisionModel
+    {
+        get
+        {
+            string own = (Settings.JarvisVisionModel?.Value ?? "").Trim();
+            if (own.Length > 0)
+                return own;
+            return IsNvidiaUrl(Settings.AiUrl.Value) ? NvidiaVisionModel : Settings.AiModel.Value.Trim();
+        }
+    }
+
+    /// <summary>Takes the picture as the question is asked, so it shows what the player was looking at then.</summary>
+    private void TakeView()
+    {
+        _view ??= new ViewCapture(hidden => Caption().SetHidden(hidden));
+        _shot = VisionOn ? _view.Take() : null;
+    }
+
+    /// <summary>Sends the picture to the vision model with the question and returns what it says.</summary>
+    private IEnumerator Look(string question, Action<string> done)
+    {
+        if (_shot == null)
+            TakeView();
+        ViewCapture.Shot? shot = _shot;
+        if (shot == null)
+        {
+            done("Vision is turned off.");
             yield break;
         }
+        float until = Time.unscaledTime + ViewCapture.TimeoutSeconds;
+        while (!shot.Done && Time.unscaledTime < until)
+            yield return null;
+        if (shot.Jpeg == null)
+        {
+            done("Couldn't take a picture of the view: " + (shot.Error ?? "it timed out"));
+            yield break;
+        }
+        SaveView(shot.Jpeg);
 
-        if (name == "set_name" && actions)
+        var body = new JObject
         {
-            Caption().Show("Changing your name...", JarvisCaption.Tone.Dim, 0f);
-            yield return JarvisActions.SetName(Text("name"), s => output = s);
-        }
-        else if (name == "web_search" && output.Length == 0)
+            ["model"] = VisionModel,
+            ["max_tokens"] = 350,
+            ["temperature"] = 0.2,
+            ["messages"] = new JArray
+            {
+                new JObject { ["role"] = "system", ["content"] = VisionPrompt },
+                new JObject
+                {
+                    ["role"] = "user",
+                    ["content"] = new JArray
+                    {
+                        new JObject { ["type"] = "text", ["text"] = question.Length > 0 ? question : "What do you see?" },
+                        new JObject
+                        {
+                            ["type"] = "image_url",
+                            ["image_url"] = new JObject { ["url"] = "data:image/jpeg;base64," + Convert.ToBase64String(shot.Jpeg) },
+                        },
+                    },
+                },
+            },
+        };
+        // NVIDIA's omni model otherwise spends the whole answer on hidden reasoning.
+        if (IsNvidiaUrl(Settings.AiUrl.Value))
+            body["chat_template_kwargs"] = new JObject { ["enable_thinking"] = false };
+
+        using UnityWebRequest req = JsonPost(AiClient.ChatEndpoint(), body, Settings.AiApiKey != null ? Settings.AiApiKey.Value.Trim() : "");
+        yield return req.SendWebRequest();
+        string text = req.downloadHandler != null ? req.downloadHandler.text ?? "" : "";
+        if (req.result != UnityWebRequest.Result.Success)
         {
-            Caption().Show("Searching: " + Text("query"), JarvisCaption.Tone.Dim, 0f);
-            yield return WebSearch.Search(Text("query"), s => output = s);
+            done(Failure("Looking with " + VisionModel, req, text));
+            yield break;
         }
-        done(output);
+        string content = AiClient.StripThinking((string?)JObject.Parse(text)["choices"]?[0]?["message"]?["content"] ?? "");
+        done(content.Length > 0 ? "The picture of the player's view shows: " + content : "The vision model returned nothing.");
+    }
+
+    /// <summary>Keeps the last picture sent, so the player can check what Jarvis saw.</summary>
+    private static void SaveView(byte[] jpeg)
+    {
+        try
+        {
+            string dir = Path.Combine(Paths.CachePath, "Twisty");
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, "jarvis-view.jpg"), jpeg);
+        }
+        catch (Exception ex)
+        {
+            Log.Once("Jarvis.SaveView", ex);
+        }
     }
 
     private static IEnumerator Speech(string text, Action<byte[]> done, Action<string> failed)
@@ -806,9 +967,11 @@ public sealed class JarvisController : MonoBehaviour
                 return false;
             string own = Settings.JarvisUrl != null ? Settings.JarvisUrl.Value : "";
             string url = string.IsNullOrWhiteSpace(own) ? Settings.AiUrl.Value : own;
-            return url.IndexOf("nvidia.com", StringComparison.OrdinalIgnoreCase) >= 0;
+            return IsNvidiaUrl(url);
         }
     }
+
+    private static bool IsNvidiaUrl(string url) => url.IndexOf("nvidia.com", StringComparison.OrdinalIgnoreCase) >= 0;
 
     private static string Language()
     {

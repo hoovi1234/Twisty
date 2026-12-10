@@ -25,6 +25,7 @@ internal sealed class JarvisCaption
     private TextMeshPro? _text;
     private float _hideAt = float.MaxValue;
     private bool _placed;
+    private bool _hidden;
 
     /// <summary>Shows <paramref name="text"/>; it stays until replaced, or for <paramref name="holdSeconds"/> when above 0.</summary>
     public void Show(string text, Tone tone, float holdSeconds)
@@ -53,6 +54,22 @@ internal sealed class JarvisCaption
             _placed = false;
         }
         Follow();
+        ApplyHidden();
+    }
+
+    /// <summary>Keeps the caption out of Jarvis's own picture for the one frame it is taken.</summary>
+    public void SetHidden(bool hidden)
+    {
+        _hidden = hidden;
+        ApplyHidden();
+    }
+
+    private void ApplyHidden()
+    {
+        if (_root == null)
+            return;
+        foreach (Renderer r in _root.GetComponentsInChildren<Renderer>(true))
+            r.forceRenderingOff = _hidden;
     }
 
     public void HideAfter(float seconds) => _hideAt = Mathf.Min(_hideAt, Time.unscaledTime + seconds);
