@@ -1376,7 +1376,7 @@ internal sealed class SettingsPage : TabletPage
     {
         const float L = TabletLayout.Left;
         const float G = TabletLayout.Gap;
-        const int cols = 3;
+        const int cols = 4;
         const float btnH = 0.022f;
         float btnW = (TabletLayout.InnerWidth - G * (cols - 1)) / cols;
 
@@ -1388,6 +1388,8 @@ internal sealed class SettingsPage : TabletPage
             new Toggle("SHOW FLAGS", () => Settings.NametagShowFlags),
             new Toggle("HAPTICS", () => Settings.HapticsEnabled),
             new Toggle("MOD-PROPS FLAG", () => Settings.FlagUnknownProperties),
+            new Toggle("JARVIS", () => Settings.JarvisEnabled),
+            new Toggle("JARVIS IN MIC", () => Settings.JarvisSpeakInMic),
         };
 
         float top = TabletLayout.ContentTop - btnH * 0.5f;
@@ -1402,7 +1404,7 @@ internal sealed class SettingsPage : TabletPage
             {
                 ConfigEntryFlip(toggle);
                 Owner.RefreshNow(force: false);
-            }, 0.6f);
+            }, 0.5f);
         }
 
         // Steppers.

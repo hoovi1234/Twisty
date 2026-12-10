@@ -161,10 +161,16 @@ internal static class AiClient
         Plugin.Instance.StartCoroutine(Send(answer, userMessage));
     }
 
-    private static string Endpoint()
+    private static string Endpoint() => ChatEndpoint();
+
+    internal static string ChatEndpoint() => BaseUrl(Settings.AiUrl.Value) + "/chat/completions";
+
+    /// <summary>An endpoint URL without a trailing slash or <c>/chat/completions</c>, so other API paths can be added.</summary>
+    internal static string BaseUrl(string url)
     {
-        string url = Settings.AiUrl.Value.Trim().TrimEnd('/');
-        return url.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase) ? url : url + "/chat/completions";
+        url = (url ?? "").Trim().TrimEnd('/');
+        const string chat = "/chat/completions";
+        return url.EndsWith(chat, StringComparison.OrdinalIgnoreCase) ? url.Substring(0, url.Length - chat.Length) : url;
     }
 
     private static IEnumerator Send(Answer answer, string userMessage)
@@ -224,7 +230,7 @@ internal static class AiClient
                     Finish(answer, State.Failed, "The AI returned an empty answer.");
                     yield break;
                 }
-                content = s_think.Replace(content!, "").Trim();
+                content = StripThinking(content!);
                 Finish(answer, State.Done, content);
             }
             catch (Exception ex)
@@ -234,7 +240,10 @@ internal static class AiClient
         }
     }
 
-    private static string ErrorMessage(string body)
+    /// <summary>Removes a reasoning model's &lt;think&gt; block and surrounding whitespace.</summary>
+    internal static string StripThinking(string content) => s_think.Replace(content, "").Trim();
+
+    internal static string ErrorMessage(string body)
     {
         if (string.IsNullOrEmpty(body))
             return "";

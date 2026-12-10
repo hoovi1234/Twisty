@@ -14,7 +14,6 @@ using Twisty.Input;
 using Twisty.Players;
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.XR;
 
 namespace Twisty.Recording;
 
@@ -539,34 +538,14 @@ public sealed class Recorder : MonoBehaviour
     // ------------------------------------------------------------------ record button
 
     /// <summary>Label for a <see cref="Settings.RecordButton"/> value.</summary>
-    public static string ButtonName(int b) => b switch
-    {
-        1 => "X",
-        2 => "A",
-        3 => "L STICK",
-        4 => "R STICK",
-        _ => "NONE",
-    };
+    public static string ButtonName(int b) => HandInput.BindingName(b);
 
     private void PollRecordButton()
     {
         int binding = Settings.RecordButton != null ? Settings.RecordButton.Value : 0;
-        bool down = binding switch
-        {
-            1 => ControllerInputPoller.instance != null && ControllerInputPoller.instance.leftControllerPrimaryButton,
-            2 => ControllerInputPoller.instance != null && ControllerInputPoller.instance.rightControllerPrimaryButton,
-            3 => StickClick(XRNode.LeftHand),
-            4 => StickClick(XRNode.RightHand),
-            _ => false,
-        };
+        bool down = HandInput.BindingHeld(binding);
         if (down && !_prevButton)
             Toggle();
         _prevButton = down;
-    }
-
-    private static bool StickClick(XRNode node)
-    {
-        InputDevice device = InputDevices.GetDeviceAtXRNode(node);
-        return device.isValid && device.TryGetFeatureValue(CommonUsages.primary2DAxisClick, out bool click) && click;
     }
 }

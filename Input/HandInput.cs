@@ -2,6 +2,7 @@ using System;
 using GorillaLocomotion;
 using Twisty.Config;
 using UnityEngine;
+using UnityEngine.XR;
 
 namespace Twisty.Input;
 
@@ -64,6 +65,41 @@ public static class HandInput
         _prevB = b;
         _prevLeftTrigger = lt;
         _prevRightTrigger = rt;
+    }
+
+    /// <summary>
+    /// Whether a bindable controller button is held right now: 0 none, 1 X, 2 A, 3 left stick click,
+    /// 4 right stick click (the values of the Recording.Button and Jarvis.Button settings).
+    /// </summary>
+    internal static bool BindingHeld(int binding)
+    {
+        if (InSteamOverlay())
+            return false;
+        ControllerInputPoller? poller = ControllerInputPoller.instance;
+        return binding switch
+        {
+            1 => poller != null && poller.leftControllerPrimaryButton,
+            2 => poller != null && poller.rightControllerPrimaryButton,
+            3 => StickClick(XRNode.LeftHand),
+            4 => StickClick(XRNode.RightHand),
+            _ => false,
+        };
+    }
+
+    /// <summary>Label for a button binding value (see <see cref="BindingHeld"/>).</summary>
+    internal static string BindingName(int binding) => binding switch
+    {
+        1 => "X",
+        2 => "A",
+        3 => "L STICK",
+        4 => "R STICK",
+        _ => "NONE",
+    };
+
+    private static bool StickClick(XRNode node)
+    {
+        InputDevice device = InputDevices.GetDeviceAtXRNode(node);
+        return device.isValid && device.TryGetFeatureValue(CommonUsages.primary2DAxisClick, out bool click) && click;
     }
 
     /// <summary>Edge flag for the trigger of the given hand (valid after <see cref="Poll"/>).</summary>

@@ -10,7 +10,8 @@ using Object = UnityEngine.Object;
 namespace Twisty.UI;
 
 /// <summary>Glass tints. Each tone is one shared material per nesting depth (see <see cref="GlassTheme"/>).</summary>
-public enum GlassTone { Base, Raised, Accent, Pressed, Hover, Danger, Ok, Warn, Dark }
+/// <summary>Panel tints. Scrim is plain translucent black, for dimming what lies behind an overlay.</summary>
+public enum GlassTone { Base, Raised, Accent, Pressed, Hover, Danger, Ok, Warn, Dark, Scrim }
 
 /// <summary>
 /// The "liquid glass" look (red by default, any accent via <see cref="ApplyAccent"/>): palette, shared materials, shared meshes and the UI font.
@@ -56,15 +57,16 @@ public static class GlassTheme
 
     // ------------------------------------------------------------------ render queues
 
-    // Two bands: band 0 = nametags (3000..3008), band 1 = tablet (3020..3028), so a tablet held in front of a
-    // nametag always draws over it (draw order is queue-only; nothing writes depth). The laser draws over both.
+    // Three bands: band 0 = nametags and the Jarvis caption (3000..3008), band 1 = tablet (3020..3028), band 2 =
+    // overlays on the tablet such as the text peek (3040..3048), so each draws over the one below (draw order is
+    // queue-only; nothing writes depth). The laser draws over all of them.
     internal const int QueueGlass = 3000;     // + depth (+ band * QueueBandStep)
     internal const int MaxDepth = 4;
     internal const int QueueSolid = 3006;
     internal const int QueueText = 3008;
     internal const int QueueBandStep = 20;
-    internal const int BandCount = 2;
-    internal const int QueueLaser = 3040;
+    internal const int BandCount = 3;
+    internal const int QueueLaser = 3060;
 
     // ------------------------------------------------------------------ texture layout (9-slice)
 
@@ -91,7 +93,7 @@ public static class GlassTheme
     private static readonly int IdCull = Shader.PropertyToID("_Cull");
     private static readonly int IdGuiZTest = Shader.PropertyToID("unity_GUIZTestMode");
 
-    private const int ToneCount = 9;
+    private const int ToneCount = 10;
     private static readonly Material?[] s_panels = new Material?[BandCount * ToneCount * (MaxDepth + 1)];
     private static readonly Material?[] s_solidWhite = new Material?[BandCount];
     private static readonly Dictionary<int, Material> s_solids = new();
@@ -109,6 +111,7 @@ public static class GlassTheme
     private static TMP_FontAsset? s_font;
     private static Material? s_textMaterial;
     private static Material? s_tabletTextMaterial;
+    private static Material? s_overlayTextMaterial;
     private static bool s_ready;
     private static float s_firstTryTime = -1f;
     private static bool s_searchedAllFonts;
@@ -151,6 +154,14 @@ public static class GlassTheme
 
     /// <summary>Same as <see cref="TextMaterial"/> but in the tablet render-queue band (3028).</summary>
     internal static Material? TabletTextMaterial => s_tabletTextMaterial;
+
+    /// <summary>The text material for a render-queue band (see <see cref="UIKit.ComputeBand"/>).</summary>
+    internal static Material? TextMaterialFor(int band) => band switch
+    {
+        0 => s_textMaterial,
+        1 => s_tabletTextMaterial,
+        _ => s_overlayTextMaterial,
+    };
 
     /// <summary>True once <see cref="TryInit"/> has succeeded.</summary>
     internal static bool Ready => s_ready;
@@ -346,6 +357,8 @@ public static class GlassTheme
         DestroySafe(s_textMaterial);
         DestroySafe(s_tabletTextMaterial);
         s_tabletTextMaterial = null;
+        DestroySafe(s_overlayTextMaterial);
+        s_overlayTextMaterial = null;
         s_laser = null;
         s_quad = null;
         s_circle = null;
@@ -405,6 +418,8 @@ public static class GlassTheme
             ApplyTextStyle(s_textMaterial);
         if (s_tabletTextMaterial != null)
             ApplyTextStyle(s_tabletTextMaterial);
+        if (s_overlayTextMaterial != null)
+            ApplyTextStyle(s_overlayTextMaterial);
 
         if (changed && s_ready)
         {
@@ -433,6 +448,8 @@ public static class GlassTheme
             ApplyTextStyle(s_textMaterial);
         if (s_tabletTextMaterial != null)
             ApplyTextStyle(s_tabletTextMaterial);
+        if (s_overlayTextMaterial != null)
+            ApplyTextStyle(s_overlayTextMaterial);
 
         // Thicker faces need more mesh padding; rebuild every label that uses our materials.
         ForEachLabel(t =>
@@ -506,7 +523,7 @@ public static class GlassTheme
     /// <summary>Calls <paramref name="action"/> for every label (active or not) drawn with one of our text materials.</summary>
     private static void ForEachLabel(Action<TextMeshPro> action)
     {
-        if (s_textMaterial == null && s_tabletTextMaterial == null)
+        if (s_textMaterial == null && s_tabletTextMaterial == null && s_overlayTextMaterial == null)
             return;
         TextMeshPro[] all = Resources.FindObjectsOfTypeAll<TextMeshPro>();
         for (int i = 0; i < all.Length; i++)
@@ -515,7 +532,7 @@ public static class GlassTheme
             if (t == null)
                 continue;
             Material shared = t.fontSharedMaterial;
-            if (shared == null || (shared != s_textMaterial && shared != s_tabletTextMaterial))
+            if (shared == null || (shared != s_textMaterial && shared != s_tabletTextMaterial && shared != s_overlayTextMaterial))
                 continue;
             try
             {
@@ -591,6 +608,7 @@ public static class GlassTheme
         GlassTone.Ok => new Color(0.40f, 1.15f, 0.62f, 1.00f),
         GlassTone.Warn => new Color(1.25f, 0.80f, 0.25f, 1.00f),
         GlassTone.Dark => AccentMix(0.05f, 0.60f, 1.10f),
+        GlassTone.Scrim => new Color(0f, 0f, 0f, 0.78f),
         _ => AccentMix(0.15f, 1.07f, 1.00f),
     };
 
@@ -981,6 +999,7 @@ public static class GlassTheme
 
         s_textMaterial = CloneTextMaterial(src, "Twisty_Text", QueueText);
         s_tabletTextMaterial = CloneTextMaterial(src, "Twisty_TabletText", QueueText + QueueBandStep);
+        s_overlayTextMaterial = CloneTextMaterial(src, "Twisty_OverlayText", QueueText + 2 * QueueBandStep);
     }
 
     private static Material CloneTextMaterial(Material src, string name, int queue)

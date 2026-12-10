@@ -99,6 +99,7 @@ public sealed class TabletController : MonoBehaviour
     private Transform? _faceT;
     private bool _parked;
     private GlassButton? _mouseHover;
+    private TextPeek? _peek;
 
     /// <summary>The mirror image, or null while the mirror is not rendering.</summary>
     internal RenderTexture? MirrorTexture => _mirrorCam != null && _mirrorCam.enabled ? _mirrorRT : null;
@@ -294,11 +295,13 @@ public sealed class TabletController : MonoBehaviour
     internal void MirrorPointer(Vector2? uv, bool click)
     {
         GlassButton? hit = null;
+        Vector3? pointer = null;
         if (uv.HasValue && _faceT != null && _rootT != null && _root != null && _root.activeInHierarchy)
         {
             Vector2 p = uv.Value;
             Vector3 local = new((p.x - 0.5f) * TabletLayout.Width * MirrorMargin, (p.y - 0.5f) * TabletLayout.Height * MirrorMargin, 0f);
             Vector3 world = _faceT.TransformPoint(local);
+            pointer = world;
             float best = float.MaxValue;
             IReadOnlyList<GlassButton> all = GlassButton.All;
             for (int i = 0; i < all.Count; i++)
@@ -314,6 +317,10 @@ public sealed class TabletController : MonoBehaviour
                 }
             }
         }
+
+        // The mouse drives the text peek only while the tablet is parked; in VR the fingertip owns it.
+        if (_parked)
+            _peek?.Update(pointer, 0.002f);
 
         if (_parked && hit != _mouseHover)
         {
@@ -534,6 +541,9 @@ public sealed class TabletController : MonoBehaviour
         _pages = new TabletPage?[5];
         _pages[(int)Page.Players] = new PlayersPage(this, content);
 
+        _peek = new TextPeek(background);
+        _peek.Rescan(_rootT);
+
         _root.SetActive(IsOpen || _closing);
     }
 
@@ -553,6 +563,8 @@ public sealed class TabletController : MonoBehaviour
                 _ => new PlayersPage(this, _pagesT),
             };
             _pages[i] = page;
+            if (_rootT != null)
+                _peek?.Rescan(_rootT);
         }
         return page;
     }
@@ -671,6 +683,7 @@ public sealed class TabletController : MonoBehaviour
 
     private void ResetPressState()
     {
+        _peek?.Hide();
         _inside.Clear();
         _armed.Clear();
         _hasPrevTip = false;
@@ -768,6 +781,10 @@ public sealed class TabletController : MonoBehaviour
         (_armed, _armedNext) = (_armedNext, _armed);
         _prevTip = tip;
         _hasPrevTip = true;
+
+        // Hovering over cut-off text shows all of it (works alongside button hover; pushing in still presses).
+        if (_peek != null && animDone && _peek.Update(tip, HoverDepth))
+            HandInput.Haptic(pressLeft, 0.12f, 0.02f);
 
         if (!ReferenceEquals(hover, _hoverButton))
         {

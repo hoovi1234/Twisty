@@ -28,6 +28,11 @@
 			<HintPath>$(GameAssemblyPath)/Assembly-CSharp.dll</HintPath>
 			<Private>false</Private>
 		</Reference>
+		<!-- Unity's audio module is built against netstandard 2.1; the .NET Framework reference pack only has 2.0. -->
+		<Reference Include="netstandard">
+			<HintPath>$(GameAssemblyPath)/netstandard.dll</HintPath>
+			<Private>false</Private>
+		</Reference>
 		<Reference Include="$(GameAssemblyPath)/*.dll"
 		           Exclude="$(GameAssemblyPath)/Assembly-CSharp.dll;$(GameAssemblyPath)/mscorlib.dll;$(GameAssemblyPath)/System*.dll;$(GameAssemblyPath)/netstandard.dll;$(GameAssemblyPath)/Mono.*.dll;$(GameAssemblyPath)/Microsoft.*.dll">
 			<HintPath>%(Identity)</HintPath>

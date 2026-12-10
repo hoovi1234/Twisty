@@ -19,8 +19,8 @@ namespace Twisty.UI;
 /// </summary>
 public sealed class DesktopMenu : MonoBehaviour
 {
-    private enum Tab { Lobby, Players, Ai, Record }
-    private static readonly string[] TabNames = { "Lobby", "Players", "AI", "Record" };
+    private enum Tab { Lobby, Players, Ai, Jarvis, Record }
+    private static readonly string[] TabNames = { "Lobby", "Players", "AI", "Jarvis", "Record" };
     private static readonly string[] ButtonNames = { "None", "X", "A", "L stick", "R stick" };
 
     private const int WindowId = 0x7457;   // "tW"
@@ -39,6 +39,7 @@ public sealed class DesktopMenu : MonoBehaviour
     private string _question = "";
     private string _lobbyQuestion = "";
     private string _aiUrl = "", _aiKey = "", _aiModel = "", _ffmpeg = "", _folder = "";
+    private string _jVoice = "", _jTts = "", _jStt = "", _jUrl = "", _jKey = "", _jAsk = "";
     private bool _fieldsLoaded;
     private string? _selectedKey;
     private bool _prevCursorVisible;
@@ -134,6 +135,11 @@ public sealed class DesktopMenu : MonoBehaviour
         _aiModel = Settings.AiModel.Value;
         _ffmpeg = Settings.FfmpegPath.Value;
         _folder = Settings.RecordingFolder.Value;
+        _jVoice = Settings.JarvisVoice.Value;
+        _jTts = Settings.JarvisTtsModel.Value;
+        _jStt = Settings.JarvisSttModel.Value;
+        _jUrl = Settings.JarvisUrl.Value;
+        _jKey = Settings.JarvisApiKey.Value;
     }
 
     private void OnDisable() => TabletController.MirrorWanted = false;
@@ -151,6 +157,7 @@ public sealed class DesktopMenu : MonoBehaviour
             case Tab.Lobby: DrawLobby(); break;
             case Tab.Players: DrawPlayers(); break;
             case Tab.Ai: DrawAi(); break;
+            case Tab.Jarvis: DrawJarvis(); break;
             case Tab.Record: DrawRecord(); break;
         }
         GUI.DragWindow(new Rect(0, 0, 10000, 22));
@@ -350,6 +357,73 @@ public sealed class DesktopMenu : MonoBehaviour
         _answerScroll = GUILayout.BeginScrollView(_answerScroll, GUILayout.Height(150));
         GUILayout.Label(text, _wrap);
         GUILayout.EndScrollView();
+    }
+
+    // ------------------------------------------------------------------ jarvis
+
+    private void DrawJarvis()
+    {
+        Jarvis.JarvisController? jarvis = Jarvis.JarvisController.Instance;
+        Settings.JarvisEnabled.Value = GUILayout.Toggle(Settings.JarvisEnabled.Value, " Jarvis voice assistant");
+        GUILayout.Label("Hold the button and speak, or tap it to start and tap again to stop. It answers in a voice only you "
+            + "hear. Uses the AI tab's endpoint and model.", _wrap);
+
+        GUILayout.Label("Controller button");
+        Settings.JarvisButton.Value = GUILayout.Toolbar(Settings.JarvisButton.Value, ButtonNames);
+        if (Jarvis.JarvisController.ButtonConflict)
+            GUILayout.Label("That is also the record button (Record tab). Pick another one: Jarvis is off until you do.", _wrap);
+
+        Settings.JarvisSpeakInMic.Value = GUILayout.Toggle(Settings.JarvisSpeakInMic.Value,
+            " Also speak into my microphone (the players in your room hear Jarvis too)");
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Volume", GUILayout.Width(70));
+        Settings.JarvisVolume.Value = GUILayout.HorizontalSlider(Settings.JarvisVolume.Value, 0f, 1f);
+        GUILayout.EndHorizontal();
+
+        GUILayout.Space(6);
+        GUILayout.Label("Speech (OpenAI-compatible /audio/transcriptions and /audio/speech)", _bold);
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Voice", GUILayout.Width(70));
+        _jVoice = GUILayout.TextField(_jVoice, 60);
+        GUILayout.Label("TTS", GUILayout.Width(35));
+        _jTts = GUILayout.TextField(_jTts, 60);
+        GUILayout.Label("STT", GUILayout.Width(35));
+        _jStt = GUILayout.TextField(_jStt, 60);
+        GUILayout.EndHorizontal();
+        GUILayout.Label("Separate speech URL and key (empty = the AI tab's), for when your chat endpoint has no audio API");
+        _jUrl = GUILayout.TextField(_jUrl, 300);
+        _jKey = GUILayout.PasswordField(_jKey, '*', 300);
+        bool dirty = _jVoice != Settings.JarvisVoice.Value || _jTts != Settings.JarvisTtsModel.Value || _jStt != Settings.JarvisSttModel.Value
+            || _jUrl != Settings.JarvisUrl.Value || _jKey != Settings.JarvisApiKey.Value;
+        GUI.enabled = dirty;
+        if (GUILayout.Button(dirty ? "Save" : "Saved"))
+        {
+            Settings.JarvisVoice.Value = _jVoice.Trim();
+            Settings.JarvisTtsModel.Value = _jTts.Trim();
+            Settings.JarvisSttModel.Value = _jStt.Trim();
+            Settings.JarvisUrl.Value = _jUrl.Trim();
+            Settings.JarvisApiKey.Value = _jKey.Trim();
+        }
+        GUI.enabled = true;
+
+        GUILayout.Space(6);
+        GUILayout.Label("Type to Jarvis", _bold);
+        GUILayout.BeginHorizontal();
+        _jAsk = GUILayout.TextField(_jAsk, 300);
+        GUI.enabled = jarvis != null;
+        if (GUILayout.Button("Ask", GUILayout.Width(70)))
+            jarvis!.Ask(_jAsk);
+        GUI.enabled = true;
+        GUILayout.EndHorizontal();
+
+        if (jarvis != null)
+        {
+            GUILayout.Label("State: " + jarvis.State.ToString().ToUpperInvariant());
+            if (jarvis.LastHeard.Length > 0)
+                GUILayout.Label("You: " + jarvis.LastHeard, _wrap);
+            if (jarvis.LastAnswer.Length > 0)
+                GUILayout.Label("Jarvis: " + jarvis.LastAnswer, _wrap);
+        }
     }
 
     // ------------------------------------------------------------------ record

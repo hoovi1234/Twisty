@@ -1,6 +1,6 @@
 # Twisty
 
-A client-side player checker for Gorilla Tag (BepInEx 5). It shows nametags above every player, flags signs of cheating, and adds a hand tablet in a translucent red "liquid glass" style. The tablet also lets you force the time of day and the weather (for you only), hop to another lobby or disconnect, and control your music.
+A client-side player checker for Gorilla Tag (BepInEx 5). It shows nametags above every player, flags signs of cheating, and adds a hand tablet in a translucent red "liquid glass" style. The tablet also lets you force the time of day and the weather (for you only), hop to another lobby or disconnect, and control your music. Hold the left stick to talk to **Jarvis**, a voice assistant that answers in your ears.
 
 Website: **[twisty.sea-tf.win](https://twisty.sea-tf.win)**
 
@@ -10,6 +10,8 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Joined** looks up the selected player's account creation date with PlayFab's `GetAccountInfo`, once per player per session.
 - **Join**, **Hop** and **Disconnect** (desktop window Lobby tab, and **HOP** / **DISCONNECT** on the tablet's World page) use the game's own join-by-code, public-room join and leave calls.
 - **Ask AI** sends the player's (or the whole lobby's) display names, numbers and flag reasons to the OpenAI-compatible endpoint **you** configure. User IDs and the room code are not sent. Nothing is sent until you ask, and nothing at all if no URL is set.
+- **Jarvis** sends what you say while you hold its button (as audio, for speech-to-text), your question, the last few exchanges and the lobby's display names, platforms, FPS and flag names to that same endpoint (or to a separate speech URL you set). User IDs and the room code are not sent.
+- **Jarvis in mic** (off by default) plays Jarvis's spoken answer into your own outgoing voice chat, through the game's voice stream, so the players in your room hear it.
 
 ## Features
 
@@ -23,13 +25,15 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - **Players**: everyone in the room at a glance.
   - **Inspect**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below), and **ASK AI** for a verdict from your AI endpoint (see [AI](#ai)).
   - **World**: time of day and weather, **HOP** to another public room or **DISCONNECT**, and media controls (see [Media controls](#media-controls)).
-  - **Settings**, including the record button binding and a **REC** toggle.
+  - **Settings**, including **JARVIS** and **JARVIS IN MIC** toggles, the record button binding and a **REC** toggle.
   - **Theme**: accent colour (12 presets plus a fine hue stepper in 15° steps) and text weight (normal / bold / heavy). Changes apply instantly and are saved.
+- **Full text on hover**: when a name, mod property list, flag reason or any other tablet text is cut off with "…", hold your fingertip over it (or the mouse, on the desktop mirror). The tablet darkens and a card shows the whole text until you move away. Pushing in still presses the button underneath.
 - **Bold text** by default, for readability. Set the weight on the Theme page.
-- **Desktop window** (press **F2** with the game window focused) with four tabs:
+- **Desktop window** (press **F2** with the game window focused) with five tabs:
   - **Lobby**: join a room by code, hop to another public room, or disconnect.
   - **Players**: every player with full stats and flag reasons, plus mute, "show on tablet" and ask the AI (with your own question).
   - **AI**: set the endpoint URL, API key and model, and ask about the whole lobby.
+  - **Jarvis**: turn Jarvis on or off, pick its button, voice and models, choose whether it also speaks into your mic, and type questions to it.
   - **Record**: start or stop recording, choose the outputs, set the ffmpeg path and folder, and bind a controller button.
 - **Tablet mirror** (press **F3**, or **Tablet mirror** in the desktop window): the real hand tablet, rendered on your monitor, and clickable with the mouse. Every page and button works the same as in VR. It also works while the tablet is closed in VR: the tablet then waits out of sight, far above the map, where only the mirror camera sees it.
 - **Recording**: an evidence log and/or a video, started and stopped together (see [Recording](#recording)).
@@ -37,6 +41,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Time & weather override**: pick any time-of-day slot and clear skies or rain. Only your own view changes, and turning the override off returns to normal server time.
 - **Lobby hop**: leaves the room and joins a random public room for the map you are in (or the map selected on the game's computer), the same as walking into the map's join trigger. It can land in the same room when that is the only match.
 - **Media controls**: previous, play/pause and next for the music or video playing on your computer (see [Media controls](#media-controls)).
+- **Jarvis**: a push-to-talk voice assistant (see [Jarvis](#jarvis)).
 
 ## Controls (Quest Touch controllers, SteamVR bindings)
 
@@ -47,6 +52,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 | Fingertip of the other hand | Tap tablet buttons. You feel a short vibration when a press registers. |
 | **LASER** button in the tablet header | Turns the selection laser on or off. The laser comes from the hand that isn't holding the tablet. |
 | **Trigger** on the laser hand | Selects the player the laser is pointing at and opens their Inspect page. |
+| **Left stick click** (hold or tap) | Talk to Jarvis. Hold it while you speak, or tap it to start and tap again to stop. Change the button in the desktop window's Jarvis tab. |
 | Record button (off by default) | Starts or stops recording. Bind **X**, **A**, left stick click or right stick click on the tablet's Settings page or in the desktop window. |
 | **F2** (keyboard) | Shows or hides the desktop window. Change it with `Desktop.ToggleKey`. |
 | **F3** (keyboard) | Shows or hides the clickable tablet mirror. Change it with `Desktop.MirrorToggleKey`. |
@@ -110,6 +116,17 @@ Any server that speaks the OpenAI chat-completions API works: OpenAI, OpenRouter
 The AI only sees these numbers, not the game, so treat its answer like a flag: a second opinion, not proof.
 
 
+## Jarvis
+
+Jarvis is a voice assistant on a controller button (left stick click by default). Hold the button and speak, then let go; or tap it, speak, and tap it again. A small caption floats below your view: **LISTENING...**, then what it heard, then the answer, which it speaks in a voice only you hear. A new press interrupts it.
+
+It answers in one to three short sentences and knows who is in your lobby (names, platforms, FPS and flags), so you can ask things like "who here is suspicious?" or "what does long arms mean?". It remembers the last three exchanges. It can't press buttons or change settings for you.
+
+- **Setup**: Jarvis uses the AI tab's endpoint and model for its answers, plus two speech APIs at the same address: `/audio/transcriptions` (speech-to-text, model `whisper-1` by default) and `/audio/speech` (text-to-speech, model `tts-1`, voice `fable` by default). OpenAI has all three. If your chat server has no audio API (for example a local Ollama), set a separate speech URL and key on the Jarvis tab.
+- **Jarvis in mic**: turn on **JARVIS IN MIC** (tablet Settings page) or "Also speak into my microphone" (desktop Jarvis tab) and the spoken answer also goes into your outgoing voice chat, in place of your microphone while it plays. This only works in a room, and if you use push-to-talk in Gorilla Tag the game only sends it while you hold that button.
+- **Microphone**: in a room Jarvis listens to the same microphone audio the game's voice chat uses, so the mic is never opened twice. Outside a room it opens the default microphone itself. Players in your room still hear you while you talk to Jarvis.
+- **Button clash**: if Jarvis and recording are bound to the same button, Jarvis stays off until you change one of them.
+
 ## Media controls
 
 The **MEDIA** row on the World page has **<<** (previous), **PLAY/PAUSE** and **>>** (next). Nothing reaches the game's network.
@@ -143,6 +160,7 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **Theme**: `AccentColor` (`#RRGGBB`, default `#EB2B36`) and `TextWeight` (0 normal, 1 bold, 2 heavy; default 1).
 - **Desktop**: `ToggleKey` (default `F2`) and `MirrorToggleKey` (default `F3`).
 - **AI**: `Url`, `ApiKey` (plain text) and `Model`.
+- **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, and an optional separate `Url` and `ApiKey` for the speech APIs.
 - **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight` and `VideoFlip`.
 
 ## Building

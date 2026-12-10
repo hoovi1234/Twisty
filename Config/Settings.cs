@@ -17,6 +17,7 @@ public static class Settings
     private const string DesktopSection = "Desktop";
     private const string AiSection = "AI";
     private const string RecordingSection = "Recording";
+    private const string JarvisSection = "Jarvis";
 
     // Nametags
     public static ConfigEntry<bool> NametagsEnabled = null!;
@@ -57,6 +58,16 @@ public static class Settings
     public static ConfigEntry<string> AiModel = null!;
 
     // Recording
+    public static ConfigEntry<bool> JarvisEnabled = null!;
+    public static ConfigEntry<int> JarvisButton = null!;
+    public static ConfigEntry<bool> JarvisSpeakInMic = null!;
+    public static ConfigEntry<float> JarvisVolume = null!;
+    public static ConfigEntry<string> JarvisVoice = null!;
+    public static ConfigEntry<string> JarvisTtsModel = null!;
+    public static ConfigEntry<string> JarvisSttModel = null!;
+    public static ConfigEntry<string> JarvisUrl = null!;
+    public static ConfigEntry<string> JarvisApiKey = null!;
+
     public static ConfigEntry<int> RecordButton = null!;
     public static ConfigEntry<bool> RecordLog = null!;
     public static ConfigEntry<bool> RecordVideo = null!;
@@ -145,6 +156,26 @@ public static class Settings
             "API key, sent as a Bearer token. Stored in plain text in this file. Leave empty for local servers that need none.");
         AiModel = cfg.Bind(AiSection, "Model", "gpt-4o-mini",
             "Model name sent with each request.");
+
+        JarvisEnabled = cfg.Bind(JarvisSection, "Enabled", true,
+            "Voice assistant: hold (or tap) the Jarvis button, speak, and hear a spoken answer. Uses the AI endpoint.");
+        JarvisButton = cfg.Bind(JarvisSection, "Button", 3,
+            new ConfigDescription("Controller button that talks to Jarvis: 0 none, 1 X, 2 A, 3 left stick click, 4 right stick click. "
+                + "Hold it while you speak, or tap it once to start and again to stop.", new AcceptableValueRange<int>(0, 4)));
+        JarvisSpeakInMic = cfg.Bind(JarvisSection, "SpeakInMic", false,
+            "Also play Jarvis's voice into your microphone, so the players in your room hear it. Off: only you hear it.");
+        JarvisVolume = cfg.Bind(JarvisSection, "Volume", 1f,
+            new ConfigDescription("Volume of Jarvis's voice for you (0..1).", new AcceptableValueRange<float>(0f, 1f)));
+        JarvisVoice = cfg.Bind(JarvisSection, "Voice", "fable",
+            "Text-to-speech voice name, e.g. alloy, echo, fable, onyx, nova or shimmer for OpenAI.");
+        JarvisTtsModel = cfg.Bind(JarvisSection, "TtsModel", "tts-1",
+            "Text-to-speech model, sent to <url>/audio/speech.");
+        JarvisSttModel = cfg.Bind(JarvisSection, "SttModel", "whisper-1",
+            "Speech-to-text model, sent to <url>/audio/transcriptions.");
+        JarvisUrl = cfg.Bind(JarvisSection, "Url", "",
+            "Base URL for speech-to-text and text-to-speech. Empty = the AI Url. Use this when your chat endpoint has no audio API.");
+        JarvisApiKey = cfg.Bind(JarvisSection, "ApiKey", "",
+            "API key for Url above (plain text). Empty = the AI ApiKey.");
 
         RecordButton = cfg.Bind(RecordingSection, "Button", 0,
             new ConfigDescription("Controller button that starts/stops recording: 0 none, 1 X, 2 A, 3 left stick click, 4 right stick click.",

@@ -16,13 +16,16 @@ Twisty is a client-side BepInEx 5 mod for Gorilla Tag (Unity, `net472`, C# `late
 - Everything runs on the main thread. Per-frame and refresh code must not allocate: use cached values, `TMP SetText("{0}", n)`, and only rewrite text or colour when the value changed (pages and nametags compare cached state; `PlayerInfo.Version` bumps on change).
 - Wrap Unity callbacks in try/catch and report with `Log.Once(key, ex)` so a broken callback never spams the log.
 - UI sizes are metres in parent-local space, faces look toward -Z, and label `fontSize` is cm of cap height (see `UIKit` remarks). Nothing in the mod adds colliders; buttons hit-test in code.
+- Render bands: nametags and the Jarvis caption are band 0, the tablet band 1 (`TabletBand`), overlays on the tablet band 2 (`OverlayBand`, used by `TextPeek`); the laser draws over all. A new overlay goes under an `OverlayBand` root.
 - Draw order comes from render queues, not depth: create panels with `UIKit.Panel` / `GlassButton.Create` under their parent so nesting depth is counted, and change them with `UIKit.SetPanelTone` / `SetPanelSize`, never `sharedMaterial`.
 - Theme colours: use `GlassTheme` tones and `Text` / `TextDim`; accent-derived colours update live through `GlassTheme.ApplyAccent`. Danger / Ok / Warn and the FPS colours are status colours and must not follow the accent.
 - New detection: add a `Suspicion` bit and update `SuspicionInfo` (`All`, `Count`, `SeverityOf`, `Label`, `Describe`), the Inspect page's `DisplayOrder`, and the README flag table. A detection is a signal, not proof; keep thresholds conservative.
 - Report and mute go through the game's own scoreboard code (`Players/Moderation.cs`); don't send custom RPCs or Photon properties. The README states exactly what reaches the network; keep it accurate.
 - The desktop tablet mirror is the real tablet seen by an extra camera (`TabletController.SyncMirror`, culling only `GlassTheme.Layer` in a thin depth slab); while closed in VR the tablet is parked far above the map. Mouse clicks go through `TabletController.MirrorPointer` to the same `GlassButton`s, so don't build a separate desktop copy of tablet UI.
 - The desktop window (`UI/DesktopMenu.cs`) is IMGUI and reads keys from `Event.current`, not `UnityEngine.Input`; keep it that way so it works with either input backend.
-- `Ai/AiClient.cs` must not send user IDs or the room code; the README promises that.
+- `Ai/AiClient.cs` and `Jarvis/JarvisController.cs` must not send user IDs or the room code; the README promises that.
+- Jarvis reads and writes the mic through `VoiceTap`, a pre-processor on the game's own Photon voice stream (`NetworkSystem.localRecorder.Voice`); `Process` runs on Photon's audio thread, so it must never throw or block. Don't open Unity's `Microphone` while the game's recorder uses it.
+- The project references the game's `netstandard.dll` (Unity's audio module needs 2.1). Unity methods with `Span` overloads (e.g. `AudioClip.GetData/SetData`) don't compile against the .NET Framework mscorlib: use the `AudioClip.Create` reader callback or reflection.
 - Recording (`Recording/Recorder.cs`): video frames go GPU readback → background thread → ffmpeg stdin. Never block the main thread on ffmpeg (stopping is finished on a background thread). Players on Linux run the game under Proton, so ffmpeg is a Windows executable there.
 
 ## Releases

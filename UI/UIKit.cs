@@ -68,7 +68,7 @@ public static class UIKit
         if (themed && GlassTheme.Font != null)
         {
             tmp.font = GlassTheme.Font;
-            Material? tm = ComputeBand(parent) > 0 ? GlassTheme.TabletTextMaterial : GlassTheme.TextMaterial;
+            Material? tm = GlassTheme.TextMaterialFor(ComputeBand(parent));
             if (tm != null)
                 tmp.fontSharedMaterial = tm;
         }
@@ -147,11 +147,16 @@ public static class UIKit
         label.rectTransform.sizeDelta = size / s;
     }
 
-    /// <summary>Render-queue band of everything under <paramref name="parent"/>: 1 under a <see cref="TabletBand"/> marker, else 0.</summary>
+    /// <summary>
+    /// Render-queue band of everything under <paramref name="parent"/>: 2 under an <see cref="OverlayBand"/> marker,
+    /// 1 under a <see cref="TabletBand"/> marker, else 0. The nearest marker wins.
+    /// </summary>
     internal static int ComputeBand(Transform? parent)
     {
         for (Transform? t = parent; t != null; t = t.parent)
         {
+            if (t.TryGetComponent(out OverlayBand _))
+                return 2;
             if (t.TryGetComponent(out TabletBand _))
                 return 1;
         }
@@ -173,6 +178,11 @@ public static class UIKit
 
 /// <summary>Marker on the tablet root: everything under it renders in the higher render-queue band.</summary>
 internal sealed class TabletBand : MonoBehaviour
+{
+}
+
+/// <summary>Marker on an overlay root: everything under it renders above the whole tablet (band 2).</summary>
+internal sealed class OverlayBand : MonoBehaviour
 {
 }
 
