@@ -198,6 +198,7 @@ public sealed class JarvisController : MonoBehaviour
 
     private void OnPress(int binding)
     {
+        Log.Info("[Jarvis] button pressed (" + HandInput.BindingName(binding) + "), state " + State);
         if (State == Phase.Listening && _toggleMode)
         {
             StopListening();

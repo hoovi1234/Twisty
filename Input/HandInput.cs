@@ -3,6 +3,7 @@ using GorillaLocomotion;
 using Twisty.Config;
 using UnityEngine;
 using UnityEngine.XR;
+using Valve.VR;
 
 namespace Twisty.Input;
 
@@ -80,8 +81,8 @@ public static class HandInput
         {
             1 => poller != null && poller.leftControllerPrimaryButton,
             2 => poller != null && poller.rightControllerPrimaryButton,
-            3 => StickClick(XRNode.LeftHand),
-            4 => StickClick(XRNode.RightHand),
+            3 => StickClick(left: true),
+            4 => StickClick(left: false),
             _ => false,
         };
     }
@@ -96,9 +97,30 @@ public static class HandInput
         _ => "NONE",
     };
 
-    private static bool StickClick(XRNode node)
+    private static bool s_steamVrInputFailed;
+
+    /// <summary>
+    /// Thumbstick click. The Steam build reads its buttons through SteamVR Input actions, and under SteamVR the
+    /// generic XR feature never reports the click, so the game's own joystick-click action comes first and the XR
+    /// feature is the fallback for other runtimes.
+    /// </summary>
+    private static bool StickClick(bool left)
     {
-        InputDevice device = InputDevices.GetDeviceAtXRNode(node);
+        if (!s_steamVrInputFailed)
+        {
+            try
+            {
+                SteamVR_Action_Boolean? action = left ? SteamVR_Actions.gorillaTag_LeftJoystickClick : SteamVR_Actions.gorillaTag_RightJoystickClick;
+                if (action != null && action.GetState(SteamVR_Input_Sources.Any))
+                    return true;
+            }
+            catch (Exception ex)
+            {
+                s_steamVrInputFailed = true;   // no SteamVR Input on this runtime: XR only from now on
+                Log.Once("HandInput.SteamVRStickClick", ex);
+            }
+        }
+        InputDevice device = InputDevices.GetDeviceAtXRNode(left ? XRNode.LeftHand : XRNode.RightHand);
         return device.isValid && device.TryGetFeatureValue(CommonUsages.primary2DAxisClick, out bool click) && click;
     }
 
