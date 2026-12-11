@@ -4,7 +4,7 @@ A client-side player checker for Gorilla Tag (BepInEx 5). It shows nametags abov
 
 Website: **[twisty.sea-tf.win](https://twisty.sea-tf.win)**
 
-Twisty only reads data unless you act. It sends no RPCs and no custom properties, and it adds no colliders to the world. These things do reach the network:
+Twisty only reads data unless you act. It sends no RPCs and no custom properties, and it adds no colliders to the world. Its [Shield](#shield) changes how your own game treats some of what it receives (it ignores attacks), but it sends nothing either. These things do reach the network:
 
 - **Report** and **Mute** on the Inspect page send exactly what the stump scoreboard buttons send. Nothing is sent until you press them.
 - **Joined** looks up the selected player's account creation date with PlayFab's `GetAccountInfo`, once per player per session.
@@ -25,7 +25,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - their reported FPS (red at 60 or below, which is bannable; amber from 61 to 71; green at 72 or above. Both thresholds are configurable);
   - a suspicion badge with the number of active flags.
 - **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, mod-menu network events (Pixelyth, Seralyth and their relatives), rig-deleting exploits, cheat-menu markers and spoofed mod lists, the game's own anti-cheat reports, and more (see below).
-- **Hand tablet** with five pages:
+- **Hand tablet** with five pages (its header shows the running version, for example `PLAYER CHECK · V1.6.6`):
   - **Players**: everyone in the room at a glance.
   - **Inspect**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below), and **ASK AI** for a verdict from your AI endpoint (see [AI](#ai)).
   - **World**: time of day and weather, **HOP** to another public room or **DISCONNECT**, and media controls (see [Media controls](#media-controls)).
@@ -46,6 +46,8 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Lobby hop**: leaves the room and joins a random public room for the map you are in (or the map selected on the game's computer), the same as walking into the map's join trigger. It can land in the same room when that is the only match.
 - **Media controls**: previous, play/pause and next for the music or video playing on your computer (see [Media controls](#media-controls)).
 - **Jarvis**: a push-to-talk voice assistant that can see your view, search the web and change your colour, name and cosmetics (see [Jarvis](#jarvis)).
+- **Shield** against crash, lag and kick guns: it ignores event floods, broken lag/crash events and rig deletes, guardian grabs from across the map, and room triggers right after someone throws you; and it puts you back if you're thrown to an impossible place or speed (see [Shield](#shield)).
+- **Alerts in VR**: a corner of your view tells you who's cheating when you join a lobby, when someone gets flagged later, and when the Shield blocks an attack (see [Alerts](#alerts)).
 - **Hand camera**: hold **X** or **A** for a second to take out a camera for photos and video, that floats in front of you and that you carry by its handles (see [Hand camera](#hand-camera)).
 
 ## Controls (Quest Touch controllers, SteamVR bindings)
@@ -91,6 +93,7 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 | Destroy exploit | Likely | The player told the room to delete another player's rig or objects (Photon's Destroy or DestroyPlayer for objects someone else owns). The vanilla game only deletes its own objects. Menus use this for "ghost" and "quarantine" mods, which make players vanish. The reason names who was hit. Stays on for 5 minutes. |
 | Cheat menu | Likely | A Photon property carries the marker of a known cheat menu, such as Void, Genesis, Cronos, Orbit, Violet, Obsidian or Oblivion. Markers can be faked, but no vanilla player has one. |
 | Mod spoof | Likely | The player claims 8 or more known mods at once. Menus do this with "break mod checkers" or a mod spoofer, which set every key from mod checkers' lists to bury the real ones. While this is on, Cheat menu is not raised, because the keys mean nothing. |
+| Attacking you | Likely | The player tried to lag, crash or kick you: a flood of network events, a broken event that menus use as a lag or crash gun, or a guardian grab from far away. The [Shield](#shield) ignored it. Stays on for 5 minutes. |
 | Game report | Likely | The game's own anti-cheat (`MonkeAgent`) reported this player. You see these only when your client makes the report itself, for example as master client. |
 | Low FPS | Suspicious | Reported FPS stays below the threshold (default 72) for the configured time (default 4 s). Lag switches and FPS limiters cause this, and so do weak or overheating headsets. |
 | FPS mismatch | Suspicious | For 5 s or more, the per-packet FPS and the averaged FPS statistic disagree by more than 60. This suggests one of the two values is faked. |
@@ -147,6 +150,28 @@ It answers in one to three short sentences and knows who is in your lobby (names
 - **Jarvis in mic**: turn on **JARVIS IN MIC** (tablet Settings page) or "Also speak into my microphone" (desktop Jarvis tab) and the spoken answer also goes into your outgoing voice chat, in place of your microphone while it plays. This only works in a room, and if you use push-to-talk in Gorilla Tag the game only sends it while you hold that button.
 - **Microphone**: in a room Jarvis listens to the same microphone audio the game's voice chat uses, so the mic is never opened twice. Outside a room it opens the default microphone itself. Players in your room still hear you while you talk to Jarvis.
 - **Button clash**: if Jarvis and recording are bound to the same button, Jarvis stays off until you change one of them.
+
+## Shield
+
+Mod menus ship "crash", "lag" and "kick" guns. The Shield stops the ones that work on a normal player, by changing how your own game treats what it receives. Nothing is sent, and other players see nothing. It is on by default; each part can be turned off on the desktop window's **Shield** tab (F2), which also lists what was blocked this session. Whoever tried it gets the **ATTACKING YOU** flag.
+
+- **Lag guns** flood you with hundreds of network events a second, or with broken copies of the game's own events that make its handlers fail on every one. The Shield ignores broken room (3) and signal (186) events, and after a player sends you more than 150 events in a second (`Shield.FloodLimit`; movement updates don't count, nor the first 10 s in a room) it ignores them for 3 s.
+- **Ghost, quarantine and "lag" guns** tell your game to delete another player's rig, or your own. The Shield ignores Photon Destroy events for objects that belong to someone else.
+- **Guardian kick and crash**: a cheating guardian grabs you from across the map and throws you into a room trigger, or into the sky. The game only checks that the grabber is the guardian; the Shield also checks that their hand is near you.
+- **Blaster, barrel and other kicks** knock you into the triggers at the map's edges that move you to another room. For 4 s after another player pushes, throws, launches or knocks you back, those triggers (and disconnect triggers) don't fire. Walk out and back in if you meant to go.
+- **Crash guard**: if your position or speed becomes impossible (not a number, more than 20 km out, or above 300 m/s), the Shield lets go of whatever holds you, stops you and puts you back where you were a moment ago.
+
+Not covered: guns that only work on other menu users (the menus' admin console), and a cheating master client changing room settings.
+
+## Alerts
+
+Alerts show in a corner of your view (top right by default), in the tablet's glass style, on top of everything so walls don't hide them. Up to three show at once; each stays for a few seconds. They are on Twisty's UI layer, so the hand camera leaves them out of photos and videos.
+
+- **Lobby check**: 12 seconds after you join a room (so the checks have had time to run), either who is flagged, for example `2 CHEATERS IN THIS LOBBY` with the top two players and their worst flag, or `LOBBY LOOKS CLEAN`.
+- **New cheater**: a player who becomes flagged later in the room, with their worst flag and its reason. Each player alerts once per room.
+- **Attack blocked**: each crash, lag or kick attempt the [Shield](#shield) blocks, for example `LAG ATTACK BLOCKED · FROM BANANAKING`. The same attack from the same player is quiet for 10 s after its alert.
+
+Cheater and attack alerts buzz both controllers lightly (off with the tablet's haptics setting). By default only **Likely** players count as flagged; you can include **Suspicious** ones. The desktop window's **Shield** tab has the settings and a **Show a test alert** button for finding the corner.
 
 ## Hand camera
 
@@ -205,6 +230,8 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **AI**: `Url`, `ApiKey` (plain text) and `Model`.
 - **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, an optional separate `Url` and `ApiKey` for the speech APIs, `SpeechProvider`, `NvidiaVoice`, `NvidiaTtsUrl`, `NvidiaSttUrl`, `Language`, `Actions`, `WebSearch`, `SearchProvider` (auto, tavily, brave, searxng, wikipedia), `SearchKey` (plain text), `SearchUrl`, `Vision` and `VisionModel`.
 - **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight` and `VideoFlip`.
+- **Shield**: `Enabled`, `BlockBadEvents`, `FloodLimit` (events per second per player, default 150), `BlockRemoteGrabs`, `AntiKick` and `CrashGuard`.
+- **Hud**: `Enabled`, `Corner` (0 top left, 1 top right, 2 bottom left, 3 bottom right), `LobbyCheck`, `CheaterAlerts`, `AttackAlerts` and `AlertLevel` (3 likely only, 2 suspicious too).
 - **Camera**: `Enabled`, `HoldSeconds` (default 1), `Fov` (degrees, default 70), `Smooth` (0 to 5, default 2), `PhotoHeight` (default 1080), `TriggerShutter`, `ShowTwistyUi` and `Folder` (photos).
 
 ## Building

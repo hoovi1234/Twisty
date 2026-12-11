@@ -873,6 +873,10 @@ internal sealed class TabletHeader
 
     private static readonly string[] TabNames = { "PLAYERS", "INSPECT", "WORLD", "SETTINGS", "THEME" };
 
+    /// <summary>Subtitle when not recording: what it is, and which release is running.</summary>
+    private static string Tagline => s_tagline ??= "PLAYER CHECK" + GlassTheme.Separator + "V" + Constants.Version;
+    private static string? s_tagline;
+
     public TabletHeader(TabletController owner, Transform parent)
     {
         var root = new GameObject("Header").transform;
@@ -886,7 +890,7 @@ internal sealed class TabletHeader
         TabletLayout.Text(root, "Wordmark", L, y + 0.004f, 0.10f, 0.018f, 1.35f, TextAlignmentOptions.Left,
             GlassTheme.Text, "TWISTY");
         _subtitle = TabletLayout.Text(root, "Subtitle", L, y - 0.0095f, 0.10f, 0.010f, 0.5f, TextAlignmentOptions.Left,
-            GlassTheme.TextDim, "PLAYER CHECK");
+            GlassTheme.TextDim, Tagline);
 
         // LASER toggle: the hand-UI button that controls the laser.
         const float laserW = 0.068f;
@@ -930,7 +934,7 @@ internal sealed class TabletHeader
             _recSecsShown = recSecs;
             if (recSecs < 0)
             {
-                _subtitle.SetText("PLAYER CHECK");
+                _subtitle.SetText(Tagline);
                 _subtitle.color = GlassTheme.TextDim;
             }
             else

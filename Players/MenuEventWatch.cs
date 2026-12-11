@@ -100,6 +100,8 @@ internal static class MenuEventWatch
 
         if (code is PunDestroy or PunDestroyPlayer)
         {
+            if (Protection.EventFirewall.Installed)
+                return;   // the firewall checks these before PUN acts on them, and flags them there
             int victim = DestroyTarget(e.CustomData, code);
             if (victim <= 0 || victim == sender || room.GetPlayer(victim) == null)
                 return;   // its own objects, a room object, or someone who already left
@@ -126,6 +128,25 @@ internal static class MenuEventWatch
             _ => "Menu platform event",
         };
         Report(info, sender, Suspicion.MenuEvent, code, reason, now);
+    }
+
+    /// <summary>
+    /// Flags <paramref name="sender"/> (held for a moment if they aren't tracked yet). Repeats of the same event code
+    /// within two seconds only extend the flag, so floods don't rebuild the reason.
+    /// </summary>
+    internal static void Flag(int sender, Suspicion flag, byte code, string reason)
+    {
+        PlayerTracker? tracker = PlayerTracker.Instance;
+        if (tracker == null)
+            return;
+        float now = Time.time;
+        PlayerInfo? info = tracker.GetByActor(sender);
+        if (info != null && !CheatDetector.NeedsNetEventReason(info, flag, code, now))
+        {
+            CheatDetector.OnNetEvent(info, flag, code, null, now);
+            return;
+        }
+        Report(info, sender, flag, code, reason, now);
     }
 
     /// <summary>The actor whose object a Destroy (view ID / 1000 = its creator) or DestroyPlayer is aimed at, or 0.</summary>

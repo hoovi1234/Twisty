@@ -19,9 +19,11 @@ namespace Twisty.UI;
 /// </summary>
 public sealed class DesktopMenu : MonoBehaviour
 {
-    private enum Tab { Lobby, Players, Ai, Jarvis, Record }
-    private static readonly string[] TabNames = { "Lobby", "Players", "AI", "Jarvis", "Record" };
+    private enum Tab { Lobby, Players, Ai, Jarvis, Record, Shield }
+    private static readonly string[] TabNames = { "Lobby", "Players", "AI", "Jarvis", "Record", "Shield" };
     private static readonly string[] ButtonNames = { "None", "X", "A", "L stick", "R stick" };
+    private static readonly string[] HudCorners = { "Top left", "Top right", "Bottom left", "Bottom right" };
+    private static readonly string[] HudLevels = { "Likely cheaters", "Suspicious too" };
 
     private const int WindowId = 0x7457;   // "tW"
     private const int MirrorWindowId = 0x7458;
@@ -166,6 +168,7 @@ public sealed class DesktopMenu : MonoBehaviour
             case Tab.Ai: DrawAi(); break;
             case Tab.Jarvis: DrawJarvis(); break;
             case Tab.Record: DrawRecord(); break;
+            case Tab.Shield: DrawShield(); break;
         }
         GUI.DragWindow(new Rect(0, 0, 10000, 22));
     }
@@ -501,6 +504,55 @@ public sealed class DesktopMenu : MonoBehaviour
                 GUILayout.Label("You: " + jarvis.LastHeard, _wrap);
             if (jarvis.LastAnswer.Length > 0)
                 GUILayout.Label("Jarvis: " + jarvis.LastAnswer, _wrap);
+        }
+    }
+
+    // ------------------------------------------------------------------ shield
+
+    private void DrawShield()
+    {
+        Settings.ShieldEnabled.Value = GUILayout.Toggle(Settings.ShieldEnabled.Value, " Shield: protect my game from crash, lag and kick guns");
+        GUILayout.Label("It only changes how your game treats what it receives. Nothing is sent, and other players see nothing.", _wrap);
+        GUI.enabled = Settings.ShieldEnabled.Value;
+        Settings.ShieldBadEvents.Value = GUILayout.Toggle(Settings.ShieldBadEvents.Value,
+            " Ignore lag floods, broken lag/crash events and rig-deleting events");
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Flood limit: " + Settings.ShieldFloodLimit.Value + " events/s per player", GUILayout.Width(260));
+        Settings.ShieldFloodLimit.Value = Mathf.RoundToInt(GUILayout.HorizontalSlider(Settings.ShieldFloodLimit.Value, 60f, 1000f) / 10f) * 10;
+        GUILayout.EndHorizontal();
+        Settings.ShieldRemoteGrabs.Value = GUILayout.Toggle(Settings.ShieldRemoteGrabs.Value,
+            " Ignore guardian grabs from far away (guardian kick and crash)");
+        Settings.ShieldAntiKick.Value = GUILayout.Toggle(Settings.ShieldAntiKick.Value,
+            " Anti-kick: after someone pushes or throws you, room triggers can't move you for 4 s");
+        Settings.ShieldCrashGuard.Value = GUILayout.Toggle(Settings.ShieldCrashGuard.Value,
+            " Crash guard: put me back if I'm thrown to an impossible place or speed");
+        GUI.enabled = true;
+        if (!Protection.EventFirewall.Installed)
+            GUILayout.Label("The event firewall couldn't hook into the game (see the BepInEx log), so floods and broken events aren't blocked.", _wrap);
+
+        GUILayout.Space(8);
+        GUILayout.Label("Alerts in VR", _bold);
+        Settings.HudEnabled.Value = GUILayout.Toggle(Settings.HudEnabled.Value, " Show alerts in a corner of my view");
+        GUI.enabled = Settings.HudEnabled.Value;
+        Settings.HudCorner.Value = GUILayout.Toolbar(Settings.HudCorner.Value, HudCorners);
+        Settings.HudLobbyAlerts.Value = GUILayout.Toggle(Settings.HudLobbyAlerts.Value, " Lobby check a few seconds after I join a room");
+        Settings.HudCheaterAlerts.Value = GUILayout.Toggle(Settings.HudCheaterAlerts.Value, " When a player gets flagged later in the room");
+        Settings.HudAttackAlerts.Value = GUILayout.Toggle(Settings.HudAttackAlerts.Value, " When the Shield blocks a crash, lag or kick attempt");
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Alert about", GUILayout.Width(90));
+        Settings.HudAlertLevel.Value = GUILayout.Toolbar(Settings.HudAlertLevel.Value <= 2 ? 1 : 0, HudLevels) == 1 ? 2 : 3;
+        GUILayout.EndHorizontal();
+        if (GUILayout.Button("Show a test alert", GUILayout.Width(160)))
+            Hud.Instance?.Show("TEST ALERT", "THIS IS WHERE ALERTS SHOW", "CHANGE THE CORNER ABOVE", GlassTheme.Good, 5f, true);
+        GUI.enabled = true;
+
+        GUILayout.Space(8);
+        GUILayout.Label(Protection.Shield.BlockedCount == 0 ? "Nothing blocked yet." : "Blocked this session: " + Protection.Shield.BlockedCount, _bold);
+        for (int i = 0; i < Protection.Shield.LogCount; i++)
+        {
+            Protection.Shield.Entry e = Protection.Shield.LogAt(i);
+            GUILayout.Label(e.At.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "  " + e.Text
+                + (e.Who.Length > 0 ? "  (" + e.Who + ")" : "") + (e.Repeats > 1 ? "  x" + e.Repeats : ""), _wrap);
         }
     }
 

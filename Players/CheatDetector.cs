@@ -322,6 +322,7 @@ public static class CheatDetector
         ExpireLatch(info, Suspicion.ColorSpam, info.ColorSpamUntil, now);
         ExpireLatch(info, Suspicion.MenuEvent, info.MenuEventUntil, now);
         ExpireLatch(info, Suspicion.DestroyExploit, info.DestroyUntil, now);
+        ExpireLatch(info, Suspicion.Attack, info.AttackUntil, now);
         EvaluateLongArms(info, now, fresh);
         EvaluateProperties(info, now);
         EvaluateName(info);
@@ -789,6 +790,8 @@ public static class CheatDetector
     {
         if (flag == Suspicion.DestroyExploit)
             info.DestroyUntil = now + NetEventLatchSeconds;
+        else if (flag == Suspicion.Attack)
+            info.AttackUntil = now + NetEventLatchSeconds;
         else
             info.MenuEventUntil = now + NetEventLatchSeconds;
         info.LastNetEventCode = code;

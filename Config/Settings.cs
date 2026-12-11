@@ -19,6 +19,8 @@ public static class Settings
     private const string RecordingSection = "Recording";
     private const string JarvisSection = "Jarvis";
     private const string CameraSection = "Camera";
+    private const string ShieldSection = "Shield";
+    private const string HudSection = "Hud";
 
     // Nametags
     public static ConfigEntry<bool> NametagsEnabled = null!;
@@ -80,6 +82,20 @@ public static class Settings
     public static ConfigEntry<string> JarvisSearchProvider = null!;
     public static ConfigEntry<string> JarvisSearchKey = null!;
     public static ConfigEntry<string> JarvisSearchUrl = null!;
+
+    public static ConfigEntry<bool> ShieldEnabled = null!;
+    public static ConfigEntry<bool> ShieldBadEvents = null!;
+    public static ConfigEntry<bool> ShieldRemoteGrabs = null!;
+    public static ConfigEntry<bool> ShieldAntiKick = null!;
+    public static ConfigEntry<bool> ShieldCrashGuard = null!;
+    public static ConfigEntry<int> ShieldFloodLimit = null!;
+
+    public static ConfigEntry<bool> HudEnabled = null!;
+    public static ConfigEntry<int> HudCorner = null!;
+    public static ConfigEntry<bool> HudLobbyAlerts = null!;
+    public static ConfigEntry<bool> HudCheaterAlerts = null!;
+    public static ConfigEntry<bool> HudAttackAlerts = null!;
+    public static ConfigEntry<int> HudAlertLevel = null!;
 
     public static ConfigEntry<bool> CameraEnabled = null!;
     public static ConfigEntry<float> CameraHoldSeconds = null!;
@@ -229,6 +245,33 @@ public static class Settings
             "Tavily or Brave Search API key (plain text).");
         JarvisSearchUrl = cfg.Bind(JarvisSection, "SearchUrl", "",
             "Base URL of a SearXNG server with JSON output enabled, e.g. http://localhost:8888.");
+
+        ShieldEnabled = cfg.Bind(ShieldSection, "Enabled", true,
+            "Protects your game from crash, lag and kick attacks by mod menus. Only changes how your game treats what it receives; sends nothing.");
+        ShieldBadEvents = cfg.Bind(ShieldSection, "BlockBadEvents", true,
+            "Ignore network event floods, broken lag/crash events and events that delete other players' rigs.");
+        ShieldRemoteGrabs = cfg.Bind(ShieldSection, "BlockRemoteGrabs", true,
+            "Ignore guardian grabs from a guardian whose hand is nowhere near you (the guardian kick and crash).");
+        ShieldAntiKick = cfg.Bind(ShieldSection, "AntiKick", true,
+            "For a few seconds after another player pushes, throws or launches you, room-join and disconnect triggers can't move you to another room.");
+        ShieldCrashGuard = cfg.Bind(ShieldSection, "CrashGuard", true,
+            "If your position or speed becomes impossible (infinite, or hundreds of m/s), put you back where you were.");
+        ShieldFloodLimit = cfg.Bind(ShieldSection, "FloodLimit", 150,
+            new ConfigDescription("Network events per second one player may send you before the rest are ignored for a few seconds (movement updates don't count).",
+                new AcceptableValueRange<int>(60, 1000)));
+
+        HudEnabled = cfg.Bind(HudSection, "Enabled", true,
+            "Alerts in a corner of your view: cheaters in the lobby, and crash/lag/kick attempts the Shield blocked.");
+        HudCorner = cfg.Bind(HudSection, "Corner", 1,
+            new ConfigDescription("Where alerts show: 0 top left, 1 top right, 2 bottom left, 3 bottom right.", new AcceptableValueRange<int>(0, 3)));
+        HudLobbyAlerts = cfg.Bind(HudSection, "LobbyCheck", true,
+            "A few seconds after you join a room: who is flagged, or that nobody is.");
+        HudCheaterAlerts = cfg.Bind(HudSection, "CheaterAlerts", true,
+            "Alert when a player becomes flagged later in the room.");
+        HudAttackAlerts = cfg.Bind(HudSection, "AttackAlerts", true,
+            "Alert when the Shield blocks a crash, lag or kick attempt.");
+        HudAlertLevel = cfg.Bind(HudSection, "AlertLevel", 3,
+            new ConfigDescription("Who counts as flagged for alerts: 3 likely cheaters only, 2 suspicious too.", new AcceptableValueRange<int>(2, 3)));
 
         CameraEnabled = cfg.Bind(CameraSection, "Enabled", true,
             "Hold X or A to put the camera in front of you; hold again to put it away (or bring it back if it is far away).");

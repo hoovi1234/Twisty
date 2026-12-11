@@ -415,7 +415,7 @@ internal sealed class InspectPage : TabletPage
     /// <summary>Flags in display order: most severe first.</summary>
     private static readonly Suspicion[] DisplayOrder =
     {
-        Suspicion.DestroyExploit, Suspicion.MenuEvent, Suspicion.CheatMenu, Suspicion.ModSpoof,
+        Suspicion.Attack, Suspicion.DestroyExploit, Suspicion.MenuEvent, Suspicion.CheatMenu, Suspicion.ModSpoof,
         Suspicion.BannableFps, Suspicion.ZeroFps, Suspicion.NonVanillaPacket, Suspicion.GameReport,
         Suspicion.LowFps, Suspicion.FpsMismatch, Suspicion.Teleport, Suspicion.Speed, Suspicion.LongArms, Suspicion.FarTag,
         Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam, Suspicion.CosmeticMod,
