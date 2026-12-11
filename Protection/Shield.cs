@@ -11,6 +11,7 @@ namespace Twisty.Protection;
 /// impossible jump); nothing is sent. The parts:
 /// <list type="bullet">
 /// <item><see cref="EventFirewall"/>: event floods, broken lag/crash events, rig-deleting events.</item>
+/// <item><see cref="VoiceGuard"/>: voice streams with a format that crashes Unity's audio.</item>
 /// <item>Remote-grab block and anti-kick (<c>Patches/ShieldPatches.cs</c>).</item>
 /// <item><see cref="CrashGuard"/>: the local player's position and speed watchdog.</item>
 /// </list>

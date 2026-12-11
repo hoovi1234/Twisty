@@ -4,7 +4,10 @@ using ExitGames.Client.Photon;
 using GorillaLocomotion;
 using GorillaNetworking;
 using HarmonyLib;
+using Photon.Pun;
 using Photon.Realtime;
+using Photon.Voice;
+using Photon.Voice.Unity;
 using Twisty.Players;
 using Twisty.Protection;
 using UnityEngine;
@@ -15,7 +18,11 @@ namespace Twisty.Patches;
 // make this game ignore what mod menus send to lag, crash or kick it. They never send anything. Each class is applied
 // on its own, so a missing target disables only that protection. Every hook fails open (lets the game run).
 
-/// <summary>Every Photon event, before the game's handlers (<see cref="EventFirewall"/>).</summary>
+/// <summary>
+/// Every Photon event of the game's room connection, before the game's handlers (<see cref="EventFirewall"/>). Voice
+/// runs on a second <see cref="LoadBalancingClient"/> with its own actor numbers; its events are left to
+/// <see cref="VoiceInfoPatch"/>.
+/// </summary>
 [HarmonyPatch(typeof(LoadBalancingClient), nameof(LoadBalancingClient.OnEvent))]
 internal static class EventFirewallPatch
 {
@@ -26,11 +33,12 @@ internal static class EventFirewallPatch
         return true;
     }
 
-    private static bool Prefix(EventData photonEvent)
+    private static bool Prefix(LoadBalancingClient __instance, EventData photonEvent)
     {
         try
         {
-            return photonEvent == null || EventFirewall.Allow(photonEvent);
+            return photonEvent == null || !ReferenceEquals(__instance, PhotonNetwork.NetworkingClient)
+                || EventFirewall.Allow(photonEvent);
         }
         catch (Exception ex)
         {
@@ -89,6 +97,49 @@ internal static class RemoteGrabPatch
 
     /// <summary>Not a Photon code: tells the flag's repeat check this was a grab.</summary>
     internal const byte RemoteGrabCode = 0xF1;
+}
+
+/// <summary>A remote voice stream's format, before the game builds a decoder and speaker for it (<see cref="VoiceGuard"/>).</summary>
+[HarmonyPatch(typeof(VoiceClient), "onVoiceInfo")]
+internal static class VoiceInfoPatch
+{
+    private static bool Prefix(int playerId, VoiceInfo info, IVoiceTransport ___transport)
+    {
+        try
+        {
+            return VoiceGuard.Allow(info, playerId, ___transport);
+        }
+        catch (Exception ex)
+        {
+            Log.Once("shield.voice", ex);
+            return true;
+        }
+    }
+}
+
+/// <summary>
+/// Second line for the voice crash: a speaker never starts playback (which creates the <c>AudioClip</c>) for a format
+/// that would crash Unity's audio, in case a stream reached it some other way.
+/// </summary>
+[HarmonyPatch(typeof(Speaker), "StartPlaying")]
+internal static class SpeakerStartPatch
+{
+    private static bool Prefix(RemoteVoiceLink ___remoteVoiceLink, ref bool __result)
+    {
+        try
+        {
+            if (___remoteVoiceLink == null || VoiceGuard.IsSafe(___remoteVoiceLink.Info) || !Shield.BadEvents)
+                return true;
+            Shield.Note(VoiceGuard.Why, 0);
+            __result = false;
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Once("shield.speaker", ex);
+            return true;
+        }
+    }
 }
 
 /// <summary>Being thrown by a guardian counts as a push (anti-kick).</summary>

@@ -515,7 +515,7 @@ public sealed class DesktopMenu : MonoBehaviour
         GUILayout.Label("It only changes how your game treats what it receives. Nothing is sent, and other players see nothing.", _wrap);
         GUI.enabled = Settings.ShieldEnabled.Value;
         Settings.ShieldBadEvents.Value = GUILayout.Toggle(Settings.ShieldBadEvents.Value,
-            " Ignore lag floods, broken lag/crash events and rig-deleting events");
+            " Ignore lag floods, broken lag/crash events, voice chat crashes and rig-deleting events");
         GUILayout.BeginHorizontal();
         GUILayout.Label("Flood limit: " + Settings.ShieldFloodLimit.Value + " events/s per player", GUILayout.Width(260));
         Settings.ShieldFloodLimit.Value = Mathf.RoundToInt(GUILayout.HorizontalSlider(Settings.ShieldFloodLimit.Value, 60f, 1000f) / 10f) * 10;
