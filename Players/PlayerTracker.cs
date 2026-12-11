@@ -94,6 +94,17 @@ public sealed class PlayerTracker : MonoBehaviour
         return _byRig.TryGetValue(rig, out var info) ? info : null;
     }
 
+    /// <summary>The tracked remote player with this Photon actor number, or null.</summary>
+    public PlayerInfo? GetByActor(int actor)
+    {
+        for (int i = 0; i < _players.Count; i++)
+        {
+            if (_players[i].ActorNumber == actor)
+                return _players[i];
+        }
+        return null;
+    }
+
     // ------------------------------------------------------------------
     // Unity lifecycle
     // ------------------------------------------------------------------
@@ -114,6 +125,7 @@ public sealed class PlayerTracker : MonoBehaviour
     private void OnDestroy()
     {
         Unsubscribe();
+        MenuEventWatch.Remove();
         if (Instance == this)
             Instance = null;
     }
@@ -123,8 +135,10 @@ public sealed class PlayerTracker : MonoBehaviour
         try
         {
             EnsureSubscribed();
+            MenuEventWatch.Ensure();
             DetectRoomChange();
             SyncWithRigCache();
+            MenuEventWatch.FlushPending(this);
             SlowTick();
             FlushMembershipChange();
         }

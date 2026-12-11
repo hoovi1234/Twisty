@@ -26,6 +26,10 @@ public enum Suspicion
     ColorSpam = 1 << 15,
     CosmeticMod = 1 << 16,
     RareCosmetic = 1 << 17,
+    MenuEvent = 1 << 18,
+    DestroyExploit = 1 << 19,
+    CheatMenu = 1 << 20,
+    ModSpoof = 1 << 21,
 }
 
 public enum Severity
@@ -88,14 +92,16 @@ public static class SuspicionInfo
         Suspicion.Teleport, Suspicion.Speed, Suspicion.LongArms, Suspicion.ModProperties,
         Suspicion.BadName, Suspicion.NoUserId, Suspicion.GameReport, Suspicion.FarTag,
         Suspicion.BannableFps, Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam,
-        Suspicion.CosmeticMod, Suspicion.RareCosmetic,
+        Suspicion.CosmeticMod, Suspicion.RareCosmetic, Suspicion.MenuEvent, Suspicion.DestroyExploit,
+        Suspicion.CheatMenu, Suspicion.ModSpoof,
     };
 
-    public const int Count = 18;
+    public const int Count = 22;
 
     public static Severity SeverityOf(Suspicion flag) => flag switch
     {
-        Suspicion.BannableFps or Suspicion.ZeroFps or Suspicion.NonVanillaPacket or Suspicion.GameReport => Severity.Likely,
+        Suspicion.BannableFps or Suspicion.ZeroFps or Suspicion.NonVanillaPacket or Suspicion.GameReport
+            or Suspicion.MenuEvent or Suspicion.DestroyExploit or Suspicion.CheatMenu or Suspicion.ModSpoof => Severity.Likely,
         Suspicion.LowFps or Suspicion.FpsMismatch or Suspicion.Teleport or Suspicion.Speed
             or Suspicion.LongArms or Suspicion.FarTag or Suspicion.TagSpam or Suspicion.NameSpam
             or Suspicion.ColorSpam or Suspicion.CosmeticMod => Severity.Suspicious,
@@ -132,12 +138,20 @@ public static class SuspicionInfo
         Suspicion.ColorSpam => "COLOUR SPAM",
         Suspicion.CosmeticMod => "COSMETIC MOD",
         Suspicion.RareCosmetic => "RARE COSMETIC",
+        Suspicion.MenuEvent => "MENU EVENT",
+        Suspicion.DestroyExploit => "DESTROY EXPLOIT",
+        Suspicion.CheatMenu => "CHEAT MENU",
+        Suspicion.ModSpoof => "MOD SPOOF",
         _ => "",
     };
 
     /// <summary>Plain-language explanation of a flag, for the Inspect page's DETAILS view.</summary>
     public static string Describe(Suspicion flag) => flag switch
     {
+        Suspicion.MenuEvent => "Sent a network event that only mod menus use: the admin console, friend or Patreon system, or networked platforms of menus like Pixelyth and Seralyth. The normal game never sends these.",
+        Suspicion.DestroyExploit => "Told the room to delete another player's rig or objects. The normal game never does this; menus use it to make players vanish (ghost, quarantine).",
+        Suspicion.CheatMenu => "The player's properties carry the marker of a known cheat menu (for example Void, Genesis or Orbit). It can be faked, but no normal player has it.",
+        Suspicion.ModSpoof => "The player claims to run a long list of mods at once. Menus do this with \"break mod checkers\" or a mod spoofer, to drown out tools like this one.",
         Suspicion.BannableFps => "Reported FPS has stayed at or below the bannable limit. A weak or overheating headset can also do this.",
         Suspicion.ZeroFps => "Packets keep arriving while reporting 0 FPS. The normal game cannot send this, so it points to a spoofed or broken client.",
         Suspicion.NonVanillaPacket => "The movement packet has bits set that the normal game never uses. Usually a mod menu. A game update could also cause it.",
@@ -360,6 +374,7 @@ public sealed class PlayerInfo
     // Custom properties
     internal float NextPropScan;
     internal int PropSignature;
+    internal bool PropShowUnknown;
 
     // Name
     internal string? BadNameCheckedFor;
@@ -380,6 +395,12 @@ public sealed class PlayerInfo
     internal readonly float[] ColorChangeTimes = { -999f, -999f, -999f, -999f, -999f, -999f, -999f, -999f, -999f, -999f };
     internal int ColorChangeHead;
     internal float ColorSpamUntil = -1f;
+
+    // Network events from mod menus, and destroy exploits (latched).
+    internal float MenuEventUntil = -1f;
+    internal float DestroyUntil = -1f;
+    internal byte LastNetEventCode;
+    internal float LastNetEventTime = -999f;
 
     // Cosmetics scan.
     internal float NextCosmeticScan;

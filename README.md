@@ -24,7 +24,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - their platform (Steam / Oculus PC / Quest);
   - their reported FPS (red at 60 or below, which is bannable; amber from 61 to 71; green at 72 or above. Both thresholds are configurable);
   - a suspicion badge with the number of active flags.
-- **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, the game's own anti-cheat reports, and more (see below).
+- **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, mod-menu network events (Pixelyth, Seralyth and their relatives), rig-deleting exploits, cheat-menu markers and spoofed mod lists, the game's own anti-cheat reports, and more (see below).
 - **Hand tablet** with five pages:
   - **Players**: everyone in the room at a glance.
   - **Inspect**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below), and **ASK AI** for a verdict from your AI endpoint (see [AI](#ai)).
@@ -87,6 +87,10 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 | Bannable FPS | Likely | Reported FPS stays at or below 60 (configurable `BannableFpsThreshold`) for the configured time (default 4 s). Running Gorilla Tag at 60 FPS or below is bannable. A weak or overheating headset can still trigger this. |
 | Zero FPS | Likely | Packets keep arriving while reporting 0 FPS for at least 2 s. The vanilla game cannot do this, so it points to a spoofed or broken serializer. |
 | Modded packet | Likely | Bits the vanilla game never sets are set in the rig packet: unused flag bits, impossible turn settings, or unused player-stats bits. Stays on for 30 s. A future game update could start using these bits. |
+| Menu event | Likely | The player sent a Photon event that only mod menus use: the admin console (code 68), friend system (53), Patreon system (63) or networked platforms (69) of Pixelyth, Seralyth and other menus built on the same code. The reason names the console or friend command when there is one. The vanilla game never sends these codes. Stays on for 5 minutes. |
+| Destroy exploit | Likely | The player told the room to delete another player's rig or objects (Photon's Destroy or DestroyPlayer for objects someone else owns). The vanilla game only deletes its own objects. Menus use this for "ghost" and "quarantine" mods, which make players vanish. The reason names who was hit. Stays on for 5 minutes. |
+| Cheat menu | Likely | A Photon property carries the marker of a known cheat menu, such as Void, Genesis, Cronos, Orbit, Violet, Obsidian or Oblivion. Markers can be faked, but no vanilla player has one. |
+| Mod spoof | Likely | The player claims 8 or more known mods at once. Menus do this with "break mod checkers" or a mod spoofer, which set every key from mod checkers' lists to bury the real ones. While this is on, Cheat menu is not raised, because the keys mean nothing. |
 | Game report | Likely | The game's own anti-cheat (`MonkeAgent`) reported this player. You see these only when your client makes the report itself, for example as master client. |
 | Low FPS | Suspicious | Reported FPS stays below the threshold (default 72) for the configured time (default 4 s). Lag switches and FPS limiters cause this, and so do weak or overheating headsets. |
 | FPS mismatch | Suspicious | For 5 s or more, the per-packet FPS and the averaged FPS statistic disagree by more than 60. This suggests one of the two values is faked. |
@@ -99,7 +103,7 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 | Colour spam | Suspicious | 10 colour changes within 3 s, typical of rainbow mods. The colour buttons on the computer are much slower. Stays on for 30 s. |
 | Cosmetic mod | Suspicious | Wearing a cosmetic the account does not own, checked with the game's own ownership test (inventory from the game's servers, temporary and auto-granted items, starter sets, store try-on). Other players see such items hidden, so this points to a cosmetic unlocker. A purchase made during the session can cause a false positive. |
 | Rare cosmetic | Info | The account owns a staff or special cosmetic, such as the admin stick or a badge. Ownership comes from the game's servers, so it is real. This is information, not cheating. |
-| Mod properties | Info | The player's Photon custom properties contain keys the vanilla game never uses. These usually come from other (often harmless) mods. You can turn this check off. |
+| Mod properties | Info | The player's Photon custom properties contain keys the vanilla game never uses. These usually come from other (often harmless) mods; about 80 known mods are shown by name, for example `Grate` or `Monke Phone`. You can turn this check off (Cheat menu and Mod spoof still run). |
 | Odd name | Info | The raw nickname is longer than 12 characters or has characters that aren't letters or digits, which the vanilla name entry can't produce. |
 | No user ID | Info | The player has no PlayFab user ID in the room. |
 

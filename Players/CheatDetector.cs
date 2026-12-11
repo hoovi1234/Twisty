@@ -320,6 +320,8 @@ public static class CheatDetector
         ExpireLatch(info, Suspicion.TagSpam, info.TagSpamUntil, now);
         ExpireLatch(info, Suspicion.NameSpam, info.NameSpamUntil, now);
         ExpireLatch(info, Suspicion.ColorSpam, info.ColorSpamUntil, now);
+        ExpireLatch(info, Suspicion.MenuEvent, info.MenuEventUntil, now);
+        ExpireLatch(info, Suspicion.DestroyExploit, info.DestroyUntil, now);
         EvaluateLongArms(info, now, fresh);
         EvaluateProperties(info, now);
         EvaluateName(info);
@@ -621,15 +623,14 @@ public static class CheatDetector
         }
     }
 
+    /// <summary>
+    /// Every 2 s: the player's Photon properties. Keys the game never sets are MOD PROPERTIES (named from
+    /// <see cref="ModCatalog"/> when known; off with <c>Detection.FlagUnknownProperties</c>). A known cheat menu's key is
+    /// CHEAT MENU, and a long list of catalogued mods at once is MOD SPOOF (a menu's mod-checker breaker), in which case
+    /// the individual keys mean nothing and CHEAT MENU is not raised.
+    /// </summary>
     private static void EvaluateProperties(PlayerInfo info, float now)
     {
-        if (Settings.FlagUnknownProperties is { Value: false })
-        {
-            info.ClearFlag(Suspicion.ModProperties);
-            info.PropSignature = 0;
-            return;
-        }
-
         if (now < info.NextPropScan)
             return;
         info.NextPropScan = now + PropScanInterval;
@@ -657,29 +658,73 @@ public static class CheatDetector
             s_unknownKeys.Add(key);
             signature += key.GetHashCode(); // order independent
         }
+        signature ^= s_unknownKeys.Count;
+        bool showUnknown = Settings.FlagUnknownProperties is not { Value: false };
+        if (signature == info.PropSignature && showUnknown == info.PropShowUnknown)
+            return;
+        info.PropSignature = signature;
+        info.PropShowUnknown = showUnknown;
 
         if (s_unknownKeys.Count == 0)
         {
             info.ClearFlag(Suspicion.ModProperties);
-            info.PropSignature = 0;
+            info.ClearFlag(Suspicion.CheatMenu);
+            info.ClearFlag(Suspicion.ModSpoof);
             return;
         }
 
-        signature ^= s_unknownKeys.Count;
-        if (info.HasFlag(Suspicion.ModProperties) && signature == info.PropSignature)
-            return;
-        info.PropSignature = signature;
-
         s_unknownKeys.Sort(StringComparer.Ordinal);
+        int catalogued = 0;
+        string? cheat = null;
+        for (int i = 0; i < s_unknownKeys.Count; i++)
+        {
+            string key = s_unknownKeys[i];
+            if (!ModCatalog.TryName(key, out string name))
+                continue;
+            catalogued++;
+            if (cheat == null && ModCatalog.IsCheatMenu(key))
+                cheat = name;
+        }
+
         var sb = s_reason;
+        if (catalogued >= ModCatalog.SpoofThreshold)
+        {
+            info.ClearFlag(Suspicion.CheatMenu);
+            info.SetFlag(Suspicion.ModSpoof, $"Claims {catalogued} known mods at once");
+        }
+        else
+        {
+            info.ClearFlag(Suspicion.ModSpoof);
+            if (cheat != null)
+                info.SetFlag(Suspicion.CheatMenu, TextUtil.Clean(cheat + " menu property", MaxReasonLength));
+            else
+                info.ClearFlag(Suspicion.CheatMenu);
+        }
+
+        if (!showUnknown)
+        {
+            info.ClearFlag(Suspicion.ModProperties);
+            return;
+        }
+
+        // Named mods first, then raw keys, at most three.
         sb.Length = 0;
         sb.Append("Props: ");
         int shown = 0;
-        for (; shown < s_unknownKeys.Count && shown < 3; shown++)
+        for (int pass = 0; pass < 2; pass++)
         {
-            if (shown > 0)
-                sb.Append(", ");
-            sb.Append(TextUtil.Clean(s_unknownKeys[shown], 12));
+            for (int i = 0; i < s_unknownKeys.Count && shown < 3; i++)
+            {
+                bool known = ModCatalog.TryName(s_unknownKeys[i], out string name);
+                if (known != (pass == 0))
+                    continue;
+                if (known && Contains(sb, name))
+                    continue;   // two keys of the same mod
+                if (shown > 0)
+                    sb.Append(", ");
+                sb.Append(known ? name : TextUtil.Clean(s_unknownKeys[i], 12));
+                shown++;
+            }
         }
 
         if (s_unknownKeys.Count > shown)
@@ -687,6 +732,8 @@ public static class CheatDetector
 
         info.SetFlag(Suspicion.ModProperties, TextUtil.Clean(sb.ToString(), MaxReasonLength));
     }
+
+    private static bool Contains(StringBuilder sb, string text) => sb.ToString().IndexOf(text, StringComparison.Ordinal) >= 0;
 
     private static void EvaluateName(PlayerInfo info)
     {
@@ -722,6 +769,33 @@ public static class CheatDetector
     // ------------------------------------------------------------------
     // Events forwarded by PlayerTracker
     // ------------------------------------------------------------------
+
+    private const float NetEventLatchSeconds = 300f;
+    private const float NetEventReasonSeconds = 2f;
+
+    /// <summary>
+    /// True when a mod-menu event from this player needs a (new) reason: not a repeat of the same event code within two
+    /// seconds of the last one, so event spam doesn't rebuild the reason every time.
+    /// </summary>
+    internal static bool NeedsNetEventReason(PlayerInfo info, Suspicion flag, byte code, float now) =>
+        !(info.HasFlag(flag) && info.LastNetEventCode == code && now - info.LastNetEventTime < NetEventReasonSeconds);
+
+    /// <summary>
+    /// A mod-menu network event or destroy exploit from this player (<see cref="MenuEventWatch"/>), latched for five
+    /// minutes from the last one. <paramref name="reason"/> null keeps the current reason (see
+    /// <see cref="NeedsNetEventReason"/>).
+    /// </summary>
+    internal static void OnNetEvent(PlayerInfo info, Suspicion flag, byte code, string? reason, float now)
+    {
+        if (flag == Suspicion.DestroyExploit)
+            info.DestroyUntil = now + NetEventLatchSeconds;
+        else
+            info.MenuEventUntil = now + NetEventLatchSeconds;
+        info.LastNetEventCode = code;
+        info.LastNetEventTime = now;
+        if (reason != null)
+            info.SetFlag(flag, TextUtil.Clean(reason, MaxReasonLength));
+    }
 
     /// <summary>The game's own anti-cheat (MonkeAgent.SendReport) reported this player.</summary>
     internal static void OnGameReport(PlayerInfo info, string? reason)
