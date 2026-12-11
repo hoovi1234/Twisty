@@ -170,6 +170,48 @@ public sealed class JarvisController : MonoBehaviour
         StartCoroutine(Pipeline(null, text, _request));
     }
 
+    /// <summary>
+    /// Speaks <paramref name="text"/> exactly as typed in Jarvis's voice, without asking the AI: your ears, and also
+    /// your voice chat when "Jarvis in mic" is on. Uses the same speech endpoint and voice as Jarvis's answers.
+    /// </summary>
+    internal void Say(string text)
+    {
+        text = (text ?? "").Trim();
+        if (text.Length == 0)
+            return;
+        CancelAll();
+        if (!CheckConfigured())
+            return;
+        StartCoroutine(SayPipeline(text, _request));
+    }
+
+    /// <summary>Stops whatever Jarvis is saying or doing.</summary>
+    internal void Stop()
+    {
+        CancelAll();
+        _caption?.HideAfter(0f);
+    }
+
+    private IEnumerator SayPipeline(string text, int id)
+    {
+        LastHeard = "";
+        LastAnswer = text;
+        State = Phase.Thinking;
+        Caption().Show(text, JarvisCaption.Tone.Dim, 0f);
+        byte[]? audio = null;
+        string? error = null;
+        yield return Speech(text, bytes => audio = bytes, err => error = err);
+        if (id != _request)
+            yield break;
+        if (audio == null)
+        {
+            Fail("No voice: " + error);
+            yield break;
+        }
+        Caption().Show(text, JarvisCaption.Tone.Normal, 0f);
+        Play(audio, text);
+    }
+
     // ------------------------------------------------------------------ microphone
 
     /// <summary>Puts a tap on the game's outgoing voice whenever a new voice stream appears (one per room).</summary>

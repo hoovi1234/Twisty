@@ -39,7 +39,7 @@ public sealed class DesktopMenu : MonoBehaviour
     private string _question = "";
     private string _lobbyQuestion = "";
     private string _aiUrl = "", _aiKey = "", _aiModel = "", _ffmpeg = "", _folder = "";
-    private string _jVoice = "", _jTts = "", _jStt = "", _jUrl = "", _jKey = "", _jAsk = "";
+    private string _jVoice = "", _jTts = "", _jStt = "", _jUrl = "", _jKey = "", _jAsk = "", _jSay = "";
     private string _sProvider = "", _sKey = "", _sUrl = "", _jSpeech = "", _jNvVoice = "", _jVision = "";
     private bool _fieldsLoaded;
     private string? _selectedKey;
@@ -466,6 +466,31 @@ public sealed class DesktopMenu : MonoBehaviour
         GUI.enabled = jarvis != null;
         if (GUILayout.Button("Ask", GUILayout.Width(70)))
             jarvis!.Ask(_jAsk);
+        GUI.enabled = true;
+        GUILayout.EndHorizontal();
+
+        GUILayout.Space(6);
+        GUILayout.Label("Say it out loud", _bold);
+        GUILayout.Label(Settings.JarvisSpeakInMic.Value
+            ? "Speaks exactly what you type in Jarvis's voice, no AI. You hear it, and so does your room (Jarvis in mic is on)."
+            : "Speaks exactly what you type in Jarvis's voice, no AI. Only you hear it; turn on \"Also speak into my microphone\" above for your room to hear it too.", _wrap);
+        GUILayout.BeginHorizontal();
+        // Enter speaks too. Checked before the text field, which would otherwise take the key.
+        Event e = Event.current;
+        bool enter = e.type == EventType.KeyDown && (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
+            && GUI.GetNameOfFocusedControl() == "TwistySay";
+        GUI.SetNextControlName("TwistySay");
+        _jSay = GUILayout.TextField(_jSay, 600);
+        GUI.enabled = jarvis != null;
+        if ((GUILayout.Button("Speak", GUILayout.Width(70)) || enter) && jarvis != null && _jSay.Trim().Length > 0)
+        {
+            jarvis.Say(_jSay);
+            _jSay = "";
+            if (enter)
+                e.Use();
+        }
+        if (GUILayout.Button("Stop", GUILayout.Width(60)))
+            jarvis!.Stop();
         GUI.enabled = true;
         GUILayout.EndHorizontal();
 
