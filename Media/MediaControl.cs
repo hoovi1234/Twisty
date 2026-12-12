@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using BepInEx;
+using Twisty.Utilities;
 
 namespace Twisty.Media;
 
@@ -74,7 +75,7 @@ internal static class MediaControl
         s_started = true;
         try
         {
-            s_wine = IsWine();
+            s_wine = Wine.Detected;
         }
         catch (Exception ex)
         {
@@ -184,8 +185,8 @@ internal static class MediaControl
             using var file = File.Create(script);
             res.CopyTo(file);
         }
-        string? unixDir = UnixPath(dir);
-        string? unixScript = UnixPath(script);
+        string? unixDir = Wine.UnixPath(dir);
+        string? unixScript = Wine.UnixPath(script);
         if (unixDir == null || unixScript == null)
         {
             s_state = new MediaState(false, false, false, "Media control can't find its files under Wine");
@@ -290,49 +291,6 @@ internal static class MediaControl
 
     // ------------------------------------------------------------------ native
 
-    private static bool IsWine()
-    {
-        IntPtr ntdll = GetModuleHandleW("ntdll.dll");
-        return ntdll != IntPtr.Zero && GetProcAddress(ntdll, "wine_get_version") != IntPtr.Zero;
-    }
-
-    /// <summary>The Linux path of a Windows path, through Wine's <c>wine_get_unix_file_name</c>.</summary>
-    private static string? UnixPath(string windowsPath)
-    {
-        IntPtr p = wine_get_unix_file_name(Path.GetFullPath(windowsPath));
-        if (p == IntPtr.Zero)
-            return null;
-        try
-        {
-            int len = 0;
-            while (Marshal.ReadByte(p, len) != 0)
-                len++;
-            byte[] bytes = new byte[len];
-            Marshal.Copy(p, bytes, 0, len);
-            return Encoding.UTF8.GetString(bytes);
-        }
-        finally
-        {
-            HeapFree(GetProcessHeap(), 0, p);
-        }
-    }
-
     [DllImport("user32.dll")]
     private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandleW(string lpModuleName);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Ansi, BestFitMapping = false, ThrowOnUnmappableChar = true)]
-    private static extern IntPtr GetProcAddress(IntPtr hModule, string lpProcName);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr wine_get_unix_file_name(string dosPath);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetProcessHeap();
-
-    [DllImport("kernel32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool HeapFree(IntPtr hHeap, uint dwFlags, IntPtr lpMem);
 }

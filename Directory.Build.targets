@@ -11,9 +11,14 @@
 		<Message Text="$(MSBuildProjectName).dll -> Build/$(BuildFileName)" Importance="high"/>
 	</Target>
 
-	<!-- Install to BepInEx -->
+	<!-- Install to BepInEx, in the plugins folder itself; an old copy in plugins/Twisty/ is removed so only one loads -->
 	<Target Name="InstallToBepInEx" AfterTargets="Build" Condition="Exists('$(GamePath)/BepInEx/plugins')">
-		<Copy SourceFiles="$(TargetPath)" DestinationFiles="$(GamePath)/BepInEx/plugins/$(SolutionName)/$(MSBuildProjectName).dll"/>
-		<Message Text="$(MSBuildProjectName).dll -> BepInEx/plugins/$(SolutionName)/$(MSBuildProjectName).dll" Importance="high"/>
+		<Copy SourceFiles="$(TargetPath)" DestinationFiles="$(GamePath)/BepInEx/plugins/$(MSBuildProjectName).dll"/>
+		<Delete Files="$(GamePath)/BepInEx/plugins/$(MSBuildProjectName)/$(MSBuildProjectName).dll"/>
+		<ItemGroup>
+			<OldInstallLeftovers Include="$(GamePath)/BepInEx/plugins/$(MSBuildProjectName)/**/*"/>
+		</ItemGroup>
+		<RemoveDir Condition="Exists('$(GamePath)/BepInEx/plugins/$(MSBuildProjectName)') And '@(OldInstallLeftovers)' == ''" Directories="$(GamePath)/BepInEx/plugins/$(MSBuildProjectName)"/>
+		<Message Text="$(MSBuildProjectName).dll -> BepInEx/plugins/$(MSBuildProjectName).dll" Importance="high"/>
 	</Target>
 </Project>

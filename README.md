@@ -9,9 +9,9 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Report** and **Mute** on the Inspect page send exactly what the stump scoreboard buttons send. Nothing is sent until you press them.
 - **Joined** looks up the selected player's account creation date with PlayFab's `GetAccountInfo`, once per player per session.
 - **Join**, **Hop** and **Disconnect** (desktop window Lobby tab, and **HOP** / **DISCONNECT** on the tablet's World page) use the game's own join-by-code, public-room join and leave calls.
-- **Ask AI** sends the player's (or the whole lobby's) display names, numbers and flag reasons to the OpenAI-compatible endpoint **you** configure. User IDs and the room code are not sent. Nothing is sent until you ask, and nothing at all if no URL is set.
-- **Jarvis** sends what you say while you hold its button (as audio, for speech-to-text), text you type to **Say it out loud** (for text-to-speech only), your question, the last few exchanges and the lobby's display names, platforms, FPS and flag names to that same endpoint (or to a separate speech URL you set). User IDs and the room code are not sent, except as part of a vision picture (next line).
-- **Jarvis vision** (on by default) sends a picture of your view to the AI endpoint, only when a question needs it ("what am I looking at?"). The picture is whatever you can see: other players and their nametags, and anything on a screen or sign, which can include the room code on a scoreboard or the computer. Turn it off with `Jarvis.Vision` or on the desktop Jarvis tab.
+- **Ask AI** sends the player's (or the whole lobby's) display names, numbers and flag reasons to the AI **you** pick on the AI tab: the OpenAI-compatible endpoint you configure, or Anthropic through your own **Claude Code** (see [AI](#ai)). User IDs and the room code are not sent. Nothing is sent until you ask, and nothing at all if no AI is set up.
+- **Jarvis** sends what you say while you hold its button (as audio, for speech-to-text), text you type to **Say it out loud** (for text-to-speech only), your question, the last few exchanges in this lobby and the lobby's display names, platforms, FPS and flag names to that same AI (your endpoint, or Claude Code). The recorded speech and the answer to be spoken go to the speech endpoint (the AI tab's URL, or a separate speech URL you set), never to Claude Code. User IDs and the room code are not sent, except as part of a vision picture (next line).
+- **Jarvis vision** (on by default) sends a picture of your view to the AI (your endpoint's vision model, or Claude Code), only when a question needs it ("what am I looking at?"). The picture is whatever you can see: other players and their nametags, and anything on a screen or sign, which can include the room code on a scoreboard or the computer. Turn it off with `Jarvis.Vision` or on the desktop Jarvis tab.
 - **Jarvis in mic** (off by default) plays Jarvis's spoken answer into your own outgoing voice chat, through the game's voice stream, so the players in your room hear it.
 - **Jarvis actions**, when you ask for them: a colour change sends the game's own colour update (the same as the computer's colour screen), a name change goes through the computer's own server name check, and cosmetics change through the wardrobe's own equip button, for items your account owns only.
 - **ffmpeg download**: the first time you record video and no ffmpeg is found, Twisty downloads a Windows build of ffmpeg 6.1 (55 MB, once) from [ffbinaries on GitHub](https://github.com/ffbinaries/ffbinaries-prebuilt/releases/tag/v6.1), checks it against a fixed SHA-256, and keeps it in `BepInEx/Twisty/ffmpeg`. Only the file is requested; nothing about you or the game is sent. It never happens if you set `Recording.FfmpegPath` to your own ffmpeg.
@@ -25,7 +25,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - their reported FPS (red at 60 or below, which is bannable; amber from 61 to 71; green at 72 or above. Both thresholds are configurable);
   - a suspicion badge with the number of active flags.
 - **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, mod-menu network events (Pixelyth, Seralyth and their relatives), rig-deleting exploits, cheat-menu markers and spoofed mod lists, the game's own anti-cheat reports, and more (see below).
-- **Hand tablet** with five pages (its header shows the running version, for example `PLAYER CHECK · V1.6.7`):
+- **Hand tablet** with five pages (its header shows the running version, for example `PLAYER CHECK · V1.6.8`):
   - **Players**: everyone in the room at a glance.
   - **Inspect**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below), and **ASK AI** for a verdict from your AI endpoint (see [AI](#ai)).
   - **World**: time of day and weather, **HOP** to another public room or **DISCONNECT**, and media controls (see [Media controls](#media-controls)).
@@ -36,7 +36,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 - **Desktop window** (press **F2** with the game window focused) with five tabs:
   - **Lobby**: join a room by code, hop to another public room, or disconnect.
   - **Players**: every player with full stats and flag reasons, plus mute, "show on tablet" and ask the AI (with your own question).
-  - **AI**: set the endpoint URL, API key and model, and ask about the whole lobby.
+  - **AI**: pick who answers (your endpoint, or Claude Code with Haiku or Sonnet), test it, and ask about the whole lobby.
   - **Jarvis**: turn Jarvis on or off, pick its button, voice and models, choose whether it also speaks into your mic and what it may do (vision, actions, web search, search key), and type questions to it.
   - **Record**: start or stop recording, choose the outputs, set the ffmpeg path and folder, and bind a controller button. Also the hand camera's settings and its photo folder.
 - **Tablet mirror** (press **F3**, or **Tablet mirror** in the desktop window): the real hand tablet, rendered on your monitor, and clickable with the mouse. Every page and button works the same as in VR. It also works while the tablet is closed in VR: the tablet then waits out of sight, far above the map, where only the mirror camera sees it.
@@ -122,7 +122,11 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 
 **ASK AI** on the Inspect page, or the desktop window, asks a large language model for a verdict on a player: **LIKELY CHEATING**, **SUSPICIOUS**, **PROBABLY CLEAN** or **NOT ENOUGH DATA**, followed by a short reason. It is given the player's platform, account age, FPS, ping, speed and hand reach (now and 10-second peak), how long they have been observed, and every active flag with its reason and explanation.
 
-Any server that speaks the OpenAI chat-completions API works: OpenAI, OpenRouter, a local Ollama or LM Studio, and others. In the desktop window, on the AI tab, set:
+On the desktop window's AI tab (F2), **Who answers** picks one of two:
+
+**Claude Code** (the easy one): if [Claude Code](https://claude.com/claude-code) is installed on this PC and signed in, pick it and choose **Haiku** (fastest) or **Sonnet** (smarter). There is no key to paste: each question runs `claude -p` once, with your Claude Code sign-in, so it counts against your Claude plan (or your Anthropic API key, if that is how Claude Code signs in). Claude Code runs with no tools, MCP servers, settings files or saved session, from an empty folder, with Twisty's own instructions. Twisty finds `claude` on its own (`~/.local/bin/claude` on Linux, also under Proton; `claude.exe` on Windows); set **Path to claude** (`AI.ClaudePath`) if it doesn't. **Test** asks a one-line question and shows the answer or what went wrong. A Haiku answer takes a couple of seconds.
+
+**Your API endpoint**: any server that speaks the OpenAI chat-completions API works: OpenAI, OpenRouter, NVIDIA NIM, a local Ollama or LM Studio, and others. Set:
 
 - **Base URL**, for example `https://api.openai.com/v1` or `http://localhost:11434/v1` (`/chat/completions` is added for you).
 - **API key**. It is stored in **plain text** in the BepInEx config file. Leave it empty for local servers that need none.
@@ -135,14 +139,14 @@ The AI only sees these numbers, not the game, so treat its answer like a flag: a
 
 Jarvis is a voice assistant on a controller button (left stick click by default). Hold the button and speak, then let go; or tap it, speak, and tap it again. A small caption floats below your view: **LISTENING...**, then what it heard, then the answer, which it speaks in a voice only you hear. A new press interrupts it.
 
-It answers in one to three short sentences and knows who is in your lobby (names, platforms, FPS and flags) and your own name, colour and outfit, so you can ask things like "who here is suspicious?" or "what does long arms mean?". It remembers the last three exchanges.
+It answers in one to three short sentences and knows who is in your lobby (names, platforms, FPS and flags) and your own name, colour and outfit, so you can ask things like "who here is suspicious?" or "what does long arms mean?". It remembers the last three exchanges, and starts a fresh conversation every time you join a lobby.
 
 - **Vision**: ask "what am I looking at?", "who's in front of me?" or "what does that sign say?". Jarvis takes a picture of your view at the moment you ask (without its own caption) and a vision model describes it. With NVIDIA NIM that model is `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (the Ultra models can't see); elsewhere it is your AI model, which must accept images. Change it with `Jarvis.VisionModel`. The last picture sent is kept in `BepInEx/cache/Twisty/jarvis-view.jpg`, so you can check what Jarvis saw.
 - **Actions**: ask "make me bright blue", "change my name to BANANA" or "put on my party hat" and Jarvis does it, the same way the game's computer and wardrobe would. Colours use the computer's 0-9 per channel. Names are letters and digits, at most 12, and the game's server checks them, so it can refuse one (Jarvis tells you). Cosmetics: only items your account owns, by name or words from the name; Jarvis asks which one when several match, and can list what you own or are wearing. Taking things off also works by kind ("take off my hat") or "everything". Turn actions off on the desktop Jarvis tab (`Jarvis.Actions`).
 - **Web search**: ask about anything current or factual and Jarvis searches first. With no key it uses Wikipedia and DuckDuckGo instant answers (good for facts, not news). For full web results, add a [Tavily](https://tavily.com) key (starts with `tvly-`) or a [Brave Search API](https://brave.com/search/api/) key on the desktop Jarvis tab, or point it at your own SearXNG server. Turn it off with `Jarvis.WebSearch`.
-- Vision, actions and search need an AI model that supports tool calls (OpenAI's do; on Ollama, pick a model with tool support). Without that, Jarvis still answers, just without them.
+- Vision, actions and search need an AI model that supports tool calls (OpenAI's do; on Ollama, pick a model with tool support). Without that, Jarvis still answers, just without them. With Claude Code they all work: Jarvis lists its tools to Claude and reads its pick from a JSON reply, and Claude looks at the vision picture itself.
 
-- **Setup**: Jarvis uses the AI tab's endpoint, key and model for its answers, plus speech-to-text and text-to-speech:
+- **Setup**: Jarvis's answers come from the AI tab's choice (your endpoint, or Claude Code). Claude Code can't hear or talk, so speech-to-text and text-to-speech always use an endpoint: the AI tab's URL and key (kept for speech when you pick Claude Code), or the Jarvis tab's own speech URL and key:
   - **NVIDIA NIM** (`https://integrate.api.nvidia.com/v1`): nothing else to set. Jarvis sees the NVIDIA address and uses NVIDIA's own hosted speech models with the same `nvapi-` key: Parakeet for speech-to-text and the Magpie voice `Magpie-Multilingual.EN-US.Aria` (`Jarvis.NvidiaVoice`; `.Mia` and `.Sofia`, or `.Jason`, `.Leo` and `.Ray` for a male voice).
   - **OpenAI and compatible servers**: `/audio/transcriptions` (model `whisper-1` by default) and `/audio/speech` (model `tts-1`, voice `fable` by default) at the same address.
   - If your chat server has no audio API (for example a local Ollama), set a separate speech URL and key on the Jarvis tab. `Jarvis.SpeechProvider` (auto, openai, nvidia) overrides the detection.
@@ -228,7 +232,7 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **Tablet**: tablet scale and haptics.
 - **Theme**: `AccentColor` (`#RRGGBB`, default `#EB2B36`) and `TextWeight` (0 normal, 1 bold, 2 heavy; default 1).
 - **Desktop**: `ToggleKey` (default `F2`) and `MirrorToggleKey` (default `F3`).
-- **AI**: `Url`, `ApiKey` (plain text) and `Model`.
+- **AI**: `Provider` (0 your endpoint, 1 Claude Code), `Url`, `ApiKey` (plain text) and `Model` for the endpoint, and `ClaudeModel` (`haiku` or `sonnet`, or any model name Claude Code accepts) and `ClaudePath` (empty = find it) for Claude Code.
 - **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, an optional separate `Url` and `ApiKey` for the speech APIs, `SpeechProvider`, `NvidiaVoice`, `NvidiaTtsUrl`, `NvidiaSttUrl`, `Language`, `Actions`, `WebSearch`, `SearchProvider` (auto, tavily, brave, searxng, wikipedia), `SearchKey` (plain text), `SearchUrl`, `Vision` and `VisionModel`.
 - **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight` and `VideoFlip`.
 - **Shield**: `Enabled`, `BlockBadEvents`, `FloodLimit` (events per second per player, default 150), `BlockRemoteGrabs`, `AntiKick` and `CrashGuard`.
@@ -249,7 +253,7 @@ dotnet build -c Release
 dotnet build -c Release -p:GamePath="/path/to/Gorilla Tag"
 ```
 
-The built DLL is copied to `Build/Twisty-vX.Y.Z.dll`, using the version in `PluginInfo.cs`. If `BepInEx/plugins` exists under `GamePath`, the DLL is also installed there as `BepInEx/plugins/Twisty/Twisty.dll`. That name has no version, so each build replaces the last one.
+The built DLL is copied to `Build/Twisty-vX.Y.Z.dll`, using the version in `PluginInfo.cs`. If `BepInEx/plugins` exists under `GamePath`, the DLL is also installed there as `BepInEx/plugins/Twisty.dll` (an old `BepInEx/plugins/Twisty/Twisty.dll` is removed). That name has no version, so each build replaces the last one.
 
 ## License
 

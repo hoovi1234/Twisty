@@ -28,9 +28,10 @@ namespace Twisty.Jarvis;
 /// twice. Outside a room (no voice stream) Unity's microphone is used directly. Requests run as coroutines on the
 /// main thread; a new press cancels whatever is in flight.
 /// </para>
-/// <para>Sent data: the recorded speech (only while the button is held), the transcript, the last few exchanges and
-/// players' display names, platforms, FPS and flag names. Not sent: user IDs, the room code. The one exception is a
-/// vision picture, sent only when the model asks to look: it holds whatever is in view.</para>
+/// <para>Sent data: the recorded speech (only while the button is held), the transcript, the last few exchanges
+/// (forgotten on every room join) and players' display names, platforms, FPS and flag names. Not sent: user IDs, the
+/// room code. The one exception is a vision picture, sent only when the model asks to look: it holds whatever is in
+/// view.</para>
 /// </summary>
 public sealed class JarvisController : MonoBehaviour
 {
@@ -78,6 +79,8 @@ public sealed class JarvisController : MonoBehaviour
     internal string LastAnswer { get; private set; } = "";
 
     private readonly List<KeyValuePair<string, string>> _history = new();
+    private string _room = "";
+    private int _lobby;   // counts room joins; a question asked in an earlier lobby isn't remembered
     private bool _prevHeld;
     private float _pressedAt;
     private bool _toggleMode;
@@ -119,6 +122,7 @@ public sealed class JarvisController : MonoBehaviour
     {
         try
         {
+            TrackRoom();
             TrackVoice();
             PollButton();
             if (State == Phase.Listening)
@@ -370,6 +374,7 @@ public sealed class JarvisController : MonoBehaviour
 
     private IEnumerator Pipeline(byte[]? wav, string? typed, int id)
     {
+        int lobby = _lobby;
         string? heard = typed;
         if (wav != null)
         {
@@ -407,8 +412,11 @@ public sealed class JarvisController : MonoBehaviour
 
         string answer = chat.Text!;
         LastAnswer = answer;
-        Remember("user", LastHeard);
-        Remember("assistant", answer);
+        if (lobby == _lobby)
+        {
+            Remember("user", LastHeard);
+            Remember("assistant", answer);
+        }
         Caption().Show(answer, JarvisCaption.Tone.Normal, 0f);
 
         // Still Thinking while the voice downloads: Speaking starts with playback, so Update can tell when it ends.
@@ -469,6 +477,19 @@ public sealed class JarvisController : MonoBehaviour
         State = Phase.Idle;
         _caption?.HideAfter(4f);
         ReleaseSpeech();
+    }
+
+    /// <summary>Each lobby starts a fresh conversation: joining a room (a new one, or the same code again) forgets the last.</summary>
+    private void TrackRoom()
+    {
+        string room = PlayerTracker.Instance != null ? PlayerTracker.Instance.RoomCode : "";
+        if (string.Equals(room, _room, StringComparison.Ordinal))
+            return;
+        _room = room;
+        if (room.Length == 0)
+            return;
+        _lobby++;
+        _history.Clear();
     }
 
     private void Remember(string role, string text)
@@ -547,6 +568,11 @@ public sealed class JarvisController : MonoBehaviour
     /// </summary>
     private IEnumerator Chat(string question, Result result)
     {
+        if (ClaudeCode.Selected)
+        {
+            yield return ChatClaude(question, result);
+            yield break;
+        }
         JArray tools = Tools();
         bool useTools = tools.Count > 0;
         string system = !useTools ? SystemPrompt : SystemPrompt + ToolPrompt + (VisionOn ? SightPrompt : "");
@@ -648,6 +674,121 @@ public sealed class JarvisController : MonoBehaviour
             yield break;
         }
         result.Error = "Jarvis got stuck using its tools.";
+    }
+
+    /// <summary>
+    /// <see cref="Chat"/> through Claude Code. It runs once per round with no tools of its own, so Jarvis's tools are
+    /// listed in the system prompt and the reply follows a JSON schema: say something, or call one tool. Tool results
+    /// go into the next round's prompt; the last round has no schema, so it has to answer.
+    /// </summary>
+    private IEnumerator ChatClaude(string question, Result result)
+    {
+        JArray tools = Tools();
+        var sb = new StringBuilder(2048);
+        sb.AppendLine(LobbyContext());
+        if (_history.Count > 0)
+        {
+            sb.AppendLine("Conversation so far:");
+            foreach (KeyValuePair<string, string> m in _history)
+                sb.Append(m.Key == "user" ? "Player: " : "Jarvis: ").AppendLine(m.Value);
+            sb.AppendLine();
+        }
+        sb.Append("Player: ").AppendLine(question);
+        string conversation = sb.ToString();
+        var toolLog = new StringBuilder();
+
+        for (int round = 0; round <= MaxToolRounds; round++)
+        {
+            bool offer = tools.Count > 0 && round < MaxToolRounds;
+            string system = SystemPrompt + (tools.Count > 0 ? ToolPrompt + (VisionOn ? SightPrompt : "") : "")
+                + (offer ? ClaudeToolGuide(tools) : "");
+            string prompt = conversation
+                + (toolLog.Length > 0 ? "\nYour tool calls so far and what they returned:\n" + toolLog : "")
+                + (offer ? "" : "\nAnswer the player now.");
+            ClaudeCode.Job job = ClaudeCode.Ask(system, prompt, null, offer ? ClaudeSchema(tools) : null);
+            yield return ClaudeCode.Wait(job);
+            if (job.Error != null)
+            {
+                result.Error = job.Error;
+                yield break;
+            }
+
+            JObject? reply = job.Structured;
+            if (reply == null && offer && (job.Text ?? "").StartsWith("{", StringComparison.Ordinal))
+            {
+                try
+                {
+                    reply = JObject.Parse(job.Text!);
+                }
+                catch (Newtonsoft.Json.JsonException)
+                {
+                    // Plain text after all.
+                }
+            }
+            if (offer && reply != null && (string?)reply["action"] == "tool")
+            {
+                string name = (string?)reply["tool"] ?? "";
+                JObject args = reply["args"] as JObject ?? new JObject();
+                string output = "";
+                yield return RunTool(name, args, s => output = s);
+                toolLog.Append("- ").Append(name).Append(' ').Append(args.ToString(Newtonsoft.Json.Formatting.None))
+                    .Append(" returned: ").AppendLine(output);
+                continue;
+            }
+
+            string content = AiClient.StripThinking(reply != null ? (string?)reply["say"] ?? "" : job.Text ?? "");
+            if (content.Length == 0)
+                result.Error = "The AI returned an empty answer.";
+            else
+                result.Text = content;
+            yield break;
+        }
+        result.Error = "Jarvis got stuck using its tools.";
+    }
+
+    /// <summary>Jarvis's tools as text for Claude Code's system prompt, with how to call one.</summary>
+    private static string ClaudeToolGuide(JArray tools)
+    {
+        var sb = new StringBuilder("\n\nYour tools:\n");
+        foreach (JToken tool in tools)
+        {
+            JToken? f = tool["function"];
+            sb.Append("- ").Append((string?)f?["name"]).Append('(');
+            int n = 0;
+            if (f?["parameters"]?["properties"] is JObject props)
+            {
+                foreach (JProperty p in props.Properties())
+                {
+                    sb.Append(n++ == 0 ? "" : ", ").Append(p.Name).Append(": ").Append((string?)p.Value["type"])
+                      .Append(" - ").Append((string?)p.Value["description"]);
+                }
+            }
+            sb.Append("): ").AppendLine((string?)f?["description"]);
+        }
+        sb.Append("Reply in JSON. To use a tool, set action to \"tool\", tool to its name and args to its arguments; "
+            + "you then get what it returned and can use another or answer. To answer, set action to \"say\" and put "
+            + "what Jarvis says out loud in say.");
+        return sb.ToString();
+    }
+
+    /// <summary>The reply schema for a Claude Code round that may call a tool.</summary>
+    private static JObject ClaudeSchema(JArray tools)
+    {
+        var names = new JArray();
+        foreach (JToken tool in tools)
+            names.Add((string?)tool["function"]?["name"] ?? "");
+        return new JObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JObject
+            {
+                ["action"] = new JObject { ["type"] = "string", ["enum"] = new JArray("say", "tool") },
+                ["say"] = new JObject { ["type"] = "string", ["description"] = "What Jarvis says out loud, when action is say." },
+                ["tool"] = new JObject { ["type"] = "string", ["enum"] = names },
+                ["args"] = new JObject { ["type"] = "object", ["description"] = "The tool's arguments, when action is tool." },
+            },
+            ["required"] = new JArray("action"),
+        };
     }
 
     // ------------------------------------------------------------------ tools
@@ -853,6 +994,16 @@ public sealed class JarvisController : MonoBehaviour
             yield break;
         }
         SaveView(shot.Jpeg);
+
+        if (ClaudeCode.Selected)
+        {
+            ClaudeCode.Job job = ClaudeCode.Ask(VisionPrompt, question.Length > 0 ? question : "What do you see?", shot.Jpeg);
+            yield return ClaudeCode.Wait(job);
+            string seen = AiClient.StripThinking(job.Text ?? "");
+            done(job.Error != null ? "Looking failed: " + job.Error
+                : seen.Length > 0 ? "The picture of the player's view shows: " + seen : "Claude returned nothing for the picture.");
+            yield break;
+        }
 
         var body = new JObject
         {

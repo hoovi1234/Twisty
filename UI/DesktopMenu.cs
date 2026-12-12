@@ -24,6 +24,7 @@ public sealed class DesktopMenu : MonoBehaviour
     private static readonly string[] ButtonNames = { "None", "X", "A", "L stick", "R stick" };
     private static readonly string[] HudCorners = { "Top left", "Top right", "Bottom left", "Bottom right" };
     private static readonly string[] HudLevels = { "Likely cheaters", "Suspicious too" };
+    private static readonly string[] AiProviders = { "Your API endpoint", "Claude Code" };
 
     private const int WindowId = 0x7457;   // "tW"
     private const int MirrorWindowId = 0x7458;
@@ -40,7 +41,7 @@ public sealed class DesktopMenu : MonoBehaviour
     private string _roomCode = "";
     private string _question = "";
     private string _lobbyQuestion = "";
-    private string _aiUrl = "", _aiKey = "", _aiModel = "", _ffmpeg = "", _folder = "";
+    private string _aiUrl = "", _aiKey = "", _aiModel = "", _claudePath = "", _ffmpeg = "", _folder = "";
     private string _jVoice = "", _jTts = "", _jStt = "", _jUrl = "", _jKey = "", _jAsk = "", _jSay = "";
     private string _sProvider = "", _sKey = "", _sUrl = "", _jSpeech = "", _jNvVoice = "", _jVision = "";
     private bool _fieldsLoaded;
@@ -136,6 +137,7 @@ public sealed class DesktopMenu : MonoBehaviour
         _aiUrl = Settings.AiUrl.Value;
         _aiKey = Settings.AiApiKey.Value;
         _aiModel = Settings.AiModel.Value;
+        _claudePath = Settings.ClaudePath.Value;
         _ffmpeg = Settings.FfmpegPath.Value;
         _folder = Settings.RecordingFolder.Value;
         _jVoice = Settings.JarvisVoice.Value;
@@ -326,27 +328,64 @@ public sealed class DesktopMenu : MonoBehaviour
 
     private void DrawAi()
     {
-        GUILayout.Label("OpenAI-compatible endpoint", _bold);
+        GUILayout.Label("Who answers (Ask AI and Jarvis)", _bold);
+        Settings.AiProvider.Value = GUILayout.Toolbar(Mathf.Clamp(Settings.AiProvider.Value, 0, 1), AiProviders);
+        bool claude = Ai.ClaudeCode.Selected;
+        if (claude)
+        {
+            GUILayout.Label("Uses Claude Code on this PC and its sign-in (your Claude plan), so there's no key to paste. "
+                + "Install it from claude.com/claude-code and run claude once to sign in.", _wrap);
+            GUILayout.Label("Model");
+            string model = Ai.ClaudeCode.Model;
+            int current = Array.IndexOf(Ai.ClaudeCode.Models, model.ToLowerInvariant());
+            int picked = GUILayout.Toolbar(current, Ai.ClaudeCode.ModelLabels);
+            if (picked != current && picked >= 0)
+                Settings.ClaudeModel.Value = Ai.ClaudeCode.Models[picked];
+            if (current < 0)
+                GUILayout.Label("Using \"" + model + "\" from the config file.", _wrap);
+            GUILayout.Label("Path to claude (empty = find it" + (Utilities.Wine.Detected ? "; a Linux path under Proton)" : ")"));
+            _claudePath = GUILayout.TextField(_claudePath, 300);
+            GUILayout.Space(6);
+        }
+
+        GUILayout.Label(claude ? "Endpoint for Jarvis's speech (optional)" : "OpenAI-compatible endpoint", _bold);
+        if (claude)
+            GUILayout.Label("Claude Code can't hear or talk: Jarvis's speech-to-text and voice still use this endpoint, or "
+                + "the Jarvis tab's own speech settings.", _wrap);
         GUILayout.Label("Base URL (e.g. https://api.openai.com/v1, http://localhost:11434/v1)");
         _aiUrl = GUILayout.TextField(_aiUrl, 300);
         GUILayout.Label("API key (stored in plain text in the BepInEx config; empty for local servers)");
         _aiKey = GUILayout.PasswordField(_aiKey, '*', 300);
-        GUILayout.Label("Model");
-        _aiModel = GUILayout.TextField(_aiModel, 120);
+        if (!claude)
+        {
+            GUILayout.Label("Model");
+            _aiModel = GUILayout.TextField(_aiModel, 120);
+        }
 
-        bool dirty = _aiUrl != Settings.AiUrl.Value || _aiKey != Settings.AiApiKey.Value || _aiModel != Settings.AiModel.Value;
+        bool dirty = _aiUrl != Settings.AiUrl.Value || _aiKey != Settings.AiApiKey.Value || _aiModel != Settings.AiModel.Value
+            || _claudePath != Settings.ClaudePath.Value;
+        GUILayout.BeginHorizontal();
         GUI.enabled = dirty;
         if (GUILayout.Button(dirty ? "Save" : "Saved"))
         {
             Settings.AiUrl.Value = _aiUrl.Trim();
             Settings.AiApiKey.Value = _aiKey.Trim();
             Settings.AiModel.Value = _aiModel.Trim();
+            Settings.ClaudePath.Value = _claudePath.Trim();
         }
+        GUI.enabled = !dirty && Ai.AiClient.Get(Ai.AiClient.TestKey)?.State != Ai.AiClient.State.Asking;
+        if (GUILayout.Button("Test", GUILayout.Width(70)))
+            Ai.AiClient.Test();
         GUI.enabled = true;
+        GUILayout.EndHorizontal();
+        Ai.AiClient.Answer? test = Ai.AiClient.Get(Ai.AiClient.TestKey);
+        if (test != null)
+            GUILayout.Label(test.State == Ai.AiClient.State.Asking ? "Testing... (" + (int)(Time.unscaledTime - test.AskedAt) + " s)"
+                : (test.State == Ai.AiClient.State.Done ? "Answered: " : "") + test.Text, _wrap);
 
         GUILayout.Space(10);
         GUILayout.Label("Ask about the whole lobby", _bold);
-        GUILayout.Label("Sends every player's name, numbers and flags (no user IDs or room code) to the endpoint above.", _wrap);
+        GUILayout.Label("Sends every player's name, numbers and flags (no user IDs or room code) to the AI picked above.", _wrap);
         GUILayout.BeginHorizontal();
         _lobbyQuestion = GUILayout.TextField(_lobbyQuestion, 300);
         if (GUILayout.Button("Ask", GUILayout.Width(70)))
@@ -376,7 +415,8 @@ public sealed class DesktopMenu : MonoBehaviour
         Jarvis.JarvisController? jarvis = Jarvis.JarvisController.Instance;
         Settings.JarvisEnabled.Value = GUILayout.Toggle(Settings.JarvisEnabled.Value, " Jarvis voice assistant");
         GUILayout.Label("Hold the button and speak, or tap it to start and tap again to stop. It answers in a voice only you "
-            + "hear. Uses the AI tab's endpoint and model.", _wrap);
+            + "hear. Answers come from the AI tab's choice (your endpoint or Claude Code); hearing and speaking use the "
+            + "speech settings below.", _wrap);
 
         GUILayout.Label("Controller button");
         Settings.JarvisButton.Value = GUILayout.Toolbar(Settings.JarvisButton.Value, ButtonNames);
@@ -436,13 +476,20 @@ public sealed class DesktopMenu : MonoBehaviour
             " Change my colour and name, and put on or take off cosmetics I own");
         Settings.JarvisVision.Value = GUILayout.Toggle(Settings.JarvisVision.Value,
             " See what I see (sends a picture of my view to the AI when a question needs it)");
-        GUILayout.BeginHorizontal();
-        GUILayout.Label("Vision model", GUILayout.Width(90));
-        _jVision = GUILayout.TextField(_jVision, 120);
-        if (_jVision != Settings.JarvisVisionModel.Value && GUILayout.Button("Save", GUILayout.Width(70)))
-            Settings.JarvisVisionModel.Value = _jVision.Trim();
-        GUILayout.EndHorizontal();
-        GUILayout.Label("Empty = " + Jarvis.JarvisController.VisionModel, _wrap);
+        if (ClaudeCode.Selected)
+        {
+            GUILayout.Label("With Claude Code, the same Claude model looks at the picture.", _wrap);
+        }
+        else
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Vision model", GUILayout.Width(90));
+            _jVision = GUILayout.TextField(_jVision, 120);
+            if (_jVision != Settings.JarvisVisionModel.Value && GUILayout.Button("Save", GUILayout.Width(70)))
+                Settings.JarvisVisionModel.Value = _jVision.Trim();
+            GUILayout.EndHorizontal();
+            GUILayout.Label("Empty = " + Jarvis.JarvisController.VisionModel, _wrap);
+        }
         Settings.JarvisWebSearch.Value = GUILayout.Toggle(Settings.JarvisWebSearch.Value, " Search the web");
         GUILayout.Label("Search: provider (auto, tavily, brave, searxng, wikipedia), API key, SearXNG URL. Now using: "
             + Jarvis.WebSearch.Provider, _wrap);

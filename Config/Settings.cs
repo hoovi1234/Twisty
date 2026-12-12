@@ -59,6 +59,9 @@ public static class Settings
     public static ConfigEntry<string> AiUrl = null!;
     public static ConfigEntry<string> AiApiKey = null!;
     public static ConfigEntry<string> AiModel = null!;
+    public static ConfigEntry<int> AiProvider = null!;
+    public static ConfigEntry<string> ClaudeModel = null!;
+    public static ConfigEntry<string> ClaudePath = null!;
 
     // Recording
     public static ConfigEntry<bool> JarvisEnabled = null!;
@@ -194,6 +197,16 @@ public static class Settings
             "API key, sent as a Bearer token. Stored in plain text in this file. Leave empty for local servers that need none.");
         AiModel = cfg.Bind(AiSection, "Model", "gpt-4o-mini",
             "Model name sent with each request.");
+        AiProvider = cfg.Bind(AiSection, "Provider", 0,
+            new ConfigDescription("Who answers Ask AI and Jarvis: 0 = the OpenAI-compatible endpoint (Url, ApiKey, Model), "
+                + "1 = Claude Code installed on this PC, with its own sign-in (no key here). Jarvis's speech still uses the "
+                + "endpoint or the Jarvis speech settings.",
+                new AcceptableValueRange<int>(0, 1)));
+        ClaudeModel = cfg.Bind(AiSection, "ClaudeModel", "haiku",
+            "Model for Claude Code: haiku (fastest) or sonnet (smarter). Any model name Claude Code accepts works.");
+        ClaudePath = cfg.Bind(AiSection, "ClaudePath", "",
+            "Path to the claude program. Empty = find it (~/.local/bin/claude on Linux, claude.exe on Windows). "
+            + "Under Proton this is a Linux path.");
 
         JarvisEnabled = cfg.Bind(JarvisSection, "Enabled", true,
             "Voice assistant: hold (or tap) the Jarvis button, speak, and hear a spoken answer. Uses the AI endpoint.");

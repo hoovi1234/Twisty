@@ -17,6 +17,8 @@ namespace Twisty.Ai;
 /// be cheating, giving it the telemetry Twisty has: speed and reach (now and 10 s peak), FPS, ping, platform,
 /// account age, flags with reasons. One answer is kept per player (and one for the whole lobby); the UI polls
 /// <see cref="Stamp"/>. Requests run as coroutines on the plugin object, on the main thread.
+/// <para>With the Claude Code choice (<see cref="ClaudeCode"/>) the same question goes through the player's Claude Code
+/// instead of the endpoint.</para>
 /// <para>Sent data: player display names, the numbers above and flag reasons. Not sent: user IDs, room code.</para>
 /// </summary>
 internal static class AiClient
@@ -43,7 +45,12 @@ internal static class AiClient
     /// <summary>Bumped whenever any answer changes state.</summary>
     internal static int Stamp { get; private set; }
 
-    internal static bool Configured => Settings.AiUrl != null && !string.IsNullOrWhiteSpace(Settings.AiUrl.Value);
+    internal static bool Configured => ClaudeCode.Selected || (Settings.AiUrl != null && !string.IsNullOrWhiteSpace(Settings.AiUrl.Value));
+
+    /// <summary>Key for the AI tab's connection test.</summary>
+    internal const string TestKey = "<test>";
+
+    private const string TestPrompt = "You check that an AI connection works. Reply with exactly: It works.";
 
     internal static string KeyFor(PlayerInfo info) =>
         !string.IsNullOrEmpty(info.UserId) ? info.UserId : "actor:" + info.ActorNumber.ToString(CultureInfo.InvariantCulture);
@@ -137,7 +144,10 @@ internal static class AiClient
 
     private static string Num(float v) => v < 0f ? "unknown" : v.ToString("0.0", CultureInfo.InvariantCulture);
 
-    private static void Start(string key, string question, string userMessage)
+    /// <summary>Asks a tiny question through whichever AI the AI tab picked, to show that it answers.</summary>
+    internal static void Test() => Start(TestKey, "", "Does this connection work?", TestPrompt);
+
+    private static void Start(string key, string question, string userMessage, string system = SystemPrompt)
     {
         if (!s_answers.TryGetValue(key, out Answer answer))
         {
@@ -151,14 +161,14 @@ internal static class AiClient
         answer.AskedAt = Time.unscaledTime;
         if (!Configured)
         {
-            Finish(answer, State.Failed, "AI is not set up. Open the desktop window (F2), AI tab, and enter a URL.");
+            Finish(answer, State.Failed, "AI is not set up. Open the desktop window (F2), AI tab: pick Claude Code, or enter an endpoint URL.");
             return;
         }
 
         answer.State = State.Asking;
         answer.Text = "";
         Stamp++;
-        Plugin.Instance.StartCoroutine(Send(answer, userMessage));
+        Plugin.Instance.StartCoroutine(ClaudeCode.Selected ? AskClaude(answer, system, userMessage) : Send(answer, system, userMessage));
     }
 
     private static string Endpoint() => ChatEndpoint();
@@ -173,7 +183,20 @@ internal static class AiClient
         return url.EndsWith(chat, StringComparison.OrdinalIgnoreCase) ? url.Substring(0, url.Length - chat.Length) : url;
     }
 
-    private static IEnumerator Send(Answer answer, string userMessage)
+    private static IEnumerator AskClaude(Answer answer, string system, string userMessage)
+    {
+        ClaudeCode.Job job = ClaudeCode.Ask(system, userMessage);
+        yield return ClaudeCode.Wait(job);
+        string text = StripThinking(job.Text ?? "");
+        if (job.Error != null)
+            Finish(answer, State.Failed, job.Error);
+        else if (text.Length == 0)
+            Finish(answer, State.Failed, "The AI returned an empty answer.");
+        else
+            Finish(answer, State.Done, text);
+    }
+
+    private static IEnumerator Send(Answer answer, string system, string userMessage)
     {
         var body = new JObject
         {
@@ -182,7 +205,7 @@ internal static class AiClient
             ["temperature"] = 0.2,
             ["messages"] = new JArray
             {
-                new JObject { ["role"] = "system", ["content"] = SystemPrompt },
+                new JObject { ["role"] = "system", ["content"] = system },
                 new JObject { ["role"] = "user", ["content"] = userMessage },
             },
         };
