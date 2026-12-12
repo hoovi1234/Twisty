@@ -10,9 +10,11 @@ namespace Twisty.UI;
 
 /// <summary>
 /// Player-selection laser. Lives on the hand that is NOT holding the tablet (right hand when the tablet is
-/// closed). Targeting is pure math (ray vs. head/body spheres of every tracked remote rig, with a small angular
-/// forgiveness cone and hover stickiness), occluded by world geometry via a single masked raycast.
-/// The beam is a camera-facing ribbon rebuilt in place every frame from cached arrays (no allocations).
+/// closed). On by default, but only shown while that hand's trigger is held: the beam locks onto the player nearest
+/// to where you aim (within <see cref="LockDeg"/>, in line of sight, with stickiness so it doesn't flick between two),
+/// and letting go of the trigger opens the locked player's Inspect page. Targeting is pure math (ray vs. head/body
+/// spheres of every tracked remote rig). The beam is a camera-facing ribbon rebuilt in place every frame from cached
+/// arrays (no allocations).
 /// </summary>
 public sealed class LaserPointer : MonoBehaviour
 {
@@ -24,7 +26,7 @@ public sealed class LaserPointer : MonoBehaviour
     /// <summary>Remote player currently under the laser, or null.</summary>
     public PlayerInfo? Hovered { get; private set; }
 
-    /// <summary>Laser on/off. Toggled by the tablet's LASER button.</summary>
+    /// <summary>Laser on/off (on by default). Toggled by the tablet's LASER button.</summary>
     public bool Enabled
     {
         get => _enabled;
@@ -33,6 +35,7 @@ public sealed class LaserPointer : MonoBehaviour
             if (_enabled == value)
                 return;
             _enabled = value;
+            _aiming = false;
             if (!value)
                 SetHovered(null, tick: false);
             if (_root != null)
@@ -52,8 +55,8 @@ public sealed class LaserPointer : MonoBehaviour
     private const float MaxLength = 60f;
     private const float HeadRadius = 0.28f;
     private const float BodyRadius = 0.38f;
-    private const float ForgivenessDeg = 2.5f;     // accept nearest rig within this cone if no direct hit
-    private const float StickyDeg = 3.5f;          // currently hovered rig keeps hover within this cone
+    private const float LockDeg = 14f;             // lock onto the nearest rig within this cone of the aim
+    private const float StickyDeg = 20f;           // the locked rig stays locked within this cone
     private const float BeamWidth = 0.004f;        // metres at player scale 1
     private const float BeamWidthHover = 0.0065f;
     private const float MinAngularWidth = 0.0012f; // radians: beam never gets thinner than this on screen
@@ -65,7 +68,8 @@ public sealed class LaserPointer : MonoBehaviour
     private static readonly float[] Stations = { 0f, 0.025f, 0.08f, 0.25f, 0.7f, 1.5f, 3f, 6f, 12f, 24f, 42f, MaxLength };
 
     // ---- state --------------------------------------------------------------------------------------------
-    private bool _enabled;
+    private bool _enabled = true;
+    private bool _aiming;   // trigger pressed on the laser hand and not yet released
     private bool _laserLeft;
     private bool _visualsBuilt;
     private bool _visualsFailed;
@@ -179,6 +183,7 @@ public sealed class LaserPointer : MonoBehaviour
         if (laserLeft != _laserLeft)
         {
             _laserLeft = laserLeft;
+            _aiming = false;
             SetHovered(null, tick: false);
         }
 
@@ -206,18 +211,32 @@ public sealed class LaserPointer : MonoBehaviour
         }
 
         if (_suspended)
+            _aiming = false;
+
+        // Only while the trigger is held: a press starts aiming (a trigger already held for something else
+        // doesn't), and letting go selects whoever is locked.
+        if (!_aiming)
         {
-            SetHovered(null, tick: false);
-            if (_root != null && _root.activeSelf)
-                _root.SetActive(false);
+            if (_suspended || !HandInput.TriggerDown(laserLeft))
+            {
+                Hide();
+                return;
+            }
+            _aiming = true;
+        }
+        else if (!(laserLeft ? HandInput.LeftTrigger : HandInput.RightTrigger))
+        {
+            _aiming = false;
+            PlayerInfo? locked = Hovered;
+            Hide();
+            if (locked != null)
+                Select(locked, laserLeft);
             return;
         }
 
         if (!TryGetRay(laserLeft, out Vector3 origin, out Vector3 dir))
         {
-            SetHovered(null, tick: false);
-            if (_root != null)
-                _root.SetActive(false);
+            Hide();
             return;
         }
 
@@ -233,17 +252,27 @@ public sealed class LaserPointer : MonoBehaviour
             hitWall = true;
         }
 
-        PlayerInfo? target = FindTarget(origin, dir, wallDist, mask, out float targetDist);
+        PlayerInfo? target = FindTarget(origin, dir, wallDist, mask, out Vector3 targetPoint);
         SetHovered(target, tick: true);
 
-        // Trigger on the laser hand selects the hovered player; empty space does nothing.
-        if (target != null && HandInput.TriggerDown(laserLeft))
-            Select(target, laserLeft);
-
+        // Locked: the beam bends from the hand straight to the player.
         bool hovering = target != null;
-        float length = hovering ? targetDist : wallDist;
+        float length = wallDist;
+        if (hovering)
+        {
+            Vector3 to = targetPoint - origin;
+            length = Mathf.Max(to.magnitude, 0.05f);
+            dir = to / length;
+        }
         bool showDot = hovering || hitWall;
         UpdateVisuals(origin, dir, length, showDot, hovering, scale);
+    }
+
+    private void Hide()
+    {
+        SetHovered(null, tick: false);
+        if (_root != null && _root.activeSelf)
+            _root.SetActive(false);
     }
 
     private void Select(PlayerInfo target, bool laserLeft)
@@ -252,6 +281,7 @@ public sealed class LaserPointer : MonoBehaviour
         if (tracker == null)
             return;
         tracker.Selected = target;
+        InspectPage.LeaveMeTab();
         TabletController.Instance?.ShowPage(TabletController.Page.Inspect);
         HandInput.Haptic(laserLeft, 0.4f, 0.06f);
     }
@@ -356,9 +386,13 @@ public sealed class LaserPointer : MonoBehaviour
 
     // ---- targeting ----------------------------------------------------------------------------------------
 
-    private PlayerInfo? FindTarget(Vector3 origin, Vector3 dir, float wallDist, int mask, out float targetDist)
+    /// <summary>
+    /// The player to lock onto: one the ray passes through, else the one nearest the aim within the lock cone (the
+    /// locked one keeps priority), in line of sight. <paramref name="point"/> is where the beam should end on them.
+    /// </summary>
+    private PlayerInfo? FindTarget(Vector3 origin, Vector3 dir, float wallDist, int mask, out Vector3 point)
     {
-        targetDist = 0f;
+        point = default;
         PlayerTracker? tracker = PlayerTracker.Instance;
         if (tracker == null)
             return null;
@@ -370,10 +404,8 @@ public sealed class LaserPointer : MonoBehaviour
         float directT = float.MaxValue;
 
         PlayerInfo? soft = null;
-        float softAngle = float.MaxValue;
-        float softT = 0f;
-        Vector3 softCenter = default;
-        float softRadius = 0f;
+        float softRank = float.MaxValue;
+        Vector3 softPoint = default;
 
         for (int i = 0; i < players.Count; i++)
         {
@@ -387,7 +419,8 @@ public sealed class LaserPointer : MonoBehaviour
             float sf = rig.scaleFactor;
             if (!(sf > 0.01f))
                 sf = 1f;
-            float tolerance = ReferenceEquals(info, Hovered) ? StickyDeg : ForgivenessDeg;
+            bool sticky = ReferenceEquals(info, Hovered);
+            float tolerance = sticky ? StickyDeg : LockDeg;
 
             for (int part = 0; part < 2; part++)
             {
@@ -417,6 +450,7 @@ public sealed class LaserPointer : MonoBehaviour
                     {
                         directT = 0f;
                         direct = info;
+                        point = origin + dir * 0.05f;
                     }
                     continue;
                 }
@@ -429,19 +463,18 @@ public sealed class LaserPointer : MonoBehaviour
                 float rSq = radius * radius;
                 if (perpSq <= rSq)
                 {
-                    float entry = t - Mathf.Sqrt(rSq - perpSq);
-                    if (entry < 0f)
-                        entry = 0f;
+                    float entry = Mathf.Max(t - Mathf.Sqrt(rSq - perpSq), 0f);
                     if (entry <= wallDist && entry < directT)
                     {
                         directT = entry;
                         direct = info;
+                        point = origin + dir * Mathf.Max(entry, 0.05f);
                     }
                     continue;
                 }
 
-                if (direct != null || t > wallDist + radius)
-                    continue; // a direct hit always wins; anything beyond the wall is occluded
+                if (direct != null)
+                    continue; // a direct hit always wins
 
                 // Angle between the ray and the nearest point of the sphere (beyond its angular radius).
                 float dist = Mathf.Sqrt(distSq);
@@ -450,38 +483,25 @@ public sealed class LaserPointer : MonoBehaviour
                 if (angleDeg > tolerance)
                     continue;
 
-                // Prefer the sticky (already hovered) target, then the smallest angle.
-                float rank = ReferenceEquals(info, Hovered) ? angleDeg - 10f : angleDeg;
-                if (rank < softAngle)
-                {
-                    softAngle = rank;
-                    soft = info;
-                    softT = t;
-                    softCenter = center;
-                    softRadius = radius;
-                }
+                // Prefer the locked target, then the smallest angle. Only a candidate that would win pays for the
+                // line-of-sight check, so a player behind a wall never steals the lock.
+                float rank = sticky ? angleDeg - 30f : angleDeg;
+                if (rank >= softRank)
+                    continue;
+                float clear = dist - radius;
+                if (clear > 0.01f && Physics.Raycast(origin, oc / dist, clear, mask, QueryTriggerInteraction.Ignore))
+                    continue;
+                softRank = rank;
+                soft = info;
+                softPoint = center - oc * (radius * 0.6f / dist);   // on the near side of the sphere
             }
         }
 
         if (direct != null)
-        {
-            targetDist = Mathf.Max(directT, 0.05f);
             return direct;
-        }
-
         if (soft != null)
-        {
-            // The soft target sits off the beam axis: verify a clear line of sight to it.
-            Vector3 toC = softCenter - origin;
-            float d = toC.magnitude;
-            float clear = d - softRadius;
-            if (clear > 0.01f && Physics.Raycast(origin, toC / d, clear, mask, QueryTriggerInteraction.Ignore))
-                return null;
-            targetDist = Mathf.Clamp(softT, 0.05f, wallDist);
-            return soft;
-        }
-
-        return null;
+            point = softPoint;
+        return soft;
     }
 
     private static bool TryHeadPosition(VRRig rig, out Vector3 pos)

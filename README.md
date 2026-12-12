@@ -25,9 +25,12 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - their reported FPS (red at 60 or below, which is bannable; amber from 61 to 71; green at 72 or above. Both thresholds are configurable);
   - a suspicion badge with the number of active flags.
 - **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, mod-menu network events (Pixelyth, Seralyth and their relatives), rig-deleting exploits, cheat-menu markers and spoofed mod lists, the game's own anti-cheat reports, and more (see below).
-- **Hand tablet** with five pages (its header shows the running version, for example `PLAYER CHECK · V1.6.8`):
+- **Hand tablet** with five pages (its header shows the running version, for example `PLAYER CHECK · V1.7.0`):
   - **Players**: everyone in the room at a glance.
-  - **Inspect**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below), and **ASK AI** for a verdict from your AI endpoint (see [AI](#ai)).
+  - **Inspect**, in three tabs (picking a player with the laser or on PLAYERS switches from ME to PLAYER):
+    - **PLAYER**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below), and **ASK AI** for a verdict from your AI (see [AI](#ai)).
+    - **LIVE**: the player's in-game speed and hand reach, now and the 10-second peak (scaled to normal player size), and the buttons they're holding: grip, trigger and thumb on each hand. These come from their finger poses, which the game syncs, so a thumb resting on a button or the stick also counts.
+    - **ME**: your own FPS (now and 10-second minimum), ping, speed (now and 10-second peak), and every button you're holding (X, Y, A, B, grips, triggers and stick clicks).
   - **World**: time of day and weather, **HOP** to another public room or **DISCONNECT**, and media controls (see [Media controls](#media-controls)).
   - **Settings**, including **JARVIS** and **JARVIS IN MIC** toggles, the record button binding and a **REC** toggle.
   - **Theme**: accent colour (12 presets plus a fine hue stepper in 15° steps) and text weight (normal / bold / heavy). Changes apply instantly and are saved.
@@ -41,7 +44,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - **Record**: start or stop recording, choose the outputs, set the ffmpeg path and folder, and bind a controller button. Also the hand camera's settings and its photo folder.
 - **Tablet mirror** (press **F3**, or **Tablet mirror** in the desktop window): the real hand tablet, rendered on your monitor, and clickable with the mouse. Every page and button works the same as in VR. It also works while the tablet is closed in VR: the tablet then waits out of sight, far above the map, where only the mirror camera sees it.
 - **Recording**: an evidence log and/or a video, started and stopped together (see [Recording](#recording)).
-- **Selection laser**: point at a player and pull the trigger to inspect them.
+- **Selection laser** (on by default): hold the trigger and the laser appears and locks onto the player nearest to where you aim; let go to inspect them.
 - **Time & weather override**: pick any time-of-day slot and clear skies or rain. Only your own view changes, and turning the override off returns to normal server time.
 - **Lobby hop**: leaves the room and joins a random public room for the map you are in (or the map selected on the game's computer), the same as walking into the map's join trigger. It can land in the same room when that is the only match.
 - **Media controls**: previous, play/pause and next for the music or video playing on your computer (see [Media controls](#media-controls)).
@@ -57,8 +60,8 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 | **Y** (left controller) | Open the tablet on the left hand. Press again to close it. If the tablet is on the right hand, Y moves it to the left. |
 | **B** (right controller) | Same as Y, for the right hand. |
 | Fingertip of the other hand | Tap tablet buttons. You feel a short vibration when a press registers. |
-| **LASER** button in the tablet header | Turns the selection laser on or off. The laser comes from the hand that isn't holding the tablet. |
-| **Trigger** on the laser hand | Selects the player the laser is pointing at and opens their Inspect page. |
+| **LASER** button in the tablet header | Turns the selection laser on or off (on by default). The laser comes from the hand that isn't holding the tablet. |
+| **Trigger** on the laser hand | Hold it to show the laser, which locks onto the player nearest to where you aim (within about 14°, and not through walls). Let go to open that player's Inspect page; let go with nobody locked to cancel. |
 | **Left stick click** (hold or tap) | Talk to Jarvis. Hold it while you speak, or tap it to start and tap again to stop. Change the button in the desktop window's Jarvis tab. |
 | Hold **X** or **A** (about a second) | Puts the camera in front of you; hold again to put it away, or to bring it back if it is far away. |
 | **Grip** on a camera handle | Picks up the camera; let go and it stays there. |
@@ -69,7 +72,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 
 ## Report and mute
 
-Open a player on the Inspect page (tap them on PLAYERS, or laser + trigger).
+Open a player on the Inspect page (tap them on PLAYERS, or hold the trigger, aim at them and let go).
 
 - **MUTE** mutes their voice for you, and **MUTED** unmutes them. The game remembers this across sessions, the same as a scoreboard mute, and any stump scoreboard shows the same state.
 - **REPORT** opens a menu with **CHEATING**, **TOXICITY** and **HATE SPEECH**. Each one sends the game's own report once per player per room, and then reads **SENT**. Reports made on a stump scoreboard count too, so the same category is never sent twice.

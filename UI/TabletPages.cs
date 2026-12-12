@@ -271,6 +271,7 @@ internal sealed class PlayersPage : TabletPage
         if (info == null || tracker == null)
             return;
         tracker.Selected = info;
+        InspectPage.LeaveMeTab();
         Owner.ShowPage(TabletController.Page.Inspect);
     }
 
@@ -405,8 +406,10 @@ internal sealed class PlayersPage : TabletPage
 // =============================================================================================================
 
 /// <summary>
-/// Details of <see cref="PlayerTracker.Selected"/>: identity, platform, account creation date, frame stats and
-/// active flags, plus MUTE and REPORT (through the game's own scoreboard code, see <see cref="Moderation"/>).
+/// Details of <see cref="PlayerTracker.Selected"/>, in three tabs. PLAYER: identity, platform, account creation date,
+/// frame stats and active flags, plus MUTE and REPORT (through the game's own scoreboard code, see
+/// <see cref="Moderation"/>). LIVE: the player's speed and reach now and over 10 s, and which buttons they hold (read
+/// from the finger poses the game syncs). ME: your own FPS, ping, speed and buttons. Everything is read locally.
 /// </summary>
 internal sealed class InspectPage : TabletPage
 {
@@ -424,6 +427,61 @@ internal sealed class InspectPage : TabletPage
 
     private readonly GameObject _filled;
     private readonly GameObject _emptyGroup;
+
+    // ---- tabs: 0 PLAYER, 1 LIVE, 2 ME ----
+    private const int TabPlayer = 0;
+    private const int TabLive = 1;
+    private const int TabMe = 2;
+    private static readonly string[] TabLabels = { "PLAYER", "LIVE", "ME" };
+    private readonly GlassButton[] _tabButtons = new GlassButton[3];
+    private readonly GameObject _overview;
+    private int _tab;
+    private int _tabShown = -1;
+    private PlayerInfo? _lastSelected;
+    private static bool s_leaveMe;
+
+    // LIVE: speed and reach (shown in tenths; -1 = unknown) and the buttons a remote player holds.
+    private const float HeldThreshold = 0.5f;   // finger flex (0 open .. 1 closed) that counts as held
+    private const float LiveLabelW = 0.036f;
+    private static readonly string[] RemoteButtonLabels = { "GRIP", "TRIGGER", "THUMB", "GRIP", "TRIGGER", "THUMB" };
+    private readonly GameObject _live;
+    private readonly TextMeshPro _liveSpeed;
+    private readonly TextMeshPro _liveSpeedPeak;
+    private readonly TextMeshPro _liveReach;
+    private readonly TextMeshPro _liveReachPeak;
+    private readonly GameObject[] _liveChips = new GameObject[6];      // left GRIP, TRIGGER, THUMB, then right
+    private readonly TextMeshPro[] _liveChipText = new TextMeshPro[6];
+    private int _liveSpeedShown = int.MinValue;
+    private int _liveSpeedPeakShown = int.MinValue;
+    private int _liveReachShown = int.MinValue;
+    private int _liveReachPeakShown = int.MinValue;
+    private int _liveHeldShown = -1;
+
+    // ME: your own stats.
+    private static readonly string[] LocalButtonLabels = { "X", "Y", "GRIP", "TRIGGER", "STICK", "A", "B", "GRIP", "TRIGGER", "STICK" };
+    private readonly GameObject _me;
+    private readonly Renderer? _meSwatch;
+    private readonly TextMeshPro _meName;
+    private readonly TextMeshPro _meFps;
+    private readonly TextMeshPro _meFpsMin;
+    private readonly TextMeshPro _mePing;
+    private readonly TextMeshPro _meSpeed;
+    private readonly TextMeshPro _meSpeedPeak;
+    private readonly GameObject[] _meChips = new GameObject[10];       // left X, Y, GRIP, TRIGGER, STICK, then right A, B, ...
+    private readonly TextMeshPro[] _meChipText = new TextMeshPro[10];
+    private readonly PeakWindow _meSpeedPeakWindow = new();
+    private readonly PeakWindow _meFpsLowWindow = new();               // holds FpsCeiling - fps: its peak is the lowest FPS
+    private const int FpsCeiling = 1000;
+    private int _meFrame = -1;
+    private float _meTime;
+    private string? _meNameShown;
+    private Color _meColorShown = new(-1f, -1f, -1f, -1f);
+    private int _meFpsShown = int.MinValue;
+    private int _meFpsMinShown = int.MinValue;
+    private int _mePingShown = int.MinValue;
+    private int _meSpeedShown = int.MinValue;
+    private int _meSpeedPeakShown = int.MinValue;
+    private int _meHeldShown = -1;
 
     private static readonly ReportReason[] ReportOrder = { ReportReason.Cheating, ReportReason.Toxicity, ReportReason.HateSpeech };
     private static readonly string[] ReportLabels = { "CHEATING", "TOXICITY", "HATE SPEECH" };
@@ -453,6 +511,7 @@ internal sealed class InspectPage : TabletPage
     private readonly TextMeshPro[] _lineName = new TextMeshPro[FlagLines];
     private readonly TextMeshPro[] _lineReason = new TextMeshPro[FlagLines];
     private readonly GameObject _flagsGroup;
+    private readonly GameObject _sourceRow;   // hidden while a menu covers it
 
     private readonly GlassButton _details;
     private readonly GameObject _detailMenu;
@@ -488,7 +547,7 @@ internal sealed class InspectPage : TabletPage
 
     private PlayerInfo? _bound;
     private int _version = int.MinValue;
-    private int _mode = -1; // 0 empty, 1 filled
+    private int _mode = -1; // 0 empty, 1 filled, 2 ME
     private bool _laserShown;
 
     private bool _reportOpen;
@@ -505,20 +564,32 @@ internal sealed class InspectPage : TabletPage
         const float R = TabletLayout.Right;
         const float G = TabletLayout.Gap;
 
+        // ---- tab row (PLAYER / LIVE / ME), always shown ----
+        const float tabH = 0.012f;
+        float tabY = TabletLayout.ContentTop - tabH * 0.5f;
+        float tabW = (TabletLayout.InnerWidth - G * 2f) / 3f;
+        for (int i = 0; i < _tabButtons.Length; i++)
+        {
+            int tab = i;
+            _tabButtons[i] = TabletLayout.Button(RootT, "Tab" + TabLabels[i], TabLabels[i], L + tabW * 0.5f + i * (tabW + G),
+                tabY, tabW, tabH, () => SetTab(tab), 0.5f);
+        }
+        float top = TabletLayout.ContentTop - tabH - G;
+
         // ---- filled state ----
         _filled = new GameObject("Filled");
         Transform f = _filled.transform;
         f.SetParent(RootT, false);
 
-        // Name row.
-        const float nameH = 0.020f;
-        float nameY = TabletLayout.ContentTop - nameH * 0.5f;
+        // Name row (shared by PLAYER and LIVE).
+        const float nameH = 0.016f;
+        float nameY = top - nameH * 0.5f;
         var swatch = UIKit.Dot(f, "Swatch", new Vector3(L + 0.007f, nameY, TabletLayout.ZContent), 0.012f, Color.white);
         _swatch = TabletLayout.DotRenderer(swatch);
 
         // MUTE / REPORT / CLEAR (the header already has the LASER toggle).
         const float btnW = 0.040f;
-        const float btnH = 0.018f;
+        const float btnH = 0.015f;
         float clearX = R - btnW * 0.5f;
         float reportX = clearX - btnW - G;
         float muteX = reportX - btnW - G;
@@ -534,43 +605,51 @@ internal sealed class InspectPage : TabletPage
         _name = TabletLayout.Text(f, "Name", nameLeft, nameY, masterRight - masterW - 0.004f - nameLeft, nameH, 0.95f,
             TextAlignmentOptions.Left, GlassTheme.Text);
 
+        // ---- PLAYER tab: everything below the name row ----
+        _overview = new GameObject("Overview");
+        Transform o = _overview.transform;
+        o.SetParent(f, false);
+
         // Stat cells.
-        const float cellH = 0.026f;
+        const float cellH = 0.024f;
         float cellY = nameY - nameH * 0.5f - G - cellH * 0.5f;
         const float platW = 0.090f;
         float statW = (TabletLayout.InnerWidth - platW - G * 4f) / 4f;
         float x = L;
-        _platform = StatCell(f, "Platform", "PLATFORM", x, cellY, platW, cellH);
+        _platform = StatCell(o, "Platform", "PLATFORM", x, cellY, platW, cellH);
         x += platW + G;
-        _fpsNow = StatCell(f, "FpsNow", "FPS NOW", x, cellY, statW, cellH);
+        _fpsNow = StatCell(o, "FpsNow", "FPS NOW", x, cellY, statW, cellH);
         x += statW + G;
-        _fpsAvg = StatCell(f, "FpsAvg", "FPS AVG", x, cellY, statW, cellH);
+        _fpsAvg = StatCell(o, "FpsAvg", "FPS AVG", x, cellY, statW, cellH);
         x += statW + G;
-        _fpsMin = StatCell(f, "FpsMin", "MIN 10S", x, cellY, statW, cellH);
+        _fpsMin = StatCell(o, "FpsMin", "MIN 10S", x, cellY, statW, cellH);
         x += statW + G;
-        _ping = StatCell(f, "Ping", "PING MS", x, cellY, statW, cellH);
+        _ping = StatCell(o, "Ping", "PING MS", x, cellY, statW, cellH);
 
         // Platform source (left) and account creation date (right).
-        float sourceY = cellY - cellH * 0.5f - 0.007f;
+        float sourceY = cellY - cellH * 0.5f - 0.006f;
         const float captionW = 0.05f;
         const float joinedBlockW = 0.105f;
         const float joinedCaptionW = 0.03f;
         float joinedLeft = R - joinedBlockW;
         float sourceLeft = L + captionW + 0.002f;
-        TabletLayout.Text(f, "SourceCaption", L, sourceY, captionW, 0.008f, 0.5f, TextAlignmentOptions.Left,
+        _sourceRow = new GameObject("SourceRow");
+        Transform sr = _sourceRow.transform;
+        sr.SetParent(o, false);
+        TabletLayout.Text(sr, "SourceCaption", L, sourceY, captionW, 0.008f, 0.5f, TextAlignmentOptions.Left,
             GlassTheme.TextDim, "DETECTED VIA");
-        _source = TabletLayout.Text(f, "Source", sourceLeft, sourceY, joinedLeft - 0.004f - sourceLeft,
+        _source = TabletLayout.Text(sr, "Source", sourceLeft, sourceY, joinedLeft - 0.004f - sourceLeft,
             0.008f, 0.5f, TextAlignmentOptions.Left, GlassTheme.Text);
-        TabletLayout.Text(f, "JoinedCaption", joinedLeft, sourceY, joinedCaptionW, 0.008f, 0.5f, TextAlignmentOptions.Left,
+        TabletLayout.Text(sr, "JoinedCaption", joinedLeft, sourceY, joinedCaptionW, 0.008f, 0.5f, TextAlignmentOptions.Left,
             GlassTheme.TextDim, "JOINED");
-        _joined = TabletLayout.Text(f, "Joined", joinedLeft + joinedCaptionW, sourceY, joinedBlockW - joinedCaptionW,
+        _joined = TabletLayout.Text(sr, "Joined", joinedLeft + joinedCaptionW, sourceY, joinedBlockW - joinedCaptionW,
             0.008f, 0.5f, TextAlignmentOptions.Right, GlassTheme.TextDim);
 
         // Severity summary + flag lines, hidden while the report menu covers them.
         _flagsGroup = new GameObject("Flags");
-        _flagsGroup.transform.SetParent(f, false);
+        _flagsGroup.transform.SetParent(o, false);
         Transform fg = _flagsGroup.transform;
-        float sevY = sourceY - 0.012f;
+        float sevY = sourceY - 0.011f;
         _severity = TabletLayout.Text(fg, "Severity", L, sevY, 0.09f, 0.010f, 0.58f, TextAlignmentOptions.Left, GlassTheme.Good);
         _score = TabletLayout.Text(fg, "Score", L + 0.092f, sevY, 0.06f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim);
         _flagCount = TabletLayout.Text(fg, "FlagCount", R - 0.046f, sevY, 0.046f, 0.010f, 0.5f, TextAlignmentOptions.Right, GlassTheme.TextDim);
@@ -585,7 +664,7 @@ internal sealed class InspectPage : TabletPage
         _askAi = TabletLayout.Button(fg, "AskAi", "ASK AI", askLeft + askW * 0.5f, sevY, askW, 0.012f, OpenAi, 0.5f);
 
         // Flag lines.
-        float lineTop = sevY - 0.010f;
+        float lineTop = sevY - 0.009f;
         float pitch = (lineTop - TabletLayout.ContentBottom - 0.002f) / FlagLines;
         const float lineNameW = 0.066f;
         for (int i = 0; i < FlagLines; i++)
@@ -597,17 +676,17 @@ internal sealed class InspectPage : TabletPage
             Transform lt = go.transform;
             var dot = UIKit.Dot(lt, "Dot", new Vector3(L + 0.0035f, ly, TabletLayout.ZContent), 0.005f, GlassTheme.Warn);
             _lineDot[i] = TabletLayout.DotRenderer(dot);
-            _lineName[i] = TabletLayout.Text(lt, "Name", L + 0.009f, ly, lineNameW, pitch, 0.55f, TextAlignmentOptions.Left, GlassTheme.Warn);
+            _lineName[i] = TabletLayout.Text(lt, "Name", L + 0.009f, ly, lineNameW, pitch, 0.5f, TextAlignmentOptions.Left, GlassTheme.Warn);
             _lineReason[i] = TabletLayout.Text(lt, "Reason", L + 0.009f + lineNameW + 0.003f, ly,
-                TabletLayout.InnerWidth - 0.012f - lineNameW, pitch, 0.55f, TextAlignmentOptions.Left, GlassTheme.Text);
+                TabletLayout.InnerWidth - 0.012f - lineNameW, pitch, 0.5f, TextAlignmentOptions.Left, GlassTheme.Text);
         }
 
-        // ---- report menu (covers the flags area) ----
-        float menuTop = sevY + 0.007f;
+        // ---- report menu (covers the flags area and the source row above it) ----
+        float menuTop = sourceY + 0.006f;
         float menuBottom = TabletLayout.ContentBottom;
         float menuH = menuTop - menuBottom;
         float menuW = TabletLayout.InnerWidth;
-        _reportMenu = UIKit.Panel(f, "ReportMenu", new Vector3(0f, (menuTop + menuBottom) * 0.5f, TabletLayout.ZContent),
+        _reportMenu = UIKit.Panel(o, "ReportMenu", new Vector3(0f, (menuTop + menuBottom) * 0.5f, TabletLayout.ZContent),
             new Vector2(menuW, menuH), GlassTone.Dark, 0.008f);
         Transform rm = _reportMenu.transform;
         float mL = -menuW * 0.5f + 0.006f;
@@ -634,7 +713,7 @@ internal sealed class InspectPage : TabletPage
         _reportMenu.SetActive(false);
 
         // ---- flag details (same area as the report menu) ----
-        _detailMenu = UIKit.Panel(f, "DetailMenu", new Vector3(0f, (menuTop + menuBottom) * 0.5f, TabletLayout.ZContent),
+        _detailMenu = UIKit.Panel(o, "DetailMenu", new Vector3(0f, (menuTop + menuBottom) * 0.5f, TabletLayout.ZContent),
             new Vector2(menuW, menuH), GlassTone.Dark, 0.008f);
         Transform dm = _detailMenu.transform;
         const float navH = 0.013f;
@@ -660,7 +739,7 @@ internal sealed class InspectPage : TabletPage
         _detailMenu.SetActive(false);
 
         // ---- AI answer (same area) ----
-        _aiMenu = UIKit.Panel(f, "AiMenu", new Vector3(0f, (menuTop + menuBottom) * 0.5f, TabletLayout.ZContent),
+        _aiMenu = UIKit.Panel(o, "AiMenu", new Vector3(0f, (menuTop + menuBottom) * 0.5f, TabletLayout.ZContent),
             new Vector2(menuW, menuH), GlassTone.Dark, 0.008f);
         Transform am = _aiMenu.transform;
         const float againW = 0.036f;
@@ -681,13 +760,68 @@ internal sealed class InspectPage : TabletPage
         _aiBody.alignment = TextAlignmentOptions.TopLeft;
         _aiMenu.SetActive(false);
 
+        // ---- LIVE tab (below the shared name row) ----
+        _live = new GameObject("Live");
+        Transform lv = _live.transform;
+        lv.SetParent(f, false);
+        float liveW = (TabletLayout.InnerWidth - G * 3f) / 4f;
+        x = L;
+        _liveSpeed = StatCell(lv, "Speed", "SPEED M/S", x, cellY, liveW, cellH);
+        x += liveW + G;
+        _liveSpeedPeak = StatCell(lv, "SpeedPeak", "PEAK 10S", x, cellY, liveW, cellH);
+        x += liveW + G;
+        _liveReach = StatCell(lv, "Reach", "REACH M", x, cellY, liveW, cellH);
+        x += liveW + G;
+        _liveReachPeak = StatCell(lv, "ReachPeak", "REACH 10S", x, cellY, liveW, cellH);
+        TabletLayout.Text(lv, "HeldCaption", L, sourceY, 0.06f, 0.008f, 0.5f, TextAlignmentOptions.Left,
+            GlassTheme.TextDim, "BUTTONS HELD");
+        TabletLayout.Text(lv, "HeldSource", L + 0.064f, sourceY, TabletLayout.InnerWidth - 0.064f, 0.008f, 0.45f,
+            TextAlignmentOptions.Right, GlassTheme.TextDim, "from their finger poses, as the game syncs them");
+        const float chipH = 0.014f;
+        float row1Y = sourceY - 0.006f - G - chipH * 0.5f;
+        float row2Y = row1Y - chipH - G;
+        HandRow(lv, "Left", "LEFT", row1Y, chipH, RemoteButtonLabels, _liveChips, _liveChipText, 0);
+        HandRow(lv, "Right", "RIGHT", row2Y, chipH, RemoteButtonLabels, _liveChips, _liveChipText, 3);
+        TabletLayout.Text(lv, "Note", L, TabletLayout.ContentBottom + 0.005f, TabletLayout.InnerWidth, 0.008f, 0.45f,
+            TextAlignmentOptions.Left, GlassTheme.TextDim, "Speed and reach are scaled to normal player size.");
+        _live.SetActive(false);
+
+        // ---- ME tab ----
+        _me = new GameObject("Me");
+        Transform me = _me.transform;
+        me.SetParent(RootT, false);
+        var meSwatch = UIKit.Dot(me, "Swatch", new Vector3(L + 0.007f, nameY, TabletLayout.ZContent), 0.012f, Color.white);
+        _meSwatch = TabletLayout.DotRenderer(meSwatch);
+        const float youW = 0.05f;
+        _meName = TabletLayout.Text(me, "Name", L + 0.017f, nameY, TabletLayout.InnerWidth - 0.017f - youW - 0.004f, nameH,
+            0.95f, TextAlignmentOptions.Left, GlassTheme.Text);
+        TabletLayout.Text(me, "You", R - youW, nameY, youW, 0.010f, 0.5f, TextAlignmentOptions.Right, GlassTheme.Info, "YOU");
+        float meW = (TabletLayout.InnerWidth - G * 4f) / 5f;
+        x = L;
+        _meFps = StatCell(me, "Fps", "FPS NOW", x, cellY, meW, cellH);
+        x += meW + G;
+        _meFpsMin = StatCell(me, "FpsMin", "MIN 10S", x, cellY, meW, cellH);
+        x += meW + G;
+        _mePing = StatCell(me, "Ping", "PING MS", x, cellY, meW, cellH);
+        x += meW + G;
+        _meSpeed = StatCell(me, "Speed", "SPEED M/S", x, cellY, meW, cellH);
+        x += meW + G;
+        _meSpeedPeak = StatCell(me, "SpeedPeak", "PEAK 10S", x, cellY, meW, cellH);
+        TabletLayout.Text(me, "HeldCaption", L, sourceY, 0.06f, 0.008f, 0.5f, TextAlignmentOptions.Left,
+            GlassTheme.TextDim, "BUTTONS HELD");
+        HandRow(me, "Left", "LEFT", row1Y, chipH, LocalButtonLabels, _meChips, _meChipText, 0, 5);
+        HandRow(me, "Right", "RIGHT", row2Y, chipH, LocalButtonLabels, _meChips, _meChipText, 5, 5);
+        TabletLayout.Text(me, "Note", L, TabletLayout.ContentBottom + 0.005f, TabletLayout.InnerWidth, 0.008f, 0.45f,
+            TextAlignmentOptions.Left, GlassTheme.TextDim, "Your own stats, measured on this PC. Speed is scaled to normal size.");
+        _me.SetActive(false);
+
         // ---- empty state ----
         _emptyGroup = new GameObject("Empty");
         Transform e = _emptyGroup.transform;
         e.SetParent(RootT, false);
-        float midY = (TabletLayout.ContentTop + TabletLayout.ContentBottom) * 0.5f;
+        float midY = (top + TabletLayout.ContentBottom) * 0.5f;
         TabletLayout.Paragraph(e, "Message", 0f, midY + 0.014f, 0.23f, 0.04f, 0.68f, GlassTheme.TextDim,
-            "Aim the laser at a player and pull the trigger, or pick one from PLAYERS.");
+            "Hold the trigger, aim at a player and let go, or pick one from PLAYERS.");
         _emptyLaser = TabletLayout.Button(e, "Laser", "LASER", 0f, midY - 0.026f, 0.09f, 0.022f, TabletController.ToggleLaser, 0.75f);
 
         _filled.SetActive(false);
@@ -704,6 +838,38 @@ internal sealed class InspectPage : TabletPage
             TextAlignmentOptions.Left, GlassTheme.TextDim, caption);
         return TabletLayout.Text(t, "Value", -w * 0.5f + 0.004f, -0.0035f, w - 0.008f, 0.013f, 0.78f,
             TextAlignmentOptions.Left, GlassTheme.Text);
+    }
+
+    /// <summary>
+    /// A hand's label and a row of <paramref name="count"/> button chips. <paramref name="labels"/>,
+    /// <paramref name="chips"/> and <paramref name="texts"/> are parallel; this row uses indices from <paramref name="first"/>.
+    /// </summary>
+    private static void HandRow(Transform parent, string name, string label, float cy, float h, string[] labels,
+        GameObject[] chips, TextMeshPro[] texts, int first, int count = 3)
+    {
+        const float L = TabletLayout.Left;
+        const float G = TabletLayout.Gap;
+        TabletLayout.Text(parent, name + "Label", L, cy, LiveLabelW, h, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, label);
+        float left = L + LiveLabelW + G;
+        float w = (TabletLayout.Right - left - G * (count - 1)) / count;
+        for (int i = 0; i < count; i++)
+        {
+            float cx = left + w * 0.5f + i * (w + G);
+            GameObject chip = UIKit.Panel(parent, name + i, new Vector3(cx, cy, TabletLayout.ZContent), new Vector2(w, h),
+                GlassTone.Raised, 0.005f);
+            chips[first + i] = chip;
+            texts[first + i] = TabletLayout.Text(chip.transform, "Label", -w * 0.5f, 0f, w, h, 0.5f,
+                TextAlignmentOptions.Center, GlassTheme.TextDim, labels[first + i]);
+        }
+    }
+
+    /// <summary>A player was just picked (laser, PLAYERS page): if Inspect is on ME, it shows PLAYER instead.</summary>
+    internal static void LeaveMeTab() => s_leaveMe = true;
+
+    private void SetTab(int tab)
+    {
+        _tab = tab;
+        Owner.RefreshNow(force: true);
     }
 
     private void OnClear()
@@ -723,7 +889,14 @@ internal sealed class InspectPage : TabletPage
         Owner.RefreshNow(force: false);
     }
 
-    private void ToggleReportMenu() => SetOverlay(_reportOpen ? 0 : 1, refresh: true);
+    private void ToggleReportMenu()
+    {
+        // The report menu lives on the PLAYER tab; REPORT on LIVE opens it there.
+        bool open = !_reportOpen || _tab != TabPlayer;
+        _tab = TabPlayer;
+        SetOverlay(open ? 1 : 0, refresh: false);
+        Owner.RefreshNow(force: true);
+    }
 
     private void CloseReportMenu() => SetOverlay(0, refresh: true);
 
@@ -778,6 +951,7 @@ internal sealed class InspectPage : TabletPage
         TabletLayout.SetActive(_reportMenu, _reportOpen);
         TabletLayout.SetActive(_detailMenu, _detailsOpen);
         TabletLayout.SetActive(_flagsGroup, mode == 0);
+        TabletLayout.SetActive(_sourceRow, mode == 0);
         _reportShown = -1;
         _detailShownIndex = -1;
         _details.Toggled = _detailsOpen;
@@ -804,13 +978,36 @@ internal sealed class InspectPage : TabletPage
         }
 
         PlayerInfo? info = PlayerTracker.Instance?.Selected;
-        int mode = info != null ? 1 : 0;
+        // Picking a player (laser, PLAYERS page, desktop window) while on ME shows them.
+        if (info != null && _tab == TabMe && (s_leaveMe || !ReferenceEquals(info, _lastSelected)))
+            _tab = TabPlayer;
+        s_leaveMe = false;
+        _lastSelected = info;
+
+        if (force || _tab != _tabShown)
+        {
+            _tabShown = _tab;
+            for (int i = 0; i < _tabButtons.Length; i++)
+                _tabButtons[i].Toggled = i == _tab;
+            TabletLayout.SetActive(_overview, _tab == TabPlayer);
+            TabletLayout.SetActive(_live, _tab == TabLive);
+            force = true;
+        }
+
+        // 0 empty, 1 filled, 2 ME.
+        int mode = _tab == TabMe ? 2 : info != null ? 1 : 0;
         if (force || mode != _mode)
         {
             _mode = mode;
             TabletLayout.SetActive(_filled, mode == 1);
             TabletLayout.SetActive(_emptyGroup, mode == 0);
+            TabletLayout.SetActive(_me, mode == 2);
             force = true;
+        }
+        if (mode == 2)
+        {
+            RefreshMe(force);
+            return;
         }
         if (info == null)
         {
@@ -828,6 +1025,8 @@ internal sealed class InspectPage : TabletPage
         RefreshJoined(info, rebind);
         RefreshDetails(info, rebind);
         RefreshAi(info, rebind);
+        if (_tab == TabLive)
+            RefreshLive(info, rebind);
 
         if (!rebind && info.Version == _version)
             return;
@@ -898,6 +1097,175 @@ internal sealed class InspectPage : TabletPage
             _flagCount.SetText("{0} FLAGS", total);
         else
             _flagCount.SetText("{0} FLAGS", total);
+    }
+
+    /// <summary>LIVE tab: the selected player's speed, reach and held buttons. Text only changes with the value.</summary>
+    private void RefreshLive(PlayerInfo info, bool force)
+    {
+        float now = Time.time;
+        bool data = info.HasPacket;
+        SetTenths(_liveSpeed, data ? info.SpeedNow : -1f, ref _liveSpeedShown, force);
+        SetTenths(_liveSpeedPeak, data ? info.SpeedPeak.Get(now) : -1f, ref _liveSpeedPeakShown, force);
+        SetTenths(_liveReach, data ? info.ReachNow : -1f, ref _liveReachShown, force);
+        SetTenths(_liveReachPeak, data ? info.ReachPeak.Get(now) : -1f, ref _liveReachPeakShown, force);
+
+        int held = 0;
+        VRRig rig = info.Rig;
+        if (data && rig != null)
+        {
+            held = Flexed(rig.leftMiddle, 0) | Flexed(rig.leftIndex, 1) | Flexed(rig.leftThumb, 2)
+                | Flexed(rig.rightMiddle, 3) | Flexed(rig.rightIndex, 4) | Flexed(rig.rightThumb, 5);
+        }
+        SetChips(_liveChips, _liveChipText, held, ref _liveHeldShown, force);
+    }
+
+    /// <summary>Bit <paramref name="bit"/> when the synced finger is closed past <see cref="HeldThreshold"/>.</summary>
+    private static int Flexed(VRMap? finger, int bit)
+    {
+        if (finger == null)
+            return 0;
+        float t = finger switch
+        {
+            VRMapIndex index => index.calcT,
+            VRMapMiddle middle => middle.calcT,
+            VRMapThumb thumb => thumb.calcT,
+            _ => 0f,
+        };
+        return t >= HeldThreshold ? 1 << bit : 0;
+    }
+
+    /// <summary>ME tab: your own FPS (frames counted between refreshes), ping, speed and buttons.</summary>
+    private void RefreshMe(bool force)
+    {
+        float now = Time.time;
+        int frame = Time.frameCount;
+        float clock = Time.unscaledTime;
+        // FPS = frames since the last sample / time since it. Samples at least 0.15 s apart (a forced refresh right
+        // after a button press keeps the last value); after a gap of 2 s or more (tab hidden) start over.
+        float dt = clock - _meTime;
+        int fps;
+        if (_meFrame < 0 || dt >= 2f)
+        {
+            _meFrame = frame;
+            _meTime = clock;
+            fps = -1;
+        }
+        else if (dt >= 0.15f)
+        {
+            fps = Mathf.Clamp(Mathf.RoundToInt((frame - _meFrame) / dt), 0, FpsCeiling);
+            _meFrame = frame;
+            _meTime = clock;
+            _meFpsLowWindow.Add(FpsCeiling - fps, now);
+        }
+        else
+        {
+            fps = _meFpsShown >= 0 ? _meFpsShown : -1;
+        }
+        float low = _meFpsLowWindow.Get(now);
+        int fpsMin = low >= 0f ? FpsCeiling - Mathf.RoundToInt(low) : -1;
+        SetFpsCached(_meFps, fps, ref _meFpsShown, force);
+        SetFpsCached(_meFpsMin, fpsMin, ref _meFpsMinShown, force);
+
+        int ping = -1;
+        try
+        {
+            if (Photon.Pun.PhotonNetwork.IsConnected)
+                ping = Photon.Pun.PhotonNetwork.GetPing();
+        }
+        catch (Exception ex)
+        {
+            Log.Once("Inspect.MePing", ex);
+        }
+        if (force || ping != _mePingShown)
+        {
+            _mePingShown = ping;
+            TabletLayout.SetInt(_mePing, ping);
+        }
+
+        float speed = -1f;
+        GorillaLocomotion.GTPlayer? player = GorillaLocomotion.GTPlayer.Instance;
+        if (player != null && player.playerRigidBody != null)
+        {
+            speed = player.playerRigidBody.linearVelocity.magnitude / Input.HandInput.PlayerScale;
+            if (float.IsNaN(speed) || float.IsInfinity(speed))
+                speed = -1f;
+            else
+                _meSpeedPeakWindow.Add(speed, now);
+        }
+        SetTenths(_meSpeed, speed, ref _meSpeedShown, force);
+        SetTenths(_meSpeedPeak, speed >= 0f ? _meSpeedPeakWindow.Get(now) : -1f, ref _meSpeedPeakShown, force);
+
+        VRRig? self = GorillaTagger.Instance != null ? GorillaTagger.Instance.offlineVRRig : null;
+        string name = Photon.Pun.PhotonNetwork.LocalPlayer?.NickName ?? "";
+        if (name.Length == 0)
+            name = "YOU";
+        if (force || !string.Equals(name, _meNameShown, StringComparison.Ordinal))
+        {
+            _meNameShown = name;
+            _meName.SetText(name);
+        }
+        Color color = self != null ? TabletLayout.Opaque(self.playerColor) : Color.white;
+        if (force || color != _meColorShown)
+        {
+            _meColorShown = color;
+            TabletLayout.SetDotColor(_meSwatch, color);
+        }
+
+        int held = 0;
+        ControllerInputPoller? poller = ControllerInputPoller.instance;
+        if (poller != null)
+        {
+            Input.HandInput.Poll();
+            if (poller.leftControllerPrimaryButton) held |= 1 << 0;
+            if (poller.leftControllerSecondaryButton) held |= 1 << 1;
+            if (poller.leftGrab) held |= 1 << 2;
+            if (Input.HandInput.LeftTrigger) held |= 1 << 3;
+            if (Input.HandInput.StickHeld(left: true)) held |= 1 << 4;
+            if (poller.rightControllerPrimaryButton) held |= 1 << 5;
+            if (poller.rightControllerSecondaryButton) held |= 1 << 6;
+            if (poller.rightGrab) held |= 1 << 7;
+            if (Input.HandInput.RightTrigger) held |= 1 << 8;
+            if (Input.HandInput.StickHeld(left: false)) held |= 1 << 9;
+        }
+        SetChips(_meChips, _meChipText, held, ref _meHeldShown, force);
+    }
+
+    /// <summary>Lights the chips whose bit is set in <paramref name="held"/>; only touches chips that changed.</summary>
+    private static void SetChips(GameObject[] chips, TextMeshPro[] texts, int held, ref int shown, bool force)
+    {
+        if (!force && held == shown)
+            return;
+        for (int i = 0; i < chips.Length; i++)
+        {
+            int bit = 1 << i;
+            bool on = (held & bit) != 0;
+            if (!force && shown >= 0 && ((shown & bit) != 0) == on)
+                continue;
+            UIKit.SetPanelTone(chips[i], on ? GlassTone.Accent : GlassTone.Raised);
+            TabletLayout.SetColor(texts[i], on ? GlassTheme.Text : GlassTheme.TextDim);
+        }
+        shown = held;
+    }
+
+    /// <summary>A value with one decimal ("12.3"), or "--" when negative. Rewritten only when the tenths change.</summary>
+    private static void SetTenths(TextMeshPro t, float value, ref int shown, bool force)
+    {
+        int tenths = value >= 0f ? Mathf.RoundToInt(value * 10f) : -1;
+        if (!force && tenths == shown)
+            return;
+        shown = tenths;
+        if (tenths < 0)
+            t.SetText("--");
+        else
+            t.SetText("{0:1}", tenths / 10f);
+    }
+
+    private static void SetFpsCached(TextMeshPro t, int fps, ref int shown, bool force)
+    {
+        if (!force && fps == shown)
+            return;
+        shown = fps;
+        SetFps(t, fps);
     }
 
     private static void SetFps(TextMeshPro t, int fps)

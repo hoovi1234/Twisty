@@ -124,6 +124,9 @@ public static class HandInput
         return device.isValid && device.TryGetFeatureValue(CommonUsages.primary2DAxisClick, out bool click) && click;
     }
 
+    /// <summary>Thumbstick click held on the given hand.</summary>
+    internal static bool StickHeld(bool left) => !InSteamOverlay() && StickClick(left);
+
     /// <summary>Edge flag for the trigger of the given hand (valid after <see cref="Poll"/>).</summary>
     internal static bool TriggerDown(bool left) => left ? LeftTriggerDown : RightTriggerDown;
 
