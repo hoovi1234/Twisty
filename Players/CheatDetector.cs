@@ -74,6 +74,8 @@ public static class CheatDetector
     private const float NoUserIdGraceSeconds = 3f;
     private const int MaxNameLength = 12;
     private const int MaxReasonLength = 40;
+    /// <summary>Longest key shown in full in DETAILS (a guard against junk keys, not a display limit).</summary>
+    private const int MaxKeyLength = 64;
 
     private const string ReasonPacketFlags = "Unused packet flag bits set";
     private const string ReasonCompetitiveBits = "Unused fps/turn bits set";
@@ -89,6 +91,7 @@ public static class CheatDetector
 
     private static readonly List<string> s_unknownKeys = new(8);
     private static readonly StringBuilder s_reason = new(64);
+    private static readonly List<PropMod> s_mods = new(8);
 
     // ------------------------------------------------------------------
     // Per packet
@@ -668,6 +671,7 @@ public static class CheatDetector
 
         if (s_unknownKeys.Count == 0)
         {
+            info.PropMods = Array.Empty<PropMod>();
             info.ClearFlag(Suspicion.ModProperties);
             info.ClearFlag(Suspicion.CheatMenu);
             info.ClearFlag(Suspicion.ModSpoof);
@@ -686,6 +690,9 @@ public static class CheatDetector
             if (cheat == null && ModCatalog.IsCheatMenu(key))
                 cheat = name;
         }
+
+        info.PropMods = ListMods();
+        info.Version++;
 
         var sb = s_reason;
         if (catalogued >= ModCatalog.SpoofThreshold)
@@ -732,6 +739,43 @@ public static class CheatDetector
             sb.Append(" +").Append(s_unknownKeys.Count - shown);
 
         info.SetFlag(Suspicion.ModProperties, TextUtil.Clean(sb.ToString(), MaxReasonLength));
+    }
+
+    /// <summary>
+    /// The mods behind <see cref="s_unknownKeys"/> (sorted), in full: named mods first, one entry each with all its
+    /// keys, then the keys no catalogue names. Runs only when a player's keys change.
+    /// </summary>
+    private static PropMod[] ListMods()
+    {
+        s_mods.Clear();
+        for (int i = 0; i < s_unknownKeys.Count; i++)
+        {
+            string key = s_unknownKeys[i];
+            if (!ModCatalog.TryName(key, out string name))
+                continue;
+            string shown = TextUtil.Clean(key, MaxKeyLength);
+            bool cheat = ModCatalog.IsCheatMenu(key);
+            int at = -1;
+            for (int m = 0; m < s_mods.Count; m++)
+            {
+                if (string.Equals(s_mods[m].Name, name, StringComparison.Ordinal))
+                {
+                    at = m;
+                    break;
+                }
+            }
+            if (at < 0)
+                s_mods.Add(new PropMod(name, shown, cheat));
+            else
+                s_mods[at] = new PropMod(name, s_mods[at].Keys + ", " + shown, cheat || s_mods[at].CheatMenu);
+        }
+        for (int i = 0; i < s_unknownKeys.Count; i++)
+        {
+            string key = s_unknownKeys[i];
+            if (!ModCatalog.TryName(key, out _))
+                s_mods.Add(new PropMod(TextUtil.Clean(key, MaxKeyLength), "", false));
+        }
+        return s_mods.ToArray();
     }
 
     private static bool Contains(StringBuilder sb, string text) => sb.ToString().IndexOf(text, StringComparison.Ordinal) >= 0;

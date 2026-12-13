@@ -379,6 +379,11 @@ public sealed class PlayerInfo
     internal float NextPropScan;
     internal int PropSignature;
     internal bool PropShowUnknown;
+    /// <summary>
+    /// Every mod behind <see cref="Suspicion.ModProperties"/>, in full (the flag's reason is a short summary): named
+    /// mods first, one entry each, then keys no catalogue names. DETAILS shows one per page.
+    /// </summary>
+    internal PropMod[] PropMods = Array.Empty<PropMod>();
 
     // Name
     internal string? BadNameCheckedFor;
@@ -454,4 +459,23 @@ public sealed class PeakWindow
         }
         return best;
     }
+}
+
+/// <summary>One mod found in a player's properties: a catalogued mod with its keys, or a key no catalogue names.</summary>
+internal readonly struct PropMod
+{
+    /// <summary>The mod's name, or the key itself when it isn't catalogued.</summary>
+    public readonly string Name;
+    /// <summary>The mod's keys, comma-separated; "" for a key no catalogue names.</summary>
+    public readonly string Keys;
+    public readonly bool CheatMenu;
+
+    public PropMod(string name, string keys, bool cheatMenu)
+    {
+        Name = name;
+        Keys = keys;
+        CheatMenu = cheatMenu;
+    }
+
+    public bool Known => Keys.Length > 0;
 }

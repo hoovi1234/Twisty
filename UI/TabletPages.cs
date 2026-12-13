@@ -536,8 +536,9 @@ internal sealed class InspectPage : TabletPage
     private readonly TextMeshPro _detailReason;
     private readonly TextMeshPro _detailWhat;
     private readonly TextMeshPro _detailPage;
-    private readonly Suspicion[] _activeFlags = new Suspicion[SuspicionInfo.Count];
-    private int _activeCount;
+    // DETAILS pages: one per active flag, except MOD PROPERTIES, which gets one per mod (index into PropMods; -1 none).
+    private readonly List<Suspicion> _pageFlag = new(48);
+    private readonly List<int> _pageMod = new(48);
     private int _detailIndex;
     private bool _detailsOpen;
     private PlayerInfo? _detailFor;
@@ -1396,7 +1397,10 @@ internal sealed class InspectPage : TabletPage
         }
     }
 
-    /// <summary>Flag details view: one active flag at a time with its full (wrapped) reason and explanation.</summary>
+    /// <summary>
+    /// Flag details view: one active flag at a time with its full (wrapped) reason and explanation. MOD PROPERTIES
+    /// gets a page per mod instead, with the mod's full name and keys.
+    /// </summary>
     private void RefreshDetails(PlayerInfo info, bool force)
     {
         if (!_detailsOpen)
@@ -1406,32 +1410,61 @@ internal sealed class InspectPage : TabletPage
         _detailFor = info;
         _detailVersion = info.Version;
 
-        _activeCount = 0;
+        _pageFlag.Clear();
+        _pageMod.Clear();
+        PropMod[] mods = info.PropMods;
         for (int i = 0; i < DisplayOrder.Length; i++)
         {
-            if (info.HasFlag(DisplayOrder[i]))
-                _activeFlags[_activeCount++] = DisplayOrder[i];
+            Suspicion f = DisplayOrder[i];
+            if (!info.HasFlag(f))
+                continue;
+            if (f == Suspicion.ModProperties && mods.Length > 0)
+            {
+                for (int m = 0; m < mods.Length; m++)
+                {
+                    _pageFlag.Add(f);
+                    _pageMod.Add(m);
+                }
+                continue;
+            }
+            _pageFlag.Add(f);
+            _pageMod.Add(-1);
         }
-        if (_activeCount == 0)
+        int count = _pageFlag.Count;
+        if (count == 0)
         {
             SetOverlay(0, refresh: false);
             return;
         }
 
-        _detailIndex = (_detailIndex % _activeCount + _activeCount) % _activeCount;
+        _detailIndex = (_detailIndex % count + count) % count;
         _detailShownIndex = _detailIndex;
-        Suspicion flag = _activeFlags[_detailIndex];
+        Suspicion flag = _pageFlag[_detailIndex];
+        int mod = _pageMod[_detailIndex];
         Severity sev = SuspicionInfo.SeverityOf(flag);
         Color c = TabletLayout.SeverityColor(sev);
 
         _detailName.SetText(SuspicionInfo.Label(flag));
         TabletLayout.SetColor(_detailName, c);
-        _detailSeverity.SetText(TabletLayout.SeverityLabel(sev));
         TabletLayout.SetColor(_detailSeverity, c);
-        string reason = info.GetReason(flag);
-        _detailReason.SetText(string.IsNullOrEmpty(reason) ? "-" : reason);
-        _detailWhat.SetText(SuspicionInfo.Describe(flag));
-        _detailPage.SetText("{0}/{1}", _detailIndex + 1, _activeCount);
+        if (mod >= 0)
+        {
+            // One mod per page, its full name, and the keys it set.
+            PropMod pm = mods[mod];
+            _detailSeverity.SetText(TabletLayout.SeverityLabel(sev) + " \u00b7 MOD " + (mod + 1) + " OF " + mods.Length);
+            _detailReason.SetText(pm.Name.Length > 0 ? pm.Name : "-");
+            _detailWhat.SetText(pm.Known
+                ? (pm.CheatMenu ? "A cheat menu. " : "A known mod. ") + "Key: " + pm.Keys + ". A key alone can be faked."
+                : "A key the normal game never uses, from a mod Twisty doesn't know. Usually harmless.");
+        }
+        else
+        {
+            _detailSeverity.SetText(TabletLayout.SeverityLabel(sev));
+            string reason = info.GetReason(flag);
+            _detailReason.SetText(string.IsNullOrEmpty(reason) ? "-" : reason);
+            _detailWhat.SetText(SuspicionInfo.Describe(flag));
+        }
+        _detailPage.SetText("{0}/{1}", _detailIndex + 1, count);
     }
 
     /// <summary>"JOINED" = PlayFab account creation date, with a short age so fresh accounts stand out.</summary>
