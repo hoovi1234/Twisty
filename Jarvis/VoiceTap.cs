@@ -1,12 +1,14 @@
 using System;
 using Photon.Voice;
+using Twisty.Recording;
 
 namespace Twisty.Jarvis;
 
 /// <summary>
 /// A processor in the game's own outgoing voice stream (Photon Voice), added in front of the built-in processors.
-/// It copies microphone frames while Jarvis is listening, so the mic is never opened twice, and, when asked, replaces
-/// the outgoing audio with Jarvis's voice so the room hears it.
+/// It copies microphone frames while Jarvis is listening and, during a video recording, into
+/// <see cref="MicSink"/> (so the mic is never opened twice), and, when asked, replaces the outgoing audio with
+/// Jarvis's voice so the room hears it.
 /// <para>
 /// <see cref="Process"/> runs on Photon's audio thread; everything shared is under one lock. Frames may arrive at
 /// the microphone's rate rather than the voice's, so the rate is worked out from each frame's length and the
@@ -16,6 +18,12 @@ namespace Twisty.Jarvis;
 internal sealed class VoiceTap
 {
     private const int MaxRate = 48000;
+
+    /// <summary>
+    /// Where microphone frames go while a video records (<see cref="AudioCapture"/>), before anything is injected, so
+    /// the recording has your own voice. Shared by every tap, so a new voice stream (a new room) keeps feeding it.
+    /// </summary>
+    internal static volatile IAudioSink? MicSink;
 
     private readonly object _lock = new();
     private readonly int _channels;
@@ -129,7 +137,10 @@ internal sealed class VoiceTap
         _hasFrames = true;
     }
 
-    /// <summary>Captures and/or injects one frame. Returns true when <paramref name="buf"/> was changed.</summary>
+    /// <summary>True when a frame needs <see cref="Process"/> (not just <see cref="Touch"/>).</summary>
+    private bool Wanted => _busy || MicSink != null;
+
+    /// <summary>Records, captures and/or injects one frame. Returns true when <paramref name="buf"/> was changed.</summary>
     private bool Process(float[] buf, int length)
     {
         bool changed = false;
@@ -138,6 +149,14 @@ internal sealed class VoiceTap
         int rate = _frameDurationUs > 0 ? (int)(frames * 1_000_000L / _frameDurationUs) : _fallbackRate;
         if (rate <= 0)
             return false;
+
+        IAudioSink? sink = MicSink;
+        sink?.Push(buf, length, ch, rate);
+        if (!_busy)
+        {
+            Touch();
+            return false;
+        }
 
         lock (_lock)
         {
@@ -199,7 +218,7 @@ internal sealed class VoiceTap
             {
                 if (buf == null)
                     return buf!;
-                if (_tap._busy)
+                if (_tap.Wanted)
                     _tap.Process(buf, buf.Length);
                 else
                     _tap.Touch();
@@ -229,7 +248,7 @@ internal sealed class VoiceTap
             {
                 if (buf == null)
                     return buf!;
-                if (!_tap._busy)
+                if (!_tap.Wanted)
                 {
                     _tap.Touch();
                     return buf;

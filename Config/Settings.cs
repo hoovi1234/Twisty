@@ -106,8 +106,10 @@ public static class Settings
     public static ConfigEntry<int> CameraSmooth = null!;
     public static ConfigEntry<int> CameraPhotoHeight = null!;
     public static ConfigEntry<bool> CameraTriggerShutter = null!;
-    public static ConfigEntry<bool> CameraShowTwistyUi = null!;
+    public static ConfigEntry<int> CameraTwistyUi = null!;
     public static ConfigEntry<string> CameraFolder = null!;
+    public static ConfigEntry<int> CameraMode = null!;
+    public static ConfigEntry<float> CameraThirdPersonDistance = null!;
 
     public static ConfigEntry<int> RecordButton = null!;
     public static ConfigEntry<bool> RecordLog = null!;
@@ -117,6 +119,9 @@ public static class Settings
     public static ConfigEntry<int> VideoFps = null!;
     public static ConfigEntry<int> VideoHeight = null!;
     public static ConfigEntry<int> VideoFlip = null!;
+    public static ConfigEntry<bool> RecordGameAudio = null!;
+    public static ConfigEntry<bool> RecordMic = null!;
+    public static ConfigEntry<float> MicVolume = null!;
 
     private static bool s_initialized;
 
@@ -298,10 +303,25 @@ public static class Settings
             new ConfigDescription("Photo height in pixels (16:9).", new AcceptableValueRange<int>(360, 2160)));
         CameraTriggerShutter = cfg.Bind(CameraSection, "TriggerShutter", true,
             "The trigger on a hand holding the camera by a handle takes a photo.");
-        CameraShowTwistyUi = cfg.Bind(CameraSection, "ShowTwistyUi", false,
-            "Include Twisty's nametags and tablet in photos and videos.");
+        CameraTwistyUi = cfg.Bind(CameraSection, "TwistyUi", 1,
+            new ConfigDescription("Where Twisty's nametags and tablet show in the camera's photos and videos: 0 never, 1 SELFIE and LOCK, "
+                + "2 every mode. Alerts and Jarvis's caption only ever show in 1ST, where they are part of what you see.", new AcceptableValueRange<int>(0, 2)));
+        if (ConfigVersion.Value < 3)
+        {
+            // 1.7.0's Camera.ShowTwistyUi (on = in every shot) became Camera.TwistyUi.
+            var old = new ConfigDefinition(CameraSection, "ShowTwistyUi");
+            if (cfg.Bind(old, false).Value)
+                CameraTwistyUi.Value = 2;
+            cfg.Remove(old);
+            ConfigVersion.Value = 3;
+        }
         CameraFolder = cfg.Bind(CameraSection, "Folder", "",
             "Where photos go. Empty = BepInEx/Twisty/Photos. Camera videos go to the recording folder.");
+        CameraMode = cfg.Bind(CameraSection, "Mode", 0,
+            new ConfigDescription("Where the camera's picture comes from: 0 SELFIE (its own lens, in your hands or where you leave it), 1 1ST (your eyes), "
+                + "2 3RD (behind you). LOCK isn't kept between games.", new AcceptableValueRange<int>(0, 2)));
+        CameraThirdPersonDistance = cfg.Bind(CameraSection, "ThirdPersonDistance", 1.5f,
+            new ConfigDescription("How far behind you (metres, at normal size) the 3RD view is. Walls pull it closer.", new AcceptableValueRange<float>(0.5f, 4f)));
 
         RecordButton = cfg.Bind(RecordingSection, "Button", 0,
             new ConfigDescription("Controller button that starts/stops recording: 0 none, 1 X, 2 A, 3 left stick click, 4 right stick click.",
@@ -322,5 +342,12 @@ public static class Settings
         VideoFlip = cfg.Bind(RecordingSection, "VideoFlip", 0,
             new ConfigDescription("Vertical flip of the video: 0 auto, 1 flip, 2 don't flip. Change this if videos come out upside down.",
                 new AcceptableValueRange<int>(0, 2)));
+        RecordGameAudio = cfg.Bind(RecordingSection, "GameAudio", true,
+            "Record what you hear in the game into videos (the screen's and the camera's).");
+        RecordMic = cfg.Bind(RecordingSection, "MicAudio", true,
+            "Record your microphone into videos, as the game's voice chat picks it up (silent while you're muted). "
+            + "The MIC button on the camera switches this too.");
+        MicVolume = cfg.Bind(RecordingSection, "MicVolume", 1f,
+            new ConfigDescription("Loudness of your microphone in videos, against the game sound (1 = as recorded).", new AcceptableValueRange<float>(0.25f, 4f)));
     }
 }

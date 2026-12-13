@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -23,7 +24,8 @@ namespace Twisty.Recording;
 /// <item><b>Evidence log</b>: every 0.25 s one JSON line with every player's name, IDs, position, speed, reach,
 /// FPS, ping and active flags (with reasons).</item>
 /// <item><b>Video</b>: the desktop view, captured at the end of the frame, scaled down on the GPU, read back
-/// asynchronously and piped as raw RGBA to ffmpeg (H.264 MP4) by a background thread. No audio.</item>
+/// asynchronously and piped as raw RGBA to ffmpeg (H.264 MP4) by a background thread. The game's sound and your
+/// microphone are recorded alongside (<see cref="AudioCapture"/>) and muxed into the MP4 when it is finished.</item>
 /// </list>
 /// Either output can fail or be disabled without affecting the other. Toggled from the desktop window, the
 /// tablet, or a bound controller button (<see cref="Settings.RecordButton"/>).
@@ -82,6 +84,10 @@ public sealed class Recorder : MonoBehaviour
     private float _nextFrame;
     private Coroutine? _capture;
     private bool _fromCamera;
+    private string? _ffmpegExe;
+    private AudioCapture? _audio;
+    private int _finishing;
+    private readonly ConcurrentQueue<KeyValuePair<bool, string>> _notes = new();
 
     /// <summary>A source of video frames other than the screen (the hand camera, <c>HandCam/HandCamera.cs</c>).</summary>
     internal interface IFrameSource
@@ -95,6 +101,19 @@ public sealed class Recorder : MonoBehaviour
 
     /// <summary>True while recording video from <see cref="CameraSource"/> instead of the screen.</summary>
     public bool RecordingFromCamera => IsRecording && _fromCamera;
+
+    /// <summary>
+    /// True when the end of this frame captures a camera frame, so the camera renders only the frames the video uses
+    /// (not every headset frame). Valid from LateUpdate.
+    /// </summary>
+    internal bool CameraFrameDue => _videoActive && _fromCamera && Time.unscaledTime >= _nextFrame;
+
+    /// <summary>True while a finished video is still being written (ffmpeg closing it, the sound being added).</summary>
+    public bool Saving => Volatile.Read(ref _finishing) > 0;
+
+    /// <summary>How the last video ended once <see cref="Saving"/> is false: 1 saved, 2 saved without sound, 3 failed (0 none yet).</summary>
+    internal int LastSaveResult => Volatile.Read(ref _saveResult);
+    private int _saveResult;
 
     // ---- record button
     private bool _prevButton;
@@ -131,8 +150,21 @@ public sealed class Recorder : MonoBehaviour
         try
         {
             PollRecordButton();
+            while (_notes.TryDequeue(out KeyValuePair<bool, string> note))
+            {
+                if (note.Key)
+                {
+                    Log.Info("[Recorder] " + note.Value);
+                }
+                else
+                {
+                    LastError = note.Value;
+                    Log.Warn("[Recorder] " + note.Value);
+                }
+            }
             if (!IsRecording)
                 return;
+            _audio?.Tick();
 
             float now = Time.unscaledTime;
             if (_log != null && now >= _nextLogSample)
@@ -406,6 +438,17 @@ public sealed class Recorder : MonoBehaviour
         }
 
         EnsureTextures(sw, sh, w, h);
+        _ffmpegExe = ffmpeg;
+        try
+        {
+            string stem = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path));
+            _audio = new AudioCapture(stem + ".game.wav", stem + ".mic.wav");
+        }
+        catch (Exception ex)
+        {
+            _audio = null;
+            Log.Once("Recorder.Audio", ex);
+        }
         _ffmpegLastLine = null;
         _writerError = null;
         _writerStop = false;
@@ -478,6 +521,8 @@ public sealed class Recorder : MonoBehaviour
                 }
                 _inFlight++;
                 AsyncGPUReadback.Request(_scaled, 0, TextureFormat.RGBA32, OnReadback);
+                // The sound starts with the first picture, so the two line up.
+                _audio?.OpenGate();
             }
             catch (Exception ex)
             {
@@ -557,29 +602,63 @@ public sealed class Recorder : MonoBehaviour
             _capture = null;
         }
 
-        // Finish on a background thread: drain queued frames, close stdin so ffmpeg writes the MP4 index.
+        // Finish on a background thread: drain queued frames, close stdin so ffmpeg writes the MP4 index, then add
+        // the sound.
         Thread? writer = _writer;
         Stream? stdin = _stdin;
         Process? ffmpeg = _ffmpeg;
+        AudioCapture? audio = _audio;
+        string? exe = _ffmpegExe;
+        string? video = LastVideoPath;
+        float micVolume = Settings.MicVolume != null ? Mathf.Clamp(Settings.MicVolume.Value, 0.25f, 4f) : 1f;
         _writer = null;
         _stdin = null;
         _ffmpeg = null;
+        _audio = null;
         _writerStop = true;
         _signal.Set();
+        audio?.Detach();
 
+        Interlocked.Increment(ref _finishing);
         var closer = new Thread(() =>
         {
+            bool videoOk = false;
             try
             {
                 writer?.Join(5000);
                 stdin?.Close();
-                if (ffmpeg != null && !ffmpeg.WaitForExit(20000))
-                    ffmpeg.Kill();
-                ffmpeg?.Dispose();
+                if (ffmpeg != null)
+                {
+                    if (ffmpeg.WaitForExit(20000))
+                        videoOk = ffmpeg.ExitCode == 0;
+                    else
+                        ffmpeg.Kill();
+                    ffmpeg.Dispose();
+                }
             }
             catch
             {
                 // Best effort; the process is gone either way.
+            }
+            int result = videoOk ? AudioMux.SavedNoSound : AudioMux.Failed;
+            try
+            {
+                if (audio != null)
+                {
+                    audio.Finish();
+                    if (exe != null && video != null)
+                        result = AudioMux.Run(exe, video, videoOk, audio, micVolume, _notes);
+                }
+            }
+            catch (Exception ex)
+            {
+                _notes.Enqueue(new KeyValuePair<bool, string>(false, "Adding the sound failed: " + ex.Message));
+            }
+            finally
+            {
+                // The result is published before the count drops, so whoever sees Saving end sees it.
+                Interlocked.Exchange(ref _saveResult, result);
+                Interlocked.Decrement(ref _finishing);
             }
         }) { IsBackground = true, Name = "Twisty video close" };
         closer.Start();

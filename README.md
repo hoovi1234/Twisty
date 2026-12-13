@@ -1,6 +1,6 @@
 # Twisty
 
-A client-side player checker for Gorilla Tag (BepInEx 5). It shows nametags above every player, flags signs of cheating, and adds a hand tablet in a translucent red "liquid glass" style. The tablet also lets you force the time of day and the weather (for you only), hop to another lobby or disconnect, and control your music. Hold the left stick to talk to **Jarvis**, a voice assistant that answers in your ears.
+A client-side player checker for Gorilla Tag (BepInEx 5). It shows nametags above every player, flags signs of cheating, and adds a hand tablet in a translucent red "liquid glass" style. The tablet also lets you force the time of day and the weather (for you only), pick your queue and game mode, hop to another lobby or disconnect, and control your music. Hold the left stick to talk to **Jarvis**, a voice assistant that answers in your ears.
 
 Website: **[twisty.sea-tf.win](https://twisty.sea-tf.win)**
 
@@ -8,7 +8,8 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 
 - **Report** and **Mute** on the Inspect page send exactly what the stump scoreboard buttons send. Nothing is sent until you press them.
 - **Joined** looks up the selected player's account creation date with PlayFab's `GetAccountInfo`, once per player per session.
-- **Join**, **Hop** and **Disconnect** (desktop window Lobby tab, and **HOP** / **DISCONNECT** on the tablet's World page) use the game's own join-by-code, public-room join and leave calls.
+- **Join**, **Hop** and **Disconnect** (the tablet's Lobby page and the desktop window's Lobby tab) use the game's own join-by-code, public-room join and leave calls.
+- **Queue** and **game mode** (same places) are set through the game's computer, with the same calls as its QUEUE screen and a map's mode buttons, and apply when you next join. Picking a queue sends nothing. Picking a mode sends nothing either, unless you're in a party: then the game asks your party to switch, exactly as the map's mode buttons do.
 - **Ask AI** sends the player's (or the whole lobby's) display names, numbers and flag reasons to the AI **you** pick on the AI tab: the OpenAI-compatible endpoint you configure, or Anthropic through your own **Claude Code** (see [AI](#ai)). User IDs and the room code are not sent. Nothing is sent until you ask, and nothing at all if no AI is set up.
 - **Jarvis** sends what you say while you hold its button (as audio, for speech-to-text), text you type to **Say it out loud** (for text-to-speech only), your question, the last few exchanges in this lobby and the lobby's display names, platforms, FPS and flag names to that same AI (your endpoint, or Claude Code). The recorded speech and the answer to be spoken go to the speech endpoint (the AI tab's URL, or a separate speech URL you set), never to Claude Code. User IDs and the room code are not sent, except as part of a vision picture (next line).
 - **Jarvis vision** (on by default) sends a picture of your view to the AI (your endpoint's vision model, or Claude Code), only when a question needs it ("what am I looking at?"). The picture is whatever you can see: other players and their nametags, and anything on a screen or sign, which can include the room code on a scoreboard or the computer. Turn it off with `Jarvis.Vision` or on the desktop Jarvis tab.
@@ -25,33 +26,35 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - their reported FPS (red at 60 or below, which is bannable; amber from 61 to 71; green at 72 or above. Both thresholds are configurable);
   - a suspicion badge with the number of active flags.
 - **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, mod-menu network events (Pixelyth, Seralyth and their relatives), rig-deleting exploits, cheat-menu markers and spoofed mod lists, the game's own anti-cheat reports, and more (see below).
-- **Hand tablet** with five pages (its header shows the running version, for example `PLAYER CHECK · V1.7.0`):
+- **Hand tablet** with six pages (its header shows the running version, for example `PLAYER CHECK · V1.7.1`):
   - **Players**: everyone in the room at a glance.
   - **Inspect**, in three tabs (picking a player with the laser or on PLAYERS switches from ME to PLAYER):
     - **PLAYER**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below), and **ASK AI** for a verdict from your AI (see [AI](#ai)).
     - **LIVE**: the player's in-game speed and hand reach, now and the 10-second peak (scaled to normal player size), and the buttons they're holding: grip, trigger and thumb on each hand. These come from their finger poses, which the game syncs, so a thumb resting on a button or the stick also counts.
     - **ME**: your own FPS (now and 10-second minimum), ping, speed (now and 10-second peak), and every button you're holding (X, Y, A, B, grips, triggers and stick clicks).
-  - **World**: time of day and weather, **HOP** to another public room or **DISCONNECT**, and media controls (see [Media controls](#media-controls)).
+  - **Lobby**: the **QUEUE** (DEFAULT, MINIGAMES, or COMPETITIVE once you've beaten the obstacle course in City) and the **MODE** your next join asks for, from the modes the map offers (CASUAL, INFECTION and the rest, plus the game's **SUPER** switch where the map has one); **HOP** to another public room or **DISCONNECT**; and what the room you're in is playing. A new pick applies when you next join, so HOP lights up and the page says **HOP TO SWITCH** while your pick differs from the room.
+  - **World**: time of day and weather, and media controls (see [Media controls](#media-controls)).
   - **Settings**, including **JARVIS** and **JARVIS IN MIC** toggles, the record button binding and a **REC** toggle.
   - **Theme**: accent colour (12 presets plus a fine hue stepper in 15° steps) and text weight (normal / bold / heavy). Changes apply instantly and are saved.
 - **Full text on hover**: when a name, mod property list, flag reason or any other tablet text is cut off with "…", hold your fingertip over it (or the mouse, on the desktop mirror). The tablet darkens and a card shows the whole text until you move away. Pushing in still presses the button underneath.
 - **Bold text** by default, for readability. Set the weight on the Theme page.
-- **Desktop window** (press **F2** with the game window focused) with five tabs:
-  - **Lobby**: join a room by code, hop to another public room, or disconnect.
+- **Desktop window** (press **F2** with the game window focused) with six tabs:
+  - **Lobby**: join a room by code, pick the queue and game mode, hop to another public room, or disconnect.
   - **Players**: every player with full stats and flag reasons, plus mute, "show on tablet" and ask the AI (with your own question).
   - **AI**: pick who answers (your endpoint, or Claude Code with Haiku or Sonnet), test it, and ask about the whole lobby.
   - **Jarvis**: turn Jarvis on or off, pick its button, voice and models, choose whether it also speaks into your mic and what it may do (vision, actions, web search, search key), and type questions to it.
   - **Record**: start or stop recording, choose the outputs, set the ffmpeg path and folder, and bind a controller button. Also the hand camera's settings and its photo folder.
+  - **Shield**: turn each part of the [Shield](#shield) on or off, see what it blocked this session, and set up [alerts](#alerts).
 - **Tablet mirror** (press **F3**, or **Tablet mirror** in the desktop window): the real hand tablet, rendered on your monitor, and clickable with the mouse. Every page and button works the same as in VR. It also works while the tablet is closed in VR: the tablet then waits out of sight, far above the map, where only the mirror camera sees it.
 - **Recording**: an evidence log and/or a video, started and stopped together (see [Recording](#recording)).
 - **Selection laser** (on by default): hold the trigger and the laser appears and locks onto the player nearest to where you aim; let go to inspect them.
 - **Time & weather override**: pick any time-of-day slot and clear skies or rain. Only your own view changes, and turning the override off returns to normal server time.
-- **Lobby hop**: leaves the room and joins a random public room for the map you are in (or the map selected on the game's computer), the same as walking into the map's join trigger. It can land in the same room when that is the only match.
+- **Lobby hop**: leaves the room and joins a random public room for the map you are in (or the map selected on the game's computer), with the queue and game mode you picked, the same as walking into the map's join trigger. It can land in the same room when that is the only match.
 - **Media controls**: previous, play/pause and next for the music or video playing on your computer (see [Media controls](#media-controls)).
 - **Jarvis**: a push-to-talk voice assistant that can see your view, search the web and change your colour, name and cosmetics (see [Jarvis](#jarvis)).
 - **Shield** against crash, lag and kick guns: it ignores event floods, broken lag/crash events, voice chat crashes and rig deletes, guardian grabs from across the map, and room triggers right after someone throws you; and it puts you back if you're thrown to an impossible place or speed (see [Shield](#shield)).
 - **Alerts in VR**: a corner of your view tells you who's cheating when you join a lobby, when someone gets flagged later, and when the Shield blocks an attack (see [Alerts](#alerts)).
-- **Hand camera**: hold **X** or **A** for a second to take out a camera for photos and video, that floats in front of you and that you carry by its handles (see [Hand camera](#hand-camera)).
+- **Hand camera**: hold **X** or **A** for a second to take out a camera for photos and video with sound (the game and your mic). Carry it by its grips, or have it film your view (**1ST**), you from behind (**3RD**), you in your hands (**SELFIE**), or lock it to you so it follows you (**LOCK**) (see [Hand camera](#hand-camera)).
 
 ## Controls (Quest Touch controllers, SteamVR bindings)
 
@@ -63,8 +66,8 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 | **LASER** button in the tablet header | Turns the selection laser on or off (on by default). The laser comes from the hand that isn't holding the tablet. |
 | **Trigger** on the laser hand | Hold it to show the laser, which locks onto the player nearest to where you aim (within about 14°, and not through walls). Let go to open that player's Inspect page; let go with nobody locked to cancel. |
 | **Left stick click** (hold or tap) | Talk to Jarvis. Hold it while you speak, or tap it to start and tap again to stop. Change the button in the desktop window's Jarvis tab. |
-| Hold **X** or **A** (about a second) | Puts the camera in front of you; hold again to put it away, or to bring it back if it is far away. |
-| **Grip** on a camera handle | Picks up the camera; let go and it stays there. |
+| Hold **X** or **A** (about a second) | Puts the camera in front of you; hold again (or press its **X** corner button) to put it away. Holding brings it back if it is far away. |
+| **Grip** on a camera grip | Picks up the camera; let go and it stays there (or, locked, locks again where you let go). |
 | **Trigger** on a hand holding the camera | Takes a photo. |
 | Record button (off by default) | Starts or stops recording. Bind **X**, **A**, left stick click or right stick click on the tablet's Settings page or in the desktop window. |
 | **F2** (keyboard) | Shows or hides the desktop window. Change it with `Desktop.ToggleKey`. |
@@ -183,23 +186,41 @@ Cheater and attack alerts buzz both controllers lightly (off with the tablet's h
 
 ## Hand camera
 
-Hold **X** (left hand) or **A** (right hand) for about a second; you feel two light ticks, then the camera appears in front of you, a little below eye level, in the same glass style as the tablet. Hold again to put it away. If you've left it somewhere far away or behind you, the hold brings it back in front of you instead.
+Hold **X** (left hand) or **A** (right hand) for about a second; you feel two light ticks, then the camera appears in front of you, a little below eye level, in the same glass style as the tablet. Hold again, or press the **X** in its top right corner, to put it away. If you've left it somewhere far away or behind you, the hold brings it back in front of you instead.
 
-The camera has a handle on each side. Squeeze **grip** on a handle to pick it up and carry it; hold both handles for a steadier shot, and tilt it by raising one side. Let go and it stays where it is, floating, so you can set it up and film yourself.
+The camera is one piece with a grip built into each end. Squeeze **grip** on one to pick it up and carry it; hold both for a steadier shot, and tilt it by raising one side. Let go and it stays where it is, floating, so you can set it up and film yourself.
 
-The screen on the left shows a live picture; a blinking red dot and the time show while it records. Press the buttons with a fingertip:
+The screen in the middle shows a live picture; a blinking red dot and the time show while it records. Under it, four buttons choose where the picture comes from:
 
-- **FLIP** (under the screen) switches between the lens on the back and the front lens above the screen, which looks at whoever is looking at the screen. The front lens's preview is mirrored like a phone selfie; the saved photos and videos are not.
+- **3RD**: from behind you, a little above your head, turning as you turn. **FLIP** films you from the front instead. A wall between you and the camera pulls it closer, so it never films from inside one. Set the distance with `Camera.ThirdPersonDistance` (default 1.5 m) or in the desktop window.
+- **1ST**: what you see, from your eyes. SMOOTH works as a stabiliser here.
+- **SELFIE**: through the camera's own lens, the one above the screen that looks at you (its preview is mirrored like a phone selfie; photos and videos are not). **FLIP** switches to the lens on the back, which films whatever the camera points at.
+- **LOCK**: set the camera up in SELFIE where you want it, then press LOCK: it keeps that spot relative to you, follows you as you move and turns as you turn (but doesn't tip when you look up or down), like a camera on a selfie stick. Grip it to move it; it locks again where you let go. Press LOCK again (or SELFIE) to leave it where it is.
+
+In 3RD and 1ST the camera itself stays wherever you left it (carry it to see the screen). 3RD, 1ST and SELFIE are remembered for next time (`Camera.Mode`); LOCK lasts until you leave it or restart the game.
+
+The other buttons, pressed with a fingertip:
+
 - **SMOOTH - / +** sets how much the lens smooths out shaky movement, from OFF to 5. The preview, photos and videos all use the smoothed view.
 - **FOV - / +** sets the field of view, from 20 to 110 degrees in steps of 10.
-- **REC** records MP4 video from the camera, through the same recorder as the desktop recording. Press it again (it reads STOP) to finish. Videos are `twisty-cam-<date>.mp4` in the recording folder, with no evidence log next to them. The very first time, REC fetches ffmpeg first (see [Recording](#recording)); the line under the screen shows the progress, then press REC again. While the screen is being recorded, the camera can't start its own recording.
-- **PHOTO** (or the trigger on a hand holding a handle) saves a 16:9 JPEG, 1080p by default, to `BepInEx/Twisty/Photos`, with a flash and a shutter click only you hear.
+- **FLIP** turns the view around (see above).
+- **MIC** turns your microphone in videos on or off (the same setting as `Recording.MicAudio`); it works while recording too.
+- **REC** records MP4 video from the camera, with sound, through the same recorder as the desktop recording. Press it again (it reads STOP) to finish; the line under the modes says **SAVING VIDEO...** while the sound is added, then **VIDEO SAVED**. Videos are `twisty-cam-<date>.mp4` in the recording folder, with no evidence log next to them. The very first time, REC fetches ffmpeg first (see [Recording](#recording)); the line under the modes shows the progress, then press REC again. While the screen is being recorded, the camera can't start its own recording.
+- **PHOTO** (or the trigger on a hand holding a grip) saves a 16:9 JPEG, 1080p by default, to `BepInEx/Twisty/Photos`, with a flash and a shutter click only you hear.
 
 SMOOTH and FOV are saved in the config, so they stay the way you left them. The camera is about the tablet's size and follows `Tablet.Scale`.
 
-The camera sees what the game's own third-person camera sees, so your own gorilla shows up when you turn it toward yourself. Twisty's nametags and the tablet are left out unless you turn on `Camera.ShowTwistyUi`. Everything stays on your PC: nothing reaches the game's network, and other players don't see the camera.
+In 3RD, SELFIE and LOCK the camera sees what the game's own third-person camera sees, so your own gorilla shows up. In 1ST it sees what your headset sees, the camera included when it's in front of you (its screen shows the picture from a moment before, so it repeats inside itself, like filming a phone's own screen).
+
+Twisty's nametags and tablet (the player checker) show in SELFIE and LOCK shots and are left out of 3RD and 1ST. Change that with `Camera.TwistyUi` or in the desktop window: never, SELFIE and LOCK (the default), or every mode. Alerts and Jarvis's caption hang in front of your eyes, so they only ever show in 1ST, and only with every mode. Everything stays on your PC: nothing reaches the game's network, and other players don't see the camera.
+
+**Frame rate.** The camera draws the scene a second time only when it has to: its preview (30 times a second) only while the screen is in front of you and facing you, and while recording, only the frames the video keeps (30 a second by default), not every frame your headset shows. Photos and videos keep the size you set (`Camera.PhotoHeight`, `Recording.VideoHeight`) even when the game's render scale is lowered, for example by [TwistyFPS](#works-with-twistyfps).
 
 The hold doesn't work on a hand whose X or A is also the record button or Jarvis's button, since those act the moment you press. While a hand holds the camera, that hand's laser is off and its trigger is the shutter.
+
+### Works with TwistyFPS
+
+TwistyFPS, the frame-rate mod, lowers the game's render scale (and adapts it while you play) and switches off the game's third-person desktop camera in VR. The camera works with both: it renders its photos and videos bigger by the same factor so they come out at full size, it doesn't use the third-person camera (3RD is its own view), and it skips every render it doesn't need, which is what matters most on a weak PC. TwistyFPS's texture and shadow settings do show in photos and videos, the same as in your headset.
 
 ## Media controls
 
@@ -213,7 +234,14 @@ The **MEDIA** row on the World page has **<<** (previous), **PLAY/PAUSE** and **
 One toggle starts and stops both outputs. Use the **REC** button on the tablet's Settings page, the desktop window, or a bound controller button. While recording, the tablet header shows `REC m:ss`. Files go to `BepInEx/Twisty/Recordings` (change it with `Recording.Folder`).
 
 - **Evidence log** (`twisty-<date>.jsonl`): four lines a second. Each line has every player's name, user ID, actor number, platform, position, speed, reach, FPS, ping and active flags with reasons.
-- **Video** (`twisty-<date>.mp4`): the desktop view at 30 fps and 720p by default (`Recording.VideoFps`, `Recording.VideoHeight`), encoded to H.264 MP4 by [ffmpeg](https://ffmpeg.org/). There is no audio. If a video comes out upside down, set `Recording.VideoFlip` to 1 or 2.
+- **Video** (`twisty-<date>.mp4`): the desktop view at 30 fps and 720p by default (`Recording.VideoFps`, `Recording.VideoHeight`), encoded to H.264 MP4 by [ffmpeg](https://ffmpeg.org/), with sound (below). If a video comes out upside down, set `Recording.VideoFlip` to 1 or 2.
+
+**Sound.** Videos (the desktop's and the hand camera's) have two kinds of sound, mixed into one AAC track:
+
+- **Game sound** (`Recording.GameAudio`, on by default): everything you hear in the game, taken from the game's own audio output.
+- **Your mic** (`Recording.MicAudio`, on by default; the camera's **MIC** button): your voice as the game's voice chat picks it up, so it is silent while you're muted in Gorilla Tag (or not holding push-to-talk), and there is none outside a room. Twisty never opens the microphone itself. `Recording.MicVolume` (default 1) sets how loud it is against the game.
+
+While recording, the sound goes to `<video>.game.wav` and `<video>.mic.wav`; when you stop, ffmpeg adds it to the MP4 (a few seconds, off the game's thread) and deletes the WAVs. If that fails, the video stays as it is and the WAVs stay next to it, and the desktop window's Record tab says why. The sound starts with the first video frame and gaps (muting, a scene change) are filled with silence, so it stays in sync. Nothing about the sound leaves your PC.
 
 Video needs ffmpeg, and you don't have to install it. The first time you record and none is found (in `BepInEx/Twisty/ffmpeg`, or on PATH), Twisty downloads it once (55 MB; see the network list at the top). That first recording has only the evidence log; recordings after the download have video. The desktop window's Record tab shows the progress and has a **Get it now** button. To use your own ffmpeg instead, set `Recording.FfmpegPath`; it must be a **Windows** build, also on Linux under Proton.
 
@@ -237,10 +265,10 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **Desktop**: `ToggleKey` (default `F2`) and `MirrorToggleKey` (default `F3`).
 - **AI**: `Provider` (0 your endpoint, 1 Claude Code), `Url`, `ApiKey` (plain text) and `Model` for the endpoint, and `ClaudeModel` (`haiku` or `sonnet`, or any model name Claude Code accepts) and `ClaudePath` (empty = find it) for Claude Code.
 - **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, an optional separate `Url` and `ApiKey` for the speech APIs, `SpeechProvider`, `NvidiaVoice`, `NvidiaTtsUrl`, `NvidiaSttUrl`, `Language`, `Actions`, `WebSearch`, `SearchProvider` (auto, tavily, brave, searxng, wikipedia), `SearchKey` (plain text), `SearchUrl`, `Vision` and `VisionModel`.
-- **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight` and `VideoFlip`.
+- **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight`, `VideoFlip`, `GameAudio`, `MicAudio` and `MicVolume` (0.25 to 4, default 1).
 - **Shield**: `Enabled`, `BlockBadEvents`, `FloodLimit` (events per second per player, default 150), `BlockRemoteGrabs`, `AntiKick` and `CrashGuard`.
 - **Hud**: `Enabled`, `Corner` (0 top left, 1 top right, 2 bottom left, 3 bottom right), `LobbyCheck`, `CheaterAlerts`, `AttackAlerts` and `AlertLevel` (3 likely only, 2 suspicious too).
-- **Camera**: `Enabled`, `HoldSeconds` (default 1), `Fov` (degrees, default 70), `Smooth` (0 to 5, default 2), `PhotoHeight` (default 1080), `TriggerShutter`, `ShowTwistyUi` and `Folder` (photos).
+- **Camera**: `Enabled`, `HoldSeconds` (default 1), `Fov` (degrees, default 70), `Smooth` (0 to 5, default 2), `PhotoHeight` (default 1080), `TriggerShutter`, `TwistyUi` (where nametags and the tablet show in shots: 0 never, 1 SELFIE and LOCK, 2 every mode; default 1), `Folder` (photos), `Mode` (0 SELFIE, 1 1ST, 2 3RD) and `ThirdPersonDistance` (metres, default 1.5).
 
 ## Building
 

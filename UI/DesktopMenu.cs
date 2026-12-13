@@ -24,6 +24,8 @@ public sealed class DesktopMenu : MonoBehaviour
     private static readonly string[] ButtonNames = { "None", "X", "A", "L stick", "R stick" };
     private static readonly string[] HudCorners = { "Top left", "Top right", "Bottom left", "Bottom right" };
     private static readonly string[] HudLevels = { "Likely cheaters", "Suspicious too" };
+    private static readonly string[] CameraModes = { "SELFIE", "1ST", "3RD" };
+    private static readonly string[] CameraUiModes = { "Never", "SELFIE and LOCK", "Every mode" };
     private static readonly string[] AiProviders = { "Your API endpoint", "Claude Code" };
 
     private const int WindowId = 0x7457;   // "tW"
@@ -39,6 +41,9 @@ public sealed class DesktopMenu : MonoBehaviour
     private Vector2 _scroll;
     private Vector2 _answerScroll;
     private string _roomCode = "";
+    private const int PickSuper = 1000;
+    private int _pickQueue = -1;   // a queue pressed in the Lobby tab, applied at the next layout pass
+    private int _pickMode = -1;    // a game mode (or PickSuper) pressed there, likewise
     private string _question = "";
     private string _lobbyQuestion = "";
     private string _aiUrl = "", _aiKey = "", _aiModel = "", _claudePath = "", _ffmpeg = "", _folder = "";
@@ -222,10 +227,15 @@ public sealed class DesktopMenu : MonoBehaviour
 
     private void DrawLobby()
     {
+        // Queue and mode presses change what this tab lists, so they are applied at the next layout pass, which keeps
+        // IMGUI's layout and input passes over the same controls.
+        if (Event.current.type == EventType.Layout)
+            ApplyLobbyPicks();
         NetworkSystem? ns = NetworkSystem.Instance;
         bool inRoom = ns != null && ns.InRoom;
+        string playing = Lobby.RoomMode;
         GUILayout.Label(inRoom
-            ? "In room " + ns!.RoomName + "  -  " + ns.RoomPlayerCount + " players"
+            ? "In room " + ns!.RoomName + "  -  " + ns.RoomPlayerCount + " players" + (playing.Length > 0 ? "  -  " + playing : "")
             : "Not in a room", _bold);
 
         GUILayout.Space(8);
@@ -243,12 +253,58 @@ public sealed class DesktopMenu : MonoBehaviour
         GUI.enabled = true;
         GUILayout.EndHorizontal();
 
+        GUILayout.Space(8);
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Queue", GUILayout.Width(80));
+        string queue = Lobby.Queue;
+        for (int q = 0; q < Lobby.Queues.Length; q++)
+        {
+            bool on = string.Equals(queue, Lobby.Queues[q], StringComparison.OrdinalIgnoreCase);
+            GUI.enabled = Lobby.CanPickQueue(q);
+            if (GUILayout.Toggle(on, Lobby.Queues[q], GUI.skin.button, GUILayout.Width(110)) && !on)
+                _pickQueue = q;
+        }
+        GUI.enabled = true;
+        GUILayout.EndHorizontal();
+
+        Lobby.UpdateModes();
+        int modes = Lobby.ModeCount;
+        int cells = modes + (Lobby.HasSuper ? 1 : 0);
+        for (int i = 0; i < cells; i++)
+        {
+            if (i % 4 == 0)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(i == 0 ? "Game mode" : "", GUILayout.Width(80));
+            }
+            bool super = i == modes;
+            bool on = super ? Lobby.SuperOn : Lobby.ModePicked(i);
+            if (GUILayout.Toggle(on, super ? "SUPER" : Lobby.ModeName(i), GUI.skin.button, GUILayout.Width(110)) != on && (super || !on))
+                _pickMode = super ? PickSuper : i;
+            if (i % 4 == 3 || i == cells - 1)
+                GUILayout.EndHorizontal();
+        }
+
         if (Lobby.Status.Length > 0)
             GUILayout.Label(Lobby.Status, _wrap);
         GUILayout.Space(8);
         GUILayout.Label("Joins through the game's own join-by-code (the same as typing the code on the computer). "
             + "Codes are letters and digits only. Hop leaves the room and joins a random public room for the same map, "
-            + "like walking into the map's join trigger.", _wrap);
+            + "like walking into the map's join trigger. The queue and game mode are set on the game's computer, as its "
+            + "QUEUE screen and the map's mode buttons do, and apply when you next join: Hop to switch now. "
+            + "Competitive opens once you beat the obstacle course in City.", _wrap);
+    }
+
+    private void ApplyLobbyPicks()
+    {
+        if (_pickQueue >= 0)
+            Lobby.SetQueue(_pickQueue);
+        if (_pickMode == PickSuper)
+            Lobby.ToggleSuper();
+        else if (_pickMode >= 0 && _pickMode < Lobby.ModeCount)
+            Lobby.PickMode(_pickMode);
+        _pickQueue = -1;
+        _pickMode = -1;
     }
 
     // ------------------------------------------------------------------ players
@@ -625,8 +681,19 @@ public sealed class DesktopMenu : MonoBehaviour
 
         GUI.enabled = !rec.IsRecording;
         Settings.RecordLog.Value = GUILayout.Toggle(Settings.RecordLog.Value, " Evidence log (JSON lines: positions, speed, FPS, flags)");
-        Settings.RecordVideo.Value = GUILayout.Toggle(Settings.RecordVideo.Value, " Video (desktop view, needs ffmpeg, no audio)");
+        Settings.RecordVideo.Value = GUILayout.Toggle(Settings.RecordVideo.Value, " Video (desktop view, needs ffmpeg)");
         GUI.enabled = true;
+        Settings.RecordGameAudio.Value = GUILayout.Toggle(Settings.RecordGameAudio.Value, " Game sound in videos (what you hear)");
+        Settings.RecordMic.Value = GUILayout.Toggle(Settings.RecordMic.Value, " Your mic in videos (as voice chat hears it; silent while muted)");
+        if (Settings.RecordMic.Value)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(string.Format(CultureInfo.InvariantCulture, "Mic loudness {0:0.00}x", Settings.MicVolume.Value), GUILayout.Width(140));
+            Settings.MicVolume.Value = Mathf.Round(GUILayout.HorizontalSlider(Settings.MicVolume.Value, 0.25f, 4f) * 20f) / 20f;
+            GUILayout.EndHorizontal();
+        }
+        if (rec.Saving)
+            GUILayout.Label("Saving the last video (adding its sound)...", _wrap);
 
         GUILayout.Label("Controller button that toggles recording");
         Settings.RecordButton.Value = GUILayout.Toolbar(Settings.RecordButton.Value, ButtonNames);
@@ -695,10 +762,27 @@ public sealed class DesktopMenu : MonoBehaviour
         GUILayout.Label("Hand camera", _bold);
         Settings.CameraEnabled.Value = GUILayout.Toggle(Settings.CameraEnabled.Value,
             " Hold X or A for a second to put the camera in front of you, again to put it away");
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Mode", GUILayout.Width(50));
+        int mode = GUILayout.Toolbar(Mathf.Clamp(Settings.CameraMode.Value, 0, 2), CameraModes);
+        if (mode != Settings.CameraMode.Value)
+            Settings.CameraMode.Value = mode;
+        GUILayout.EndHorizontal();
+        GUILayout.Label("SELFIE: the camera's own lens. 1ST: your view, with the camera in it when it's in front of you. 3RD: behind you. "
+            + "LOCK (on the camera) makes it follow you. The mode buttons on the camera change this too.", _wrap);
+        GUILayout.BeginHorizontal();
+        GUILayout.Label(string.Format(CultureInfo.InvariantCulture, "3RD distance {0:0.0} m", Settings.CameraThirdPersonDistance.Value), GUILayout.Width(140));
+        Settings.CameraThirdPersonDistance.Value = Mathf.Round(GUILayout.HorizontalSlider(Settings.CameraThirdPersonDistance.Value, 0.5f, 4f) * 10f) / 10f;
+        GUILayout.EndHorizontal();
         if (Settings.CameraEnabled.Value && (!HandCam.HandCamera.Usable(true) || !HandCam.HandCamera.Usable(false)))
             GUILayout.Label("X or A is also the record or Jarvis button, so the camera skips that hand. Pick another button for them to use both.", _wrap);
         Settings.CameraTriggerShutter.Value = GUILayout.Toggle(Settings.CameraTriggerShutter.Value, " The trigger on a hand holding the camera takes a photo");
-        Settings.CameraShowTwistyUi.Value = GUILayout.Toggle(Settings.CameraShowTwistyUi.Value, " Show Twisty's nametags and tablet in photos and videos");
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("Nametags and tablet in shots", GUILayout.Width(190));
+        int ui = GUILayout.Toolbar(Mathf.Clamp(Settings.CameraTwistyUi.Value, 0, 2), CameraUiModes);
+        if (ui != Settings.CameraTwistyUi.Value)
+            Settings.CameraTwistyUi.Value = ui;
+        GUILayout.EndHorizontal();
         GUILayout.BeginHorizontal();
         GUILayout.Label("Photos go to " + HandCam.HandCamera.PhotoFolder, _wrap);
         if (GUILayout.Button("Open", GUILayout.Width(70)))

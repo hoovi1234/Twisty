@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
@@ -8,62 +9,94 @@ using GorillaLocomotion;
 using TMPro;
 using Twisty.Config;
 using Twisty.Input;
+using Twisty.Jarvis;
 using Twisty.Recording;
 using Twisty.UI;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace Twisty.HandCam;
 
 /// <summary>
 /// A camera you set up in the world: hold X (left hand) or A (right hand) for a second and it appears in front of you;
-/// hold again to put it away (or, if it is far away, to bring it back).
+/// hold again to put it away (or, if it is far away, to bring it back). The X in its top right corner closes it too.
 /// <para>
-/// The device is drawn in the tablet's glass style: a live preview screen on the left with FLIP (back or front lens)
-/// under it, SMOOTH and FOV steppers, REC and PHOTO on the right, and a handle on each side. Squeeze grip on a handle to carry it (one hand, or both for a
-/// steadier hold); let go and it stays where it is. Buttons are pressed with a fingertip like the tablet, and the
-/// trigger of a hand holding a handle also takes a photo. SMOOTH eases the lens's motion so handheld shots don't shake.
+/// The device is one glass body in the tablet's style with a grip built into each end: squeeze grip on one to carry
+/// it (one hand, or both for a steadier hold); let go and it stays where it is. Its face has the live preview, a mode
+/// row under it (3RD, 1ST, SELFIE, LOCK), SMOOTH and FOV steppers, FLIP and MIC on the left, and REC and PHOTO on the
+/// right. Buttons are pressed with a fingertip like the tablet, and the trigger of a hand holding a grip takes a photo.
 /// </para>
 /// <para>
-/// Photos are JPEGs in <c>BepInEx/Twisty/Photos</c> (GPU readback, encoded off the main thread). REC records video
-/// from this camera through the recorder (<see cref="Recorder.CameraSource"/>). The camera sees what the game's own
-/// third-person camera sees, so your gorilla shows up in shots; Twisty's UI is left out unless
-/// <c>Camera.ShowTwistyUi</c> is on. Everything here is local: nothing reaches the network.
+/// Modes: SELFIE films through the device's own lens, the one facing you (FLIP: the one facing away). LOCK
+/// does the same but keeps the device where it was relative to you (your position and the way you face) as you move;
+/// grip it to move it, and it locks again where you let go. 1ST films your view and 3RD films you from behind (FLIP:
+/// from the front), both while the device stays wherever you left it. SMOOTH eases the lens so shots don't shake.
+/// </para>
+/// <para>
+/// Photos are JPEGs in <c>BepInEx/Twisty/Photos</c> (GPU readback, encoded off the main thread). REC records video,
+/// with the game's sound and your microphone, from this camera through the recorder (<see cref="Recorder.CameraSource"/>).
+/// The lens renders only what it needs: the preview while you can see the screen, and while recording just the
+/// frames the video uses; photos and videos keep their full size when the game's render scale is lowered (by
+/// TwistyFPS, for one). Everything here is local: nothing reaches the network.
 /// </para>
 /// </summary>
 public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
 {
+    /// <summary>Where the picture comes from.</summary>
+    internal enum Mode
+    {
+        /// <summary>The device's own lens, wherever the device is.</summary>
+        Selfie = 0,
+        /// <summary>Your eyes.</summary>
+        First = 1,
+        /// <summary>Behind you (FLIP: in front of you).</summary>
+        Third = 2,
+        /// <summary>The device's lens, with the device following you.</summary>
+        Lock = 3,
+    }
+
     public static HandCamera? Instance { get; private set; }
 
     public bool IsOpen { get; private set; }
     internal string? LastPhotoPath { get; private set; }
     internal int PhotosTaken { get; private set; }
-    /// <summary>True when the front lens (above the screen, facing whoever looks at the screen) is in use.</summary>
-    internal bool Flipped { get; private set; }
+    internal Mode CurrentMode => _mode;
 
     // ---- device layout (device-local metres; faces look toward -Z, the player; the lens looks along +Z) ------
-    private const float W = 0.24f, H = 0.12f, Pad = 0.008f, G = 0.004f;
-    private const float ScreenW = 0.14f, ScreenH = ScreenW * 9f / 16f;
-    private const float ScreenCx = -W * 0.5f + Pad + ScreenW * 0.5f;
-    private const float ScreenCy = H * 0.5f - Pad - ScreenH * 0.5f;
-    private const float FrontLensY = H * 0.5f - 0.0028f;   // in the strip above the screen
-    private const float HandleGap = 0.026f, HandleBarW = 0.024f, HandleH = 0.105f, HandleY = -0.004f;
-    private const float HandleX = W * 0.5f + HandleGap + HandleBarW * 0.5f;
-    private const float Outer = HandleX + HandleBarW * 0.5f;
-    // How close a hand must be to a handle to grab it (device-local).
-    private const float GrabMarginXY = 0.035f, GrabMarginZ = 0.07f;
+    // The face between the grips: a left column, the screen with the mode row and a hint under it, a right column.
+    private const float CW = 0.25f, CH = 0.124f, Pad = 0.008f, G = 0.004f;
+    private const float Top = CH * 0.5f, Bottom = -CH * 0.5f;
+    private const float ColW = 0.044f, ColGap = 0.006f;
+    private const float LeftColX = -CW * 0.5f + ColW * 0.5f, RightColX = CW * 0.5f - ColW * 0.5f;
+    private const float FrameW = CW - 2f * (ColW + ColGap), FrameBorder = 0.0025f;
+    private const float ScreenW = FrameW - 2f * FrameBorder, ScreenH = ScreenW * 9f / 16f;
+    private const float ScreenCy = Top - FrameBorder - ScreenH * 0.5f;
+    private const float ModeH = 0.018f;
+    private const float ModeY = ScreenCy - ScreenH * 0.5f - FrameBorder - G - ModeH * 0.5f;
+    private const float InfoY = (ModeY - ModeH * 0.5f + Bottom) * 0.5f;
+    private const float FrontLensY = Top + Pad * 0.5f;   // in the strip above the screen
+    // The grips, built into the ends of the body.
+    private const float GripW = 0.028f, GripH = CH - 0.006f;
+    private const float GripX = CW * 0.5f + 0.007f + GripW * 0.5f;
+    private const float BodyW = 2f * (GripX + GripW * 0.5f + Pad), BodyH = CH + 2f * Pad;
+    // How close a hand must be to a grip to take it (device-local): generous outward, tight toward the buttons.
+    private const float GrabOut = 0.035f, GrabIn = 0.012f, GrabY = 0.03f, GrabZ = 0.07f;
 
     // ---- behaviour ---------------------------------------------------------------------------------------
     private const float OpenSeconds = 0.15f, CloseSeconds = 0.09f;
     private const float PreviewFps = 30f;
     private const int PreviewWidth = 512, PreviewHeight = 288;
     private const float MinEffectiveScale = 0.8f;
-    /// <summary>The device is designed at 0.24 x 0.12 m (handles excluded) and shown this much bigger.</summary>
+    /// <summary>The device is designed at the sizes above and shown this much bigger.</summary>
     private const float DeviceScale = 1.3f;
     private const int FovStep = 10, FovMin = 20, FovMax = 110, SmoothMax = 5;
     /// <summary>Lens rotation easing per SMOOTH level (1/s; 0 = none). Position eases twice as fast.</summary>
     private static readonly float[] s_smoothRates = { 0f, 20f, 12f, 7f, 4f, 2.2f };
+    /// <summary>The mode row, left to right.</summary>
+    private static readonly Mode[] s_modeRow = { Mode.Third, Mode.First, Mode.Selfie, Mode.Lock };
+    private static readonly string[] s_modeLabels = { "3RD", "1ST", "SELFIE", "LOCK" };
 
     private GameObject? _root;
     private Transform? _rootT;
@@ -74,35 +107,58 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     private Renderer? _flash;
     private GameObject? _recDot;
     private TextMeshPro? _recTime, _info, _smoothValue, _fovValue;
-    private GlassButton? _photo, _rec, _flip, _smoothDown, _smoothUp, _fovDown, _fovUp;
+    private GlassButton? _photo, _rec, _flip, _mic, _close, _smoothDown, _smoothUp, _fovDown, _fovUp;
+    private readonly GlassButton?[] _modeButtons = new GlassButton?[4];
     private readonly GameObject?[] _handles = new GameObject?[2];
     private readonly GlassTone[] _handleTone = { GlassTone.Raised, GlassTone.Raised };
     private readonly ButtonPresser[] _pressers = { new(), new() };
 
     private Camera? _cam;
-    private RenderTexture? _preview;
+    private RenderTexture? _frame;     // what the lens draws when it isn't recording
+    private RenderTexture? _preview;   // what the screen shows: a copy of the last picture, never the one being drawn
+    private RenderTexture? _drawnInto; // drawn last frame; copied to the screen next frame
+    private readonly List<Renderer> _ownRenderers = new(96);
+    private bool _deviceInShot;        // the device's renderers are on a layer the lens draws, for this one picture
+    private bool _uiHiddenForShot;     // alerts and Jarvis's caption are hidden for this one picture
     private RenderTexture? _video;
     private RenderTexture? _photoRt;
+    private RenderTexture? _photoOut;
     private float _nextPreview;
     private bool _capturing;
 
     private AudioSource? _audio;
     private AudioClip? _click;
 
+    // mode and lens
+    private Mode _mode = Mode.Selfie;
+    private bool _modeLoaded;
+    private int _savedMode = -1;       // Camera.Mode as last seen, to follow changes made in the desktop window
+    private bool _selfieBack;          // SELFIE / LOCK: the back lens (default: the front one, facing whoever looks at the screen)
+    private bool _thirdFront;          // 3RD: from the front (default: from behind)
+    private bool _hasLock;
+    private Vector3 _lockPos;          // device position in your frame, per unit of player scale
+    private Quaternion _lockRot = Quaternion.identity;
+    private bool _hasLens;
+    private Mode _lensMode;
+    private Vector3 _lensOffset;       // from the lens anchor (you, or the world origin in SELFIE)
+    private Quaternion _lensRot = Quaternion.identity;
+
     private bool _closing;
     private float _animStart;
     private Vector3 _pos;
     private Quaternion _rot = Quaternion.identity;
-    private bool _hasLens;
-    private Vector3 _lensPos;
-    private Quaternion _lensRot = Quaternion.identity;
     private float _flashUntil;
     private float _statusUntil;
     private bool _statusShown = true;
+    private int _shownHint = -1;
     private int _shownRecSecs = int.MinValue;
     private int _shownSmooth = -1, _shownFov = -1;
     private int _shownFfmpeg = -1;
+    private int _shownMode = -1;
+    private int _shownFlip = -1;
+    private int _shownMic = -1;
     private bool _ffmpegBusy;
+    private bool _awaitSave;           // this camera's video is still being finished (sound added)
 
     // per hand (0 left, 1 right)
     private readonly float[] _holdStart = { -1f, -1f };
@@ -110,8 +166,8 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     private readonly int[] _holdTicks = new int[2];
     private readonly bool[] _gripPrev = new bool[2];
     private readonly bool[] _grab = new bool[2];
-    private readonly int[] _grabSide = new int[2];   // which handle: 0 left, 1 right
-    private readonly int[] _near = { -1, -1 };      // the handle a free hand is near, or -1
+    private readonly int[] _grabSide = new int[2];   // which grip: 0 left, 1 right
+    private readonly int[] _near = { -1, -1 };      // the grip a free hand is near, or -1
     private Vector3 _grabPos;                        // device pose in the grab frame
     private Quaternion _grabRot = Quaternion.identity;
 
@@ -124,6 +180,19 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         _audio.volume = 0.6f;
     }
 
+    private void OnEnable()
+    {
+        RenderPipelineManager.beginCameraRendering += OnBeginCamera;
+        RenderPipelineManager.endCameraRendering += OnEndCamera;
+    }
+
+    private void OnDisable()
+    {
+        RenderPipelineManager.beginCameraRendering -= OnBeginCamera;
+        RenderPipelineManager.endCameraRendering -= OnEndCamera;
+        EndOwnShot();
+    }
+
     private void OnDestroy()
     {
         if (Recorder.CameraSource == (Recorder.IFrameSource)this)
@@ -132,9 +201,11 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             Destroy(_root);
         if (_cam != null)
             Destroy(_cam.gameObject);
+        DestroySafe(_frame);
         DestroySafe(_preview);
         DestroySafe(_video);
         DestroySafe(_photoRt);
+        DestroySafe(_photoOut);
         DestroySafe(_screenMat);
         DestroySafe(_click);
         if (Instance == this)
@@ -152,10 +223,13 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     /// <summary>The camera's current picture, for the recorder. Null while closed.</summary>
     public RenderTexture? Frame => IsOpen && _cam != null && _cam.targetTexture == _video ? _video : null;
 
-    /// <summary>Takes out the camera in front of you (or brings it back there).</summary>
+    /// <summary>Takes out the camera in front of you (or, locked, where you locked it; or brings it back).</summary>
     public void Open(bool fromLeft)
     {
-        if (!EnsureBuilt() || !SpawnPose(out _pos, out _rot))
+        if (!EnsureBuilt())
+            return;
+        LoadMode();
+        if (!(_mode == Mode.Lock && LockedPose(out _pos, out _rot)) && !SpawnPose(out _pos, out _rot))
             return;
         IsOpen = true;
         _closing = false;
@@ -182,7 +256,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             _cam.enabled = false;
     }
 
-    /// <summary>True while that hand holds a handle (its laser steps aside and its trigger is the shutter).</summary>
+    /// <summary>True while that hand holds a grip (its laser steps aside and its trigger is the shutter).</summary>
     internal bool IsHeldBy(bool left) => IsOpen && _grab[left ? 0 : 1];
 
     /// <summary>True while a point is near the open camera, so the laser can step aside.</summary>
@@ -191,7 +265,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         if (!IsOpen || _bodyT == null || _root == null || !_root.activeInHierarchy)
             return false;
         Vector3 p = _bodyT.InverseTransformPoint(world);
-        return Mathf.Abs(p.x) <= Outer + margin && Mathf.Abs(p.y) <= H * 0.5f + margin && Mathf.Abs(p.z) <= margin + 0.05f;
+        return Mathf.Abs(p.x) <= BodyW * 0.5f + margin && Mathf.Abs(p.y) <= BodyH * 0.5f + margin && Mathf.Abs(p.z) <= margin + 0.05f;
     }
 
     // ------------------------------------------------------------------ frame loop
@@ -236,6 +310,9 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             bool animDone = Time.unscaledTime - _animStart >= OpenSeconds;
             for (int h = 0; h < 2; h++)
                 _pressers[h].Update(_rootT!, _grab[h] ? null : HandInput.FingerTip(h == 0), animDone);
+            if (!IsOpen)
+                return;   // its X was pressed
+            SyncModeSetting();
             UpdateHandles();
             RenderPolicy();
             RefreshUi();
@@ -289,6 +366,8 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
 
     private bool OutOfReach()
     {
+        if (_mode == Mode.Lock)
+            return false;   // it is always where you locked it
         Transform? head = HandInput.Head;
         if (head == null)
             return false;
@@ -336,7 +415,9 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
 
     // ------------------------------------------------------------------ grabbing
 
-    /// <summary>Grip on a handle picks the camera up; releasing grip lets go, and it stays where it is.</summary>
+    /// <summary>
+    /// Grip on a grip picks the camera up; releasing lets go, and it stays where it is (locked: it locks again there).
+    /// </summary>
     private void PollGrab(bool left)
     {
         int h = left ? 0 : 1;
@@ -353,11 +434,13 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
                 return;
             _grab[h] = false;
             Regrab();
+            if (_mode == Mode.Lock && !_grab[0] && !_grab[1])
+                CaptureLock();
             HandInput.Haptic(left, 0.1f, 0.02f);
             return;
         }
 
-        int side = NearHandle(left);
+        int side = NearGrip(left);
         _near[h] = side;
         if (!pressed || side < 0)
             return;
@@ -368,19 +451,19 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         HandInput.Haptic(left, 0.3f, 0.04f);
     }
 
-    /// <summary>The handle (0 left, 1 right) this hand is close enough to grab, or -1.</summary>
-    private int NearHandle(bool left)
+    /// <summary>The grip (0 left, 1 right) this hand is close enough to take, or -1.</summary>
+    private int NearGrip(bool left)
     {
         Transform? hand = HandInput.HandFollower(left);
         if (hand == null || _bodyT == null)
             return -1;
         Vector3 p = _bodyT.InverseTransformPoint(hand.position);
-        if (Mathf.Abs(p.y - HandleY) > HandleH * 0.5f + GrabMarginXY || Mathf.Abs(p.z) > GrabMarginZ)
+        if (Mathf.Abs(p.y) > GripH * 0.5f + GrabY || Mathf.Abs(p.z) > GrabZ)
             return -1;
-        float reach = HandleBarW * 0.5f + GrabMarginXY;
-        if (Mathf.Abs(p.x + HandleX) <= reach)
-            return 0;
-        return Mathf.Abs(p.x - HandleX) <= reach ? 1 : -1;
+        float x = Mathf.Abs(p.x);
+        if (x < GripX - GripW * 0.5f - GrabIn || x > GripX + GripW * 0.5f + GrabOut)
+            return -1;
+        return p.x < 0f ? 0 : 1;
     }
 
     /// <summary>Remembers where the device sits in the current grab frame, so it doesn't jump when hands change.</summary>
@@ -458,6 +541,57 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         return true;
     }
 
+    /// <summary>
+    /// Your frame: the head's position, turned only by the way you face (around the player's up), so a locked camera
+    /// or the 3RD view turns with you but doesn't tip when you look up or down.
+    /// </summary>
+    private static bool PlayerFrame(out Vector3 pos, out Quaternion rot, out Vector3 up)
+    {
+        pos = Vector3.zero;
+        rot = Quaternion.identity;
+        up = GTPlayerTransform.Up;
+        if (up.sqrMagnitude < 0.5f)
+            up = Vector3.up;
+        Transform? head = HandInput.Head;
+        if (head == null)
+            return false;
+        Vector3 f = Vector3.ProjectOnPlane(head.forward, up);
+        if (f.sqrMagnitude < 0.04f)
+        {
+            // Looking almost straight down (or up): the top of the head points the way you face (or away).
+            f = Vector3.ProjectOnPlane(Vector3.Dot(head.forward, up) < 0f ? head.up : -head.up, up);
+            if (f.sqrMagnitude < 1e-6f)
+                return false;
+        }
+        pos = head.position;
+        rot = Quaternion.LookRotation(f.normalized, up);
+        return true;
+    }
+
+    /// <summary>LOCK: remembers where the device is relative to you.</summary>
+    private void CaptureLock()
+    {
+        if (!PlayerFrame(out Vector3 fp, out Quaternion fr, out _))
+            return;
+        float s = Mathf.Max(HandInput.PlayerScale, 0.1f);
+        Quaternion inv = Quaternion.Inverse(fr);
+        _lockPos = inv * (_pos - fp) / s;
+        _lockRot = inv * _rot;
+        _hasLock = true;
+    }
+
+    /// <summary>LOCK: where the device belongs relative to you now (it follows your size too).</summary>
+    private bool LockedPose(out Vector3 pos, out Quaternion rot)
+    {
+        pos = Vector3.zero;
+        rot = Quaternion.identity;
+        if (!_hasLock || !PlayerFrame(out Vector3 fp, out Quaternion fr, out _))
+            return false;
+        pos = fp + fr * (_lockPos * Mathf.Max(HandInput.PlayerScale, 0.1f));
+        rot = fr * _lockRot;
+        return true;
+    }
+
     private bool Place()
     {
         if (_deviceT == null)
@@ -466,6 +600,11 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         {
             _pos = pos + rot * _grabPos;
             _rot = rot * _grabRot;
+        }
+        else if (_mode == Mode.Lock && LockedPose(out Vector3 lp, out Quaternion lr))
+        {
+            _pos = lp;
+            _rot = lr;
         }
         float playerScale = HandInput.PlayerScale;
         float userScale = Settings.TabletScale != null ? Mathf.Clamp(Settings.TabletScale.Value, 0.8f, 2f) : 1f;
@@ -502,7 +641,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         return true;
     }
 
-    /// <summary>Handle tones: accent while held, hover while a free hand is close enough to grab.</summary>
+    /// <summary>Grip tones: accent while held, hover while a free hand is close enough to take it.</summary>
     private void UpdateHandles()
     {
         for (int side = 0; side < 2; side++)
@@ -524,6 +663,93 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         }
     }
 
+    // ------------------------------------------------------------------ modes
+
+    private void LoadMode()
+    {
+        if (_modeLoaded)
+            return;
+        _modeLoaded = true;
+        _savedMode = Settings.CameraMode != null ? Settings.CameraMode.Value : 0;
+        _mode = FromSetting(_savedMode);
+    }
+
+    private static Mode FromSetting(int value) => value switch
+    {
+        1 => Mode.First,
+        2 => Mode.Third,
+        _ => Mode.Selfie,
+    };
+
+    /// <summary>Follows a mode picked in the desktop window (it also unlocks).</summary>
+    private void SyncModeSetting()
+    {
+        int saved = Settings.CameraMode != null ? Settings.CameraMode.Value : 0;
+        if (saved == _savedMode)
+            return;
+        _savedMode = saved;
+        Mode m = FromSetting(saved);
+        if (m != _mode)
+        {
+            _mode = m;
+            _hasLens = false;
+            _statusUntil = 0f;
+        }
+    }
+
+    /// <summary>
+    /// A mode button. LOCK locks the device where it is now (relative to you); pressed again, or SELFIE pressed, it
+    /// unlocks and the device stays where it is. 3RD, 1ST and SELFIE are saved for next time.
+    /// </summary>
+    private void SetMode(Mode mode)
+    {
+        if (mode == Mode.Lock)
+        {
+            if (_mode == Mode.Lock)
+            {
+                _mode = Mode.Selfie;
+            }
+            else
+            {
+                CaptureLock();
+                if (!_hasLock)
+                    return;
+                _mode = Mode.Lock;
+            }
+        }
+        else
+        {
+            _mode = mode;
+        }
+        if (_mode != Mode.Lock && Settings.CameraMode != null)
+        {
+            Settings.CameraMode.Value = (int)_mode;
+            _savedMode = (int)_mode;
+        }
+        _hasLens = false;
+        _statusUntil = 0f;   // show the new mode's hint now
+    }
+
+    /// <summary>FLIP turns the view around: the other lens in SELFIE / LOCK, the other side of you in 3RD.</summary>
+    private void Flip()
+    {
+        if (_mode == Mode.Third)
+            _thirdFront = !_thirdFront;
+        else if (_mode != Mode.First)
+            _selfieBack = !_selfieBack;
+        _hasLens = false;
+        _statusUntil = 0f;
+    }
+
+    /// <summary>FLIP is lit when the view is turned from the mode's usual one.</summary>
+    private bool Flipped => _mode == Mode.Third ? _thirdFront : _mode != Mode.First && _selfieBack;
+
+    private static void ToggleMic()
+    {
+        if (Settings.RecordMic != null)
+            Settings.RecordMic.Value = !Settings.RecordMic.Value;
+    }
+
     // ------------------------------------------------------------------ the lens camera
 
     private static int SmoothLevel => Settings.CameraSmooth != null ? Mathf.Clamp(Settings.CameraSmooth.Value, 0, SmoothMax) : 2;
@@ -531,88 +757,349 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     private static int Fov => Settings.CameraFov != null ? Mathf.Clamp(Settings.CameraFov.Value, FovMin, FovMax) : 70;
 
     /// <summary>
-    /// Aims the lens (eased by SMOOTH) and decides what it renders this frame: the preview at 30 fps, every frame into
-    /// the video texture while REC records from it, and nothing while a photo frame is being taken (that frame owns
-    /// the camera).
+    /// Where the lens should be this frame. The anchor is what the eased offset is measured from: you (LOCK, 1ST,
+    /// 3RD), so moving fast doesn't leave the lens behind, or the world (SELFIE).
+    /// </summary>
+    private bool LensTarget(out Vector3 anchor, out Vector3 pos, out Quaternion rot)
+    {
+        anchor = Vector3.zero;
+        pos = Vector3.zero;
+        rot = Quaternion.identity;
+        switch (_mode)
+        {
+            case Mode.First:
+            {
+                Transform? eyes = Eyes();
+                if (eyes == null)
+                    return false;
+                anchor = pos = eyes.position;
+                rot = eyes.rotation;
+                return true;
+            }
+            case Mode.Third:
+                return ThirdPersonPose(_thirdFront, out anchor, out pos, out rot);
+            default:
+            {
+                if (_bodyT == null)
+                    return false;
+                bool front = !_selfieBack;
+                pos = front
+                    ? _bodyT.TransformPoint(new Vector3(0f, FrontLensY, -0.003f))
+                    : _bodyT.TransformPoint(new Vector3(0f, ScreenCy, 0.004f));
+                rot = Quaternion.LookRotation(front ? -_bodyT.forward : _bodyT.forward, _bodyT.up);
+                if (_mode == Mode.Lock && PlayerFrame(out Vector3 head, out _, out _))
+                    anchor = head;
+                return true;
+            }
+        }
+    }
+
+    /// <summary>The headset's camera (your eyes), or the head.</summary>
+    private static Transform? Eyes()
+    {
+        GTPlayer? player = GTPlayer.Instance;
+        if (player != null && player.mainCamera != null)
+            return player.mainCamera.transform;
+        return HandInput.Head;
+    }
+
+    /// <summary>
+    /// 3RD: behind you (or in front), a little above your head and looking slightly down at it, turned with you.
+    /// Walls between you and that spot pull it in, so it never films from inside one.
+    /// </summary>
+    private static bool ThirdPersonPose(bool front, out Vector3 anchor, out Vector3 pos, out Quaternion rot)
+    {
+        pos = Vector3.zero;
+        rot = Quaternion.identity;
+        if (!PlayerFrame(out anchor, out Quaternion frame, out Vector3 up))
+            return false;
+        float s = Mathf.Max(HandInput.PlayerScale, 0.1f);
+        float dist = (Settings.CameraThirdPersonDistance != null ? Mathf.Clamp(Settings.CameraThirdPersonDistance.Value, 0.5f, 4f) : 1.5f) * s;
+        Vector3 head = anchor;
+        Vector3 want = head + frame * (front ? Vector3.forward : Vector3.back) * dist + up * (0.35f * s);
+        Vector3 ray = want - head;
+        float len = ray.magnitude;
+        if (len > 1e-4f)
+        {
+            ray /= len;
+            GTPlayer? player = GTPlayer.Instance;
+            int mask = player != null ? player.locomotionEnabledLayers.value : Physics.DefaultRaycastLayers;
+            if (Physics.SphereCast(head, 0.08f * s, ray, out RaycastHit hit, len, mask, QueryTriggerInteraction.Ignore))
+                want = head + ray * Mathf.Max(hit.distance - 0.02f * s, 0.15f * s);
+        }
+        pos = want;
+        Vector3 look = head + up * (0.15f * s) - want;
+        rot = look.sqrMagnitude > 1e-8f ? Quaternion.LookRotation(look, up) : frame;
+        return true;
+    }
+
+    /// <summary>
+    /// Aims the lens (eased by SMOOTH) and decides what it renders this frame: while REC records from it, only the
+    /// frames the video takes; otherwise the preview at 30 fps while you can see the screen. Nothing while a photo
+    /// frame is being taken (that frame owns the camera).
     /// </summary>
     private void RenderPolicy()
     {
         if (_cam == null || _bodyT == null || _capturing)
             return;
-        Vector3 lens = Flipped
-            ? _bodyT.TransformPoint(new Vector3(ScreenCx, FrontLensY, -0.003f))
-            : _bodyT.TransformPoint(new Vector3(ScreenCx, ScreenCy, 0.004f));
-        Quaternion look = Quaternion.LookRotation(Flipped ? -_bodyT.forward : _bodyT.forward, _bodyT.up);
-        float rate = s_smoothRates[SmoothLevel];
-        if (!_hasLens || rate <= 0f)
+        if (_deviceInShot || _uiHiddenForShot)
+            EndOwnShot();   // the lens's last picture didn't finish
+        if (_drawnInto != null)
         {
-            _lensPos = lens;
-            _lensRot = look;
-            _hasLens = true;
+            CopyToScreen(_drawnInto);
+            _drawnInto = null;
         }
-        else
+        if (LensTarget(out Vector3 anchor, out Vector3 pos, out Quaternion look))
         {
-            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
-            _lensPos = Vector3.Lerp(_lensPos, lens, 1f - Mathf.Exp(-rate * 2f * dt));
-            _lensRot = Quaternion.Slerp(_lensRot, look, 1f - Mathf.Exp(-rate * dt));
+            Vector3 offset = pos - anchor;
+            float rate = s_smoothRates[SmoothLevel];
+            if (!_hasLens || rate <= 0f || _lensMode != _mode)
+            {
+                _lensOffset = offset;
+                _lensRot = look;
+                _lensMode = _mode;
+                _hasLens = true;
+            }
+            else
+            {
+                float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+                _lensOffset = Vector3.Lerp(_lensOffset, offset, 1f - Mathf.Exp(-rate * 2f * dt));
+                _lensRot = Quaternion.Slerp(_lensRot, look, 1f - Mathf.Exp(-rate * dt));
+            }
+            _cam.transform.SetPositionAndRotation(anchor + _lensOffset, _lensRot);
         }
-        _cam.transform.SetPositionAndRotation(_lensPos, _lensRot);
+        float scale = Mathf.Max(HandInput.PlayerScale, 0.1f);
         _cam.fieldOfView = Fov;
-        _cam.nearClipPlane = 0.02f * Mathf.Max(HandInput.PlayerScale, 0.1f);
-        _cam.cullingMask = CullingMask();
+        Camera? eyes = _mode == Mode.First ? EyeCamera() : null;
+        _cam.nearClipPlane = eyes != null ? eyes.nearClipPlane : (_mode == Mode.Third ? 0.05f : 0.02f) * scale;
+        _cam.cullingMask = CullingMask(_mode);
 
         Recorder? rec = Recorder.Instance;
         bool recording = rec != null && rec.RecordingFromCamera;
-        RenderTexture want = recording ? EnsureVideoTexture() : _preview!;
+        RenderTexture want = recording ? EnsureVideoTexture() : _frame!;
         if (_cam.targetTexture != want)
-        {
             _cam.targetTexture = want;
-            _screenMat!.SetTexture("_BaseMap", want);
+        bool render;
+        if (recording)
+        {
+            render = rec!.CameraFrameDue;
         }
-        float now = Time.unscaledTime;
-        bool render = recording || now >= _nextPreview;
-        if (render && !recording)
-            _nextPreview = Mathf.Max(_nextPreview + 1f / PreviewFps, now);
+        else
+        {
+            float now = Time.unscaledTime;
+            render = now >= _nextPreview && ScreenInView();
+            if (render)
+                _nextPreview = Mathf.Max(_nextPreview + 1f / PreviewFps, now);
+        }
         _cam.enabled = render;
 
         // The front lens's preview is mirrored, like a phone selfie; saved photos and videos are not.
+        bool mirror = _mode is Mode.Selfie or Mode.Lock && !_selfieBack;
         Vector3 sc = _screen!.transform.localScale;
-        float wantX = Flipped ? -ScreenW : ScreenW;
+        float wantX = mirror ? -ScreenW : ScreenW;
         if (!Mathf.Approximately(sc.x, wantX))
             _screen.transform.localScale = new Vector3(wantX, sc.y, 1f);
+    }
+
+    /// <summary>True when you could be looking at the screen: in front of you, facing you, not far off.</summary>
+    private bool ScreenInView()
+    {
+        Transform? head = HandInput.Head;
+        if (head == null || _bodyT == null)
+            return true;
+        Vector3 d = _bodyT.position - head.position;
+        float dist = d.magnitude;
+        if (dist < 0.05f)
+            return true;
+        if (dist > 8f * Mathf.Max(HandInput.PlayerScale, 0.3f))
+            return false;
+        if (Vector3.Dot(head.forward, d) < 0.2f * dist)
+            return false;   // well outside where you look
+        return Vector3.Dot(_bodyT.forward, d) > 0f;   // the screen faces -Z: you are on that side
+    }
+
+    private static Camera? EyeCamera()
+    {
+        GTPlayer? player = GTPlayer.Instance;
+        if (player != null && player.mainCamera != null)
+            return player.mainCamera;
+        return Camera.main;
+    }
+
+    /// <summary>
+    /// How much bigger to render so the picture keeps its size when the game's render scale is below 1 (TwistyFPS
+    /// lowers it, and adapts it to your frame rate). URP renders every camera, including this one, at that scale and
+    /// stretches it to the target; a target this much bigger is rendered at the size asked for, then scaled to it.
+    /// </summary>
+    private static float RenderScaleBoost()
+    {
+        if (GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset urp)
+            return 1f;
+        float s = urp.renderScale;
+        // URP ignores scales within 0.05 of 1 (the game itself runs at 0.95, which it does apply).
+        return s >= 1f || s <= 0.05f || Mathf.Abs(1f - s) < 0.05f ? 1f : Mathf.Min(1f / s, 2.5f);
+    }
+
+    private static void Boosted(int w, int h, out int bw, out int bh)
+    {
+        float boost = RenderScaleBoost();
+        bw = Mathf.Min(Mathf.RoundToInt(w * boost), 4096) & ~1;
+        bh = Mathf.Min(Mathf.RoundToInt(h * boost), 4096) & ~1;
     }
 
     private RenderTexture EnsureVideoTexture()
     {
         int h = (Settings.VideoHeight != null ? Settings.VideoHeight.Value : 720) & ~1;
         int w = Mathf.RoundToInt(h * 16f / 9f) & ~1;
-        if (_video == null || _video.width != w || _video.height != h)
+        Boosted(w, h, out int bw, out int bh);
+        if (_video == null || _video.width != bw || _video.height != bh)
         {
+            if (_cam != null && _cam.targetTexture == _video)
+                _cam.targetTexture = null;
             DestroySafe(_video);
-            _video = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { name = "TwistyCameraVideo" };
+            _video = new RenderTexture(bw, bh, 24, RenderTextureFormat.ARGB32) { name = "TwistyCameraVideo" };
         }
         return _video;
     }
 
     /// <summary>
-    /// What the game's third-person camera sees (so your own gorilla is in the shot), minus what the game hides from
-    /// its own camera (<c>LCKHide</c>) and, unless asked for, Twisty's UI layer.
+    /// SELFIE, LOCK and 3RD: what the game's third-person camera sees, so your own gorilla is in the shot. 1ST: what
+    /// your headset sees. Both minus what the game hides from its own camera (<c>LCKHide</c>) and Twisty's UI layer,
+    /// unless <c>Camera.TwistyUi</c> puts the nametags and tablet in this mode's shots (by default SELFIE and LOCK).
+    /// In 1ST the camera itself is drawn anyway (see <see cref="OnBeginCamera"/>).
     /// </summary>
-    private static int CullingMask()
+    private static int CullingMask(Mode mode)
     {
         int mask = ~0;
-        GorillaTagger? tagger = GorillaTagger.Instance;
-        Camera? third = tagger != null && tagger.thirdPersonCamera != null ? tagger.thirdPersonCamera.GetComponentInChildren<Camera>() : null;
-        if (third != null)
-            mask = third.cullingMask;
-        else if (Camera.main != null)
-            mask = Camera.main.cullingMask;
+        Camera? source = null;
+        if (mode == Mode.First)
+        {
+            source = EyeCamera();
+        }
+        else
+        {
+            GorillaTagger? tagger = GorillaTagger.Instance;
+            // The camera, not its GameObject, is what TwistyFPS switches off in VR; it is still found here.
+            source = tagger != null && tagger.thirdPersonCamera != null ? tagger.thirdPersonCamera.GetComponentInChildren<Camera>(true) : null;
+            if (source == null)
+                source = Camera.main;
+        }
+        if (source != null)
+            mask = source.cullingMask;
         int hide = LayerMask.NameToLayer("LCKHide");
         if (hide >= 0)
             mask &= ~(1 << hide);
-        if (Settings.CameraShowTwistyUi == null || !Settings.CameraShowTwistyUi.Value)
+        if (!TwistyUiInShot(mode))
             mask &= ~(1 << GlassTheme.Layer);
         return mask;
+    }
+
+    /// <summary>True when Twisty's nametags and tablet belong in this mode's shots (<c>Camera.TwistyUi</c>).</summary>
+    private static bool TwistyUiInShot(Mode mode)
+    {
+        int ui = Settings.CameraTwistyUi != null ? Settings.CameraTwistyUi.Value : 1;
+        return ui >= 2 || (ui == 1 && mode is Mode.Selfie or Mode.Lock);
+    }
+
+    // ------------------------------------------------------------------ the lens's own picture
+
+    /// <summary>
+    /// Just before the lens draws. 1ST: the camera in your hands is part of what you see, so its renderers move to a
+    /// layer the lens draws, for this one picture only (Twisty's UI layer stays out unless asked for). Other modes,
+    /// when Twisty's UI is in the shot: alerts and Jarvis's caption hang in front of your eyes (alerts draw over
+    /// everything), so they are hidden from it.
+    /// </summary>
+    private void OnBeginCamera(ScriptableRenderContext context, Camera cam)
+    {
+        if (cam != _cam || _root == null)
+            return;
+        try
+        {
+            int mask = cam.cullingMask;
+            int ui = 1 << GlassTheme.Layer;
+            if (_mode == Mode.First)
+            {
+                int layer = (mask & ui) != 0 ? -1 : LowestLayer(mask);
+                if (layer >= 0)
+                {
+                    _root.GetComponentsInChildren(false, _ownRenderers);
+                    for (int i = 0; i < _ownRenderers.Count; i++)
+                        _ownRenderers[i].gameObject.layer = layer;
+                    _deviceInShot = true;
+                }
+            }
+            else if ((mask & ui) != 0)
+            {
+                Hud.Instance?.HideFromCamera(true);
+                JarvisCaption.HideFromCamera(true);
+                _uiHiddenForShot = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Once("HandCamera.BeginShot", ex);
+        }
+    }
+
+    private void OnEndCamera(ScriptableRenderContext context, Camera cam)
+    {
+        if (cam != _cam)
+            return;
+        try
+        {
+            _drawnInto = cam.targetTexture;
+            EndOwnShot();
+        }
+        catch (Exception ex)
+        {
+            Log.Once("HandCamera.EndShot", ex);
+        }
+    }
+
+    /// <summary>Puts back what <see cref="OnBeginCamera"/> changed.</summary>
+    private void EndOwnShot()
+    {
+        if (_deviceInShot)
+        {
+            _deviceInShot = false;
+            int layer = GlassTheme.Layer;
+            for (int i = 0; i < _ownRenderers.Count; i++)
+            {
+                Renderer r = _ownRenderers[i];
+                if (r != null)
+                    r.gameObject.layer = layer;
+            }
+            _ownRenderers.Clear();
+        }
+        if (_uiHiddenForShot)
+        {
+            _uiHiddenForShot = false;
+            Hud.Instance?.HideFromCamera(false);
+            JarvisCaption.HideFromCamera(false);
+        }
+    }
+
+    private static int LowestLayer(int mask)
+    {
+        for (int l = 0; l < 32; l++)
+        {
+            if ((mask & (1 << l)) != 0)
+                return l;
+        }
+        return -1;
+    }
+
+    /// <summary>
+    /// The screen shows a copy of the lens's last picture rather than the texture it draws into: in 1ST the camera is
+    /// in its own shot, and a texture can't be shown while it is being drawn.
+    /// </summary>
+    private void CopyToScreen(RenderTexture source)
+    {
+        if (_preview == null || !source.IsCreated())
+            return;
+        RenderTexture? active = RenderTexture.active;
+        Graphics.Blit(source, _preview);
+        RenderTexture.active = active;
     }
 
     // ------------------------------------------------------------------ photo
@@ -629,10 +1116,11 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         _capturing = true;
         int h = Settings.CameraPhotoHeight != null ? Mathf.Clamp(Settings.CameraPhotoHeight.Value, 360, 2160) : 1080;
         int w = Mathf.RoundToInt(h * 16f / 9f);
-        if (_photoRt == null || _photoRt.width != w || _photoRt.height != h)
+        Boosted(w, h, out int bw, out int bh);
+        if (_photoRt == null || _photoRt.width != bw || _photoRt.height != bh)
         {
             DestroySafe(_photoRt);
-            _photoRt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { name = "TwistyCameraPhoto" };
+            _photoRt = new RenderTexture(bw, bh, 24, RenderTextureFormat.ARGB32) { name = "TwistyCameraPhoto" };
         }
 
         RenderTexture? before = _cam!.targetTexture;
@@ -640,10 +1128,24 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         _cam.enabled = true;
         yield return new WaitForEndOfFrame();
         _cam.targetTexture = before;
+        _cam.enabled = false;
         _capturing = false;
 
+        // Rendered bigger to make up for a lowered render scale: bring it to the size asked for.
+        RenderTexture shot = _photoRt;
+        if (bw != w || bh != h)
+        {
+            if (_photoOut == null || _photoOut.width != w || _photoOut.height != h)
+            {
+                DestroySafe(_photoOut);
+                _photoOut = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32) { name = "TwistyCameraPhotoOut" };
+            }
+            Graphics.Blit(_photoRt, _photoOut);
+            shot = _photoOut;
+        }
+
         Flash();
-        AsyncGPUReadbackRequest req = AsyncGPUReadback.Request(_photoRt, 0, TextureFormat.RGBA32);
+        AsyncGPUReadbackRequest req = AsyncGPUReadback.Request(shot, 0, TextureFormat.RGBA32);
         while (!req.done)
             yield return null;
         if (req.hasError)
@@ -729,7 +1231,8 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         if (rec.RecordingFromCamera)
         {
             rec.StopRecording();
-            Status("VIDEO SAVED");
+            _awaitSave = true;
+            _statusUntil = 0f;
             return;
         }
         if (rec.IsRecording)
@@ -746,13 +1249,6 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             Status("REC FAILED (SEE F2)");
             Log.Warn("[Camera] recording did not start: " + rec.LastError);
         }
-    }
-
-    private void Flip()
-    {
-        Flipped = !Flipped;
-        _hasLens = false;
-        _flip!.Toggled = Flipped;
     }
 
     private static void StepSmooth(int dir)
@@ -775,11 +1271,59 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         TabletLayout.SetColor(_info, GlassTheme.Text);
         _statusUntil = Time.unscaledTime + 1.6f;
         _statusShown = true;
+        _shownHint = -1;
     }
+
+    /// <summary>The line under the mode row when no status is showing: what the current mode does.</summary>
+    private int Hint(Recorder? rec)
+    {
+        if (_awaitSave)
+            return 0;
+        if (rec != null && rec.RecordingFromCamera)
+        {
+            bool game = Settings.RecordGameAudio == null || Settings.RecordGameAudio.Value;
+            bool mic = Settings.RecordMic == null || Settings.RecordMic.Value;
+            return game ? (mic ? 1 : 2) : (mic ? 3 : 4);
+        }
+        return _mode switch
+        {
+            Mode.Lock => 5,
+            Mode.First => 6,
+            Mode.Third => _thirdFront ? 8 : 7,
+            _ => _selfieBack ? 10 : 9,
+        };
+    }
+
+    private static string HintText(int hint) => hint switch
+    {
+        0 => "SAVING VIDEO...",
+        1 => "RECORDING GAME + MIC",
+        2 => "RECORDING GAME SOUND",
+        3 => "RECORDING MIC ONLY",
+        4 => "RECORDING, NO SOUND",
+        5 => "LOCKED TO YOU: GRIP TO MOVE",
+        6 => "FILMING WHAT YOU SEE",
+        7 => "FILMING YOU FROM BEHIND",
+        8 => "FILMING YOU FROM THE FRONT",
+        10 => "BACK LENS: GRIP TO MOVE IT",
+        _ => "GRIP A HANDLE TO MOVE IT",
+    };
 
     private void RefreshUi()
     {
         float now = Time.unscaledTime;
+        Recorder? rec = Recorder.Instance;
+        if (_awaitSave && (rec == null || !rec.Saving))
+        {
+            _awaitSave = false;
+            int result = rec != null ? rec.LastSaveResult : AudioMux.Failed;
+            bool soundWanted = Settings.RecordGameAudio == null || Settings.RecordGameAudio.Value
+                || Settings.RecordMic == null || Settings.RecordMic.Value;
+            if (result == AudioMux.Saved || (result == AudioMux.SavedNoSound && !soundWanted))
+                Status("VIDEO SAVED");
+            else
+                Status(result == AudioMux.SavedNoSound ? "SAVED, NO SOUND (SEE F2)" : "VIDEO NOT SAVED (SEE F2)");
+        }
         if (FfmpegSetup.Busy)
         {
             // REC is waiting for the one-time ffmpeg download.
@@ -796,6 +1340,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             _ffmpegBusy = true;
             _statusShown = true;
             _statusUntil = now;
+            _shownHint = -1;
         }
         else if (_ffmpegBusy)
         {
@@ -803,11 +1348,37 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             _shownFfmpeg = -1;
             Status(FfmpegSetup.Current == FfmpegSetup.State.Ready ? "FFMPEG READY: PRESS REC" : "FFMPEG FAILED (SEE F2)");
         }
-        else if (_statusShown && now >= _statusUntil)
+        else if (!_statusShown || now >= _statusUntil)
         {
-            _statusShown = false;
-            _info!.SetText("GRIP A HANDLE TO MOVE");
-            TabletLayout.SetColor(_info, GlassTheme.TextDim);
+            int hint = Hint(rec);
+            if (_statusShown || hint != _shownHint)
+            {
+                _statusShown = false;
+                _shownHint = hint;
+                _info!.SetText(HintText(hint));
+                TabletLayout.SetColor(_info, GlassTheme.TextDim);
+            }
+        }
+
+        int mode = (int)_mode;
+        if (mode != _shownMode)
+        {
+            _shownMode = mode;
+            for (int i = 0; i < _modeButtons.Length; i++)
+                _modeButtons[i]!.Toggled = s_modeRow[i] == _mode;
+            _flip!.Interactable = _mode != Mode.First;
+        }
+        int flip = Flipped ? 1 : 0;
+        if (flip != _shownFlip)
+        {
+            _shownFlip = flip;
+            _flip!.Toggled = flip == 1;
+        }
+        int mic = Settings.RecordMic == null || Settings.RecordMic.Value ? 1 : 0;
+        if (mic != _shownMic)
+        {
+            _shownMic = mic;
+            _mic!.Toggled = mic == 1;
         }
 
         int smooth = SmoothLevel;
@@ -830,7 +1401,6 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             _fovUp!.Interactable = fov < FovMax;
         }
 
-        Recorder? rec = Recorder.Instance;
         int secs = rec != null && rec.RecordingFromCamera ? (int)(now - rec.StartedAt) : -1;
         if (secs != _shownRecSecs)
         {
@@ -886,23 +1456,26 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         body.SetParent(_deviceT, false);
         _bodyT = body;
 
-        // Handles first, so the shell draws over the ends of their arms.
+        // One piece from grip to grip, so the grips are part of the body rather than bars on arms.
+        Transform shell = UIKit.Panel(body, "Shell", Vector3.zero, new Vector2(BodyW, BodyH), GlassTone.Base, 0.03f).transform;
         for (int side = 0; side < 2; side++)
         {
-            float s = side == 0 ? -1f : 1f;
-            float armX = s * (W * 0.5f + HandleGap * 0.5f), armH = 0.014f, armY = HandleH * 0.5f - 0.014f;
-            UIKit.Panel(body, "HandleArmTop" + side, new Vector3(armX, HandleY + armY, 0f), new Vector2(HandleGap + 0.008f, armH), GlassTone.Base, 0.005f);
-            UIKit.Panel(body, "HandleArmBottom" + side, new Vector3(armX, HandleY - armY, 0f), new Vector2(HandleGap + 0.008f, armH), GlassTone.Base, 0.005f);
-            _handles[side] = UIKit.Panel(body, "Handle" + side, new Vector3(s * HandleX, HandleY, 0f), new Vector2(HandleBarW, HandleH), GlassTone.Raised, 0.011f);
+            float x = side == 0 ? -GripX : GripX;
+            // A dark well with the grip set in it, and a few ridges across the grip where the fingers go.
+            Transform well = UIKit.Panel(shell, "GripWell" + side, new Vector3(x, 0f, -0.001f),
+                new Vector2(GripW + 0.006f, GripH + 0.006f), GlassTone.Dark, (GripW + 0.006f) * 0.5f).transform;
+            GameObject grip = UIKit.Panel(well, "Grip" + side, new Vector3(0f, 0f, -0.0015f), new Vector2(GripW, GripH), GlassTone.Raised, GripW * 0.5f);
+            for (int i = 0; i < 4; i++)
+                UIKit.Panel(grip.transform, "Ridge" + i, new Vector3(0f, (i - 1.5f) * 0.012f, -0.0008f), new Vector2(GripW * 0.42f, 0.0026f), GlassTone.Dark, 0.0013f);
+            _handles[side] = grip;
             _handleTone[side] = GlassTone.Raised;
         }
 
-        Transform shell = UIKit.Panel(body, "Shell", Vector3.zero, new Vector2(W, H), GlassTone.Base, 0.016f).transform;
-
         // Screen: a dark frame, the live picture, a flash, and the recording dot and time over the picture.
-        Transform frame = UIKit.Panel(shell, "Frame", new Vector3(ScreenCx, ScreenCy, TabletLayout.ZContent),
-            new Vector2(ScreenW + 0.005f, ScreenH + 0.005f), GlassTone.Dark, 0.006f).transform;
-        _preview = new RenderTexture(PreviewWidth, PreviewHeight, 24, RenderTextureFormat.ARGB32) { name = "TwistyCameraPreview" };
+        Transform frame = UIKit.Panel(shell, "Frame", new Vector3(0f, ScreenCy, TabletLayout.ZContent),
+            new Vector2(FrameW, ScreenH + 2f * FrameBorder), GlassTone.Dark, 0.006f).transform;
+        _frame = new RenderTexture(PreviewWidth, PreviewHeight, 24, RenderTextureFormat.ARGB32) { name = "TwistyCameraFrame" };
+        _preview = new RenderTexture(PreviewWidth, PreviewHeight, 0, RenderTextureFormat.ARGB32) { name = "TwistyCameraPreview" };
         _screenMat = GlassTheme.CreateScreenMaterial(_preview, 1);
         _screen = Quad(frame, "Picture", ScreenW, ScreenH, -0.0006f);
         _screen.sharedMaterial = _screenMat;
@@ -915,34 +1488,45 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         _recDot.SetActive(false);
         _recTime = TabletLayout.Text(frame, "RecTime", dotX - 0.008f - 0.04f, dotY, 0.04f, 0.010f, 0.45f, TextAlignmentOptions.Right, GlassTheme.Text);
         _recTime.gameObject.SetActive(false);
+        UIKit.Dot(shell, "FrontLens", new Vector3(0f, FrontLensY, TabletLayout.ZContent), 0.004f, new Color(0.05f, 0.05f, 0.07f, 1f));
 
-        // Under the screen: a hint, replaced by status messages for a moment.
-        float infoY = (ScreenCy - ScreenH * 0.5f + (-H * 0.5f + Pad)) * 0.5f;
-        const float flipW = 0.034f;
-        _info = TabletLayout.Text(shell, "Info", -W * 0.5f + Pad + 0.002f, infoY, ScreenW - flipW - 0.006f, 0.012f, 0.42f, TextAlignmentOptions.Left, GlassTheme.TextDim);
-        _flip = TabletLayout.Button(shell, "Flip", "FLIP", ScreenCx + ScreenW * 0.5f - flipW * 0.5f, infoY, flipW, 0.018f, Flip, 0.5f);
-        UIKit.Dot(shell, "FrontLens", new Vector3(ScreenCx, FrontLensY, TabletLayout.ZContent), 0.004f, new Color(0.05f, 0.05f, 0.07f, 1f));
+        // Under the screen: the modes, then a line that says what the mode does (or a status for a moment).
+        float modeW = (FrameW - 3f * G) / 4f;
+        for (int i = 0; i < s_modeRow.Length; i++)
+        {
+            Mode m = s_modeRow[i];
+            float cx = -FrameW * 0.5f + modeW * 0.5f + i * (modeW + G);
+            _modeButtons[i] = TabletLayout.Button(shell, "Mode" + s_modeLabels[i], s_modeLabels[i], cx, ModeY, modeW, ModeH, () => SetMode(m), 0.45f);
+        }
+        _info = TabletLayout.Text(shell, "Info", -FrameW * 0.5f, InfoY, FrameW, 0.011f, 0.4f, TextAlignmentOptions.Center, GlassTheme.TextDim);
 
-        // Right column: SMOOTH and FOV steppers, then REC and PHOTO.
-        float colL = ScreenCx + ScreenW * 0.5f + 0.008f, colR = W * 0.5f - Pad, colW = colR - colL;
-        float top = H * 0.5f - Pad, rowH = 0.02f, stepW = 0.018f;
-        float smoothY = top - rowH * 0.5f, fovY = smoothY - rowH - G;
-        _smoothValue = Stepper(shell, "Smooth", "SMOOTH", colL, colR, smoothY, rowH, stepW, out _smoothDown, out _smoothUp, StepSmooth);
-        _fovValue = Stepper(shell, "Fov", "FOV", colL, colR, fovY, rowH, stepW, out _fovDown, out _fovUp, StepFov);
+        // Left column: SMOOTH and FOV steppers, FLIP and MIC, spread over the full height.
+        const float stepperH = 0.0255f, buttonH = 0.018f;
+        float gap = (CH - 2f * stepperH - 2f * buttonH) / 3f;
+        float y = Top;
+        _smoothValue = Stepper(shell, "Smooth", "SMOOTH", LeftColX, y, ColW, out _smoothDown, out _smoothUp, StepSmooth);
+        y -= stepperH + gap;
+        _fovValue = Stepper(shell, "Fov", "FOV", LeftColX, y, ColW, out _fovDown, out _fovUp, StepFov);
+        y -= stepperH + gap;
+        _flip = TabletLayout.Button(shell, "Flip", "FLIP", LeftColX, y - buttonH * 0.5f, ColW, buttonH, Flip, 0.5f);
+        y -= buttonH + gap;
+        _mic = TabletLayout.Button(shell, "Mic", "MIC", LeftColX, y - buttonH * 0.5f, ColW, buttonH, ToggleMic, 0.5f);
 
-        float btnTop = fovY - rowH * 0.5f - 0.006f, btnBottom = -H * 0.5f + Pad;
-        float btnH = (btnTop - btnBottom - G) * 0.5f, colX = (colL + colR) * 0.5f;
-        _rec = TabletLayout.Button(shell, "Rec", "REC", colX, btnTop - btnH * 0.5f, colW, btnH, ToggleRecording, 0.6f, GlassTone.Danger);
-        _photo = TabletLayout.Button(shell, "Photo", "PHOTO", colX, btnBottom + btnH * 0.5f, colW, btnH, TakePhoto, 0.6f, GlassTone.Accent);
+        // Right column: X (close) in the corner, then REC and PHOTO.
+        const float closeS = 0.016f;
+        _close = TabletLayout.Button(shell, "Close", "X", CW * 0.5f - closeS * 0.5f, Top - closeS * 0.5f, closeS, closeS, Close, 0.55f);
+        float btnTop = Top - closeS - G;
+        float btnH = (btnTop - Bottom - G) * 0.5f;
+        _rec = TabletLayout.Button(shell, "Rec", "REC", RightColX, btnTop - btnH * 0.5f, ColW, btnH, ToggleRecording, 0.6f, GlassTone.Danger);
+        _photo = TabletLayout.Button(shell, "Photo", "PHOTO", RightColX, Bottom + btnH * 0.5f, ColW, btnH, TakePhoto, 0.6f, GlassTone.Accent);
 
         // The lens, on the back behind the screen.
         var back = new GameObject("Back").transform;
         back.SetParent(shell, false);
         back.localRotation = Quaternion.Euler(0f, 180f, 0f);
         back.localPosition = new Vector3(0f, 0f, 0.001f);
-        // The back faces away, so its x runs the other way.
-        UIKit.Dot(back, "LensRing", new Vector3(-ScreenCx, ScreenCy, 0f), 0.04f, new Color(0.18f, 0.18f, 0.2f, 1f));
-        UIKit.Dot(back, "Lens", new Vector3(-ScreenCx, ScreenCy, -0.001f), 0.026f, new Color(0.03f, 0.03f, 0.05f, 1f));
+        UIKit.Dot(back, "LensRing", new Vector3(0f, ScreenCy, 0f), 0.04f, new Color(0.18f, 0.18f, 0.2f, 1f));
+        UIKit.Dot(back, "Lens", new Vector3(0f, ScreenCy, -0.001f), 0.026f, new Color(0.03f, 0.03f, 0.05f, 1f));
 
         var camGo = new GameObject("TwistyCameraLens");
         DontDestroyOnLoad(camGo);
@@ -956,20 +1540,22 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         _cam.ResetCullingMatrix();
         _cam.rect = new Rect(0f, 0f, 1f, 1f);
         _cam.aspect = 16f / 9f;
-        _cam.targetTexture = _preview;
+        _cam.targetTexture = _frame;
 
         _root.SetActive(false);
     }
 
-    /// <summary>A "- CAPTION value +" row; returns the value label.</summary>
-    private static TextMeshPro Stepper(Transform parent, string name, string caption, float left, float right, float y, float h, float stepW,
+    /// <summary>A caption over a "- value +" row, its top at <paramref name="top"/>; returns the value label.</summary>
+    private static TextMeshPro Stepper(Transform parent, string name, string caption, float cx, float top, float w,
         out GlassButton down, out GlassButton up, Action<int> step)
     {
-        down = TabletLayout.Button(parent, name + "Down", "-", left + stepW * 0.5f, y, stepW, h, () => step(-1), 0.9f);
-        up = TabletLayout.Button(parent, name + "Up", "+", right - stepW * 0.5f, y, stepW, h, () => step(+1), 0.9f);
-        float midL = left + stepW + G * 0.5f, midW = right - left - 2f * stepW - G;
-        TabletLayout.Text(parent, name + "Caption", midL, y + 0.0045f, midW, 0.008f, 0.26f, TextAlignmentOptions.Center, GlassTheme.TextDim, caption);
-        return TabletLayout.Text(parent, name + "Value", midL, y - 0.0035f, midW, 0.010f, 0.42f, TextAlignmentOptions.Center, GlassTheme.Text);
+        const float captionH = 0.008f, rowH = 0.016f, stepW = 0.013f;
+        float left = cx - w * 0.5f, right = cx + w * 0.5f;
+        TabletLayout.Text(parent, name + "Caption", left, top - captionH * 0.5f, w, captionH, 0.26f, TextAlignmentOptions.Center, GlassTheme.TextDim, caption);
+        float y = top - captionH - 0.0015f - rowH * 0.5f;
+        down = TabletLayout.Button(parent, name + "Down", "-", left + stepW * 0.5f, y, stepW, rowH, () => step(-1), 0.8f);
+        up = TabletLayout.Button(parent, name + "Up", "+", right - stepW * 0.5f, y, stepW, rowH, () => step(+1), 0.8f);
+        return TabletLayout.Text(parent, name + "Value", left + stepW, y, w - 2f * stepW, rowH, 0.42f, TextAlignmentOptions.Center, GlassTheme.Text);
     }
 
     private static MeshRenderer Quad(Transform parent, string name, float w, float h, float z)

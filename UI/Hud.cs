@@ -53,6 +53,7 @@ internal sealed class Hud : MonoBehaviour
     private Transform? _parent;
     private readonly Slot[] _slots = new Slot[Slots];
     private readonly List<Slot> _order = new(Slots);   // busy slots, newest first
+    private readonly List<Renderer> _cameraHidden = new(24);
 
     private string _room = "";
     private float _summaryAt = -1f;
@@ -87,6 +88,28 @@ internal sealed class Hud : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ public
+
+    /// <summary>
+    /// Hides the alerts from the hand camera's picture while it draws (they hang in front of your eyes and draw over
+    /// everything, so outside 1ST they would cover the shot); false shows them again.
+    /// </summary>
+    internal void HideFromCamera(bool hide)
+    {
+        if (hide)
+        {
+            if (_root == null || !_root.activeInHierarchy)
+                return;
+            _root.GetComponentsInChildren(false, _cameraHidden);
+        }
+        for (int i = 0; i < _cameraHidden.Count; i++)
+        {
+            Renderer r = _cameraHidden[i];
+            if (r != null)
+                r.forceRenderingOff = hide;
+        }
+        if (!hide)
+            _cameraHidden.Clear();
+    }
 
     /// <summary>Shows one alert. <paramref name="color"/> is the dot: Bad for cheaters and attacks, Good for clean.</summary>
     internal void Show(string title, string line1, string line2, Color color, float seconds, bool buzz)

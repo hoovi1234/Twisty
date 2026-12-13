@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using TMPro;
 using Twisty.Input;
 using Twisty.UI;
@@ -26,6 +27,11 @@ internal sealed class JarvisCaption
     private float _hideAt = float.MaxValue;
     private bool _placed;
     private bool _hidden;
+    private bool _cameraHidden;
+    private readonly List<Renderer> _renderers = new(4);
+
+    /// <summary>The built caption, for <see cref="HideFromCamera"/>.</summary>
+    private static JarvisCaption? s_live;
 
     /// <summary>Shows <paramref name="text"/>; it stays until replaced, or for <paramref name="holdSeconds"/> when above 0.</summary>
     public void Show(string text, Tone tone, float holdSeconds)
@@ -64,12 +70,27 @@ internal sealed class JarvisCaption
         ApplyHidden();
     }
 
+    /// <summary>
+    /// Keeps the caption out of the hand camera's picture while it draws (outside 1ST it hangs between you and the
+    /// lens); false puts it back. Cheap, and safe before the caption exists.
+    /// </summary>
+    internal static void HideFromCamera(bool hidden)
+    {
+        JarvisCaption? caption = s_live;
+        if (caption == null || caption._cameraHidden == hidden)
+            return;
+        caption._cameraHidden = hidden;
+        caption.ApplyHidden();
+    }
+
     private void ApplyHidden()
     {
         if (_root == null)
             return;
-        foreach (Renderer r in _root.GetComponentsInChildren<Renderer>(true))
-            r.forceRenderingOff = _hidden;
+        _root.GetComponentsInChildren(true, _renderers);
+        bool off = _hidden || _cameraHidden;
+        for (int i = 0; i < _renderers.Count; i++)
+            _renderers[i].forceRenderingOff = off;
     }
 
     public void HideAfter(float seconds) => _hideAt = Mathf.Min(_hideAt, Time.unscaledTime + seconds);
@@ -103,6 +124,8 @@ internal sealed class JarvisCaption
         if (_root != null)
             Object.Destroy(_root);
         _root = null;
+        if (s_live == this)
+            s_live = null;
     }
 
     private bool Ensure()
@@ -121,6 +144,7 @@ internal sealed class JarvisCaption
         _text.overflowMode = TextOverflowModes.Overflow;
         _text.richText = false;
         _root.SetActive(false);
+        s_live = this;
         return true;
     }
 }

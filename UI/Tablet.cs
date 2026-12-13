@@ -22,7 +22,7 @@ public sealed class TabletController : MonoBehaviour
 {
     public static TabletController? Instance { get; private set; }
 
-    public enum Page { Players, Inspect, World, Settings, Theme }
+    public enum Page { Players, Inspect, Lobby, World, Settings, Theme }
 
     /// <summary>True while the tablet is shown (false as soon as a close starts).</summary>
     public bool IsOpen { get; private set; }
@@ -538,7 +538,7 @@ public sealed class TabletController : MonoBehaviour
         var content = new GameObject("Pages").transform;
         content.SetParent(background, false);
         _pagesT = content;
-        _pages = new TabletPage?[5];
+        _pages = new TabletPage?[6];
         _pages[(int)Page.Players] = new PlayersPage(this, content);
 
         _peek = new TextPeek(background);
@@ -557,6 +557,7 @@ public sealed class TabletController : MonoBehaviour
             page = (Page)i switch
             {
                 Page.Inspect => new InspectPage(this, _pagesT),
+                Page.Lobby => new LobbyPage(this, _pagesT),
                 Page.World => new WorldPage(this, _pagesT),
                 Page.Settings => new SettingsPage(this, _pagesT),
                 Page.Theme => new ThemePage(this, _pagesT),
@@ -871,7 +872,7 @@ internal sealed class TabletHeader
     private int _countShown = int.MinValue;
     private bool _laserShown;
 
-    private static readonly string[] TabNames = { "PLAYERS", "INSPECT", "WORLD", "SETTINGS", "THEME" };
+    private static readonly string[] TabNames = { "PLAYERS", "INSPECT", "LOBBY", "WORLD", "SETTINGS", "THEME" };
 
     /// <summary>Subtitle when not recording: what it is, and which release is running.</summary>
     private static string Tagline => s_tagline ??= "PLAYER CHECK" + GlassTheme.Separator + "V" + Constants.Version;
@@ -913,8 +914,8 @@ internal sealed class TabletHeader
         {
             var page = (TabletController.Page)i;
             float cx = L + tabW * 0.5f + i * (tabW + TabletLayout.Gap);
-            _tabs[i] = GlassButton.Create(root, "Tab" + TabNames[i], TabNames[i], new Vector3(cx, TabletLayout.TabsY, TabletLayout.ZButton),
-                new Vector2(tabW, TabletLayout.TabsH), () => owner.ShowPage(page), GlassTone.Raised, 0.6f);
+            _tabs[i] = TabletLayout.Fit(GlassButton.Create(root, "Tab" + TabNames[i], TabNames[i], new Vector3(cx, TabletLayout.TabsY, TabletLayout.ZButton),
+                new Vector2(tabW, TabletLayout.TabsH), () => owner.ShowPage(page), GlassTone.Raised, 0.52f));
         }
     }
 

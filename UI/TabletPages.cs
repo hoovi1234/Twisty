@@ -112,6 +112,22 @@ internal static class TabletLayout
         return GlassButton.Create(parent, name, label, new Vector3(cx, cy, ZButton), new Vector2(w, h), onPress, tone, font);
     }
 
+    /// <summary>
+    /// Lets a button's label shrink to fit its width, down to <paramref name="min"/> (TMP auto-size, which only works
+    /// when the text changes). For labels that may not fit at the size asked for, e.g. game mode names.
+    /// </summary>
+    public static GlassButton Fit(GlassButton button, float min = 0.35f)
+    {
+        TextMeshPro? t = button.Text;
+        if (t != null)
+        {
+            t.fontSizeMax = t.fontSize;
+            t.fontSizeMin = Mathf.Min(min, t.fontSize);
+            t.enableAutoSizing = true;
+        }
+        return button;
+    }
+
     public static Renderer? DotRenderer(GameObject dot)
     {
         var r = dot.GetComponent<Renderer>();
@@ -1464,8 +1480,8 @@ internal sealed class InspectPage : TabletPage
 // =============================================================================================================
 
 /// <summary>
-/// Client-side time of day and weather overrides, lobby hop / disconnect, and media controls.
-/// One row each, captioned on the left, above a status strip of what the game shows now.
+/// Client-side time of day and weather overrides, and media controls. One row each, captioned on the left, above a
+/// status strip of what the game shows now. (Hop and disconnect are on the LOBBY page.)
 /// </summary>
 internal sealed class WorldPage : TabletPage
 {
@@ -1476,9 +1492,6 @@ internal sealed class WorldPage : TabletPage
     private readonly GlassButton _forceWeather;
     private readonly TextMeshPro _nowTime;
     private readonly TextMeshPro _nowWeather;
-    private readonly GlassButton _hop;
-    private readonly GlassButton _disconnect;
-    private readonly TextMeshPro _lobbyValue;
     private readonly GlassButton _prev;
     private readonly GlassButton _playPause;
     private readonly GlassButton _next;
@@ -1489,11 +1502,7 @@ internal sealed class WorldPage : TabletPage
     private string? _shownNowTime;
     private string? _shownNowWeather;
     private int _shownAvailable = -1;
-    private int _shownLobby = int.MinValue;
     private MediaState? _shownMedia;
-
-    // Lobby value codes for _shownLobby; zero and up are the room's player count.
-    private const int LobbyHopping = -1, LobbyJoining = -2, LobbySolo = -3;
 
     public WorldPage(TabletController owner, Transform parent) : base(owner, parent, "WorldPage")
     {
@@ -1527,14 +1536,6 @@ internal sealed class WorldPage : TabletPage
         _clear = TabletLayout.Button(RootT, "Clear", "CLEAR", groupLeft + segW * 0.5f, rowY, segW, rowH, () => SetRain(false), 0.65f);
         _rain = TabletLayout.Button(RootT, "Rain", "RAIN", groupRight - segW * 0.5f, rowY, segW, rowH, () => SetRain(true), 0.65f);
         _forceWeather = TabletLayout.Button(RootT, "ForceWeather", "FORCE WEATHER", toggleX, rowY, toggleW, rowH, ToggleForceWeather, 0.6f);
-
-        // LOBBY: hop to another public room or leave; the right column shows the room state.
-        rowY -= rowStep;
-        Caption("LobbyCaption", rowY, "LOBBY");
-        _hop = TabletLayout.Button(RootT, "Hop", "HOP", groupLeft + segW * 0.5f, rowY, segW, rowH, HopLobby, 0.65f);
-        _disconnect = TabletLayout.Button(RootT, "Disconnect", "DISCONNECT", groupRight - segW * 0.5f, rowY, segW, rowH,
-            DisconnectLobby, 0.6f);
-        _lobbyValue = ValueBox("LobbyValue", R - toggleW, rowY, toggleW, rowH, 0.6f);
 
         // MEDIA: previous / play-pause / next for the desktop's media player, then what is playing.
         rowY -= rowStep;
@@ -1571,18 +1572,6 @@ internal sealed class WorldPage : TabletPage
     {
         var panel = UIKit.Panel(RootT, name, new Vector3(left + w * 0.5f, y, TabletLayout.ZContent), new Vector2(w, h), GlassTone.Dark, 0.008f);
         return TabletLayout.Text(panel.transform, "Label", -w * 0.5f + 0.004f, 0f, w - 0.008f, h, font, align, GlassTheme.Text);
-    }
-
-    private void HopLobby()
-    {
-        Lobby.Hop();
-        Owner.RefreshNow(force: false);
-    }
-
-    private void DisconnectLobby()
-    {
-        Lobby.Disconnect();
-        Owner.RefreshNow(force: false);
     }
 
     private void SendMedia(MediaCommand command)
@@ -1645,7 +1634,6 @@ internal sealed class WorldPage : TabletPage
             TabletLayout.SetColor(_timeValue, forceTime ? GlassTheme.Text : GlassTheme.TextDim);
         }
 
-        RefreshLobby(force);
         RefreshMedia(force);
 
         bool available = EnvironmentController.Available;
@@ -1686,29 +1674,6 @@ internal sealed class WorldPage : TabletPage
         }
     }
 
-    private void RefreshLobby(bool force)
-    {
-        NetworkSystem? ns = NetworkSystem.Instance;
-        bool inRoom = ns != null && ns.InRoom;
-        int code = Lobby.Hopping ? LobbyHopping
-            : inRoom ? ns!.RoomPlayerCount
-            : ns != null && ns.netState == NetSystemState.Connecting ? LobbyJoining
-            : LobbySolo;
-        if (!force && code == _shownLobby)
-            return;
-        _shownLobby = code;
-        switch (code)
-        {
-            case LobbyHopping: _lobbyValue.SetText("HOPPING..."); break;
-            case LobbyJoining: _lobbyValue.SetText("JOINING..."); break;
-            case LobbySolo: _lobbyValue.SetText("NOT IN ROOM"); break;
-            default: _lobbyValue.SetText(code == 1 ? "1 PLAYER" : "{0} PLAYERS", code); break;
-        }
-        TabletLayout.SetColor(_lobbyValue, code >= 0 ? GlassTheme.Text : GlassTheme.TextDim);
-        _hop.Interactable = code != LobbyHopping;
-        _disconnect.Interactable = inRoom;
-    }
-
     private void RefreshMedia(bool force)
     {
         MediaControl.Ensure();
@@ -1722,6 +1687,221 @@ internal sealed class WorldPage : TabletPage
         _prev.Interactable = media.CanControl;
         _playPause.Interactable = media.CanControl;
         _next.Interactable = media.CanControl;
+    }
+}
+
+// =============================================================================================================
+// LOBBY
+// =============================================================================================================
+
+/// <summary>
+/// The room: the queue and game mode your next join asks for (through the game's computer, as its QUEUE screen and a
+/// map's mode buttons do; <see cref="Lobby"/>), hop / disconnect, and what the room you're in is playing. A new
+/// choice applies on the next join, so HOP lights up while it differs from the room.
+/// </summary>
+internal sealed class LobbyPage : TabletPage
+{
+    private const int ModeColumns = 4, ModeRows = 3, ModeSlots = ModeColumns * ModeRows;
+    // Room value codes for _shownRoom; zero and up are the room's player count.
+    private const int RoomHopping = -1, RoomJoining = -2, RoomSolo = -3;
+
+    private readonly GlassButton[] _queues = new GlassButton[3];
+    private readonly GlassButton[] _modes = new GlassButton[ModeSlots];
+    private readonly GlassButton _hop;
+    private readonly GlassButton _disconnect;
+    private readonly TextMeshPro _roomValue;
+    private readonly TextMeshPro _now;
+    private readonly TextMeshPro _hint;
+
+    private int _superSlot = -1;     // the slot showing the SUPER switch, or -1
+    private int _shownModes = -1;    // Lobby.ModesVersion
+    private int _shownPicks = -1;
+    private int _shownRoom = int.MinValue;
+    private string? _shownNow;
+    private int _shownDiffers = -1;
+
+    public LobbyPage(TabletController owner, Transform parent) : base(owner, parent, "LobbyPage")
+    {
+        const float L = TabletLayout.Left;
+        const float R = TabletLayout.Right;
+        const float G = 0.002f;
+        const float capW = 0.040f;
+        const float rowH = 0.019f, gridH = 0.017f, stripH = 0.017f;
+        const float groupGap = 0.003f;
+        const float left = L + capW;
+        const float w = R - left;
+
+        // QUEUE: DEFAULT, MINIGAMES, COMPETITIVE.
+        float y = TabletLayout.ContentTop - 0.0005f - rowH * 0.5f;
+        Caption("QueueCaption", y, "QUEUE");
+        float queueW = (w - 2f * G) / 3f;
+        for (int i = 0; i < _queues.Length; i++)
+        {
+            int q = i;
+            _queues[i] = TabletLayout.Fit(TabletLayout.Button(RootT, "Queue" + Lobby.Queues[i], Lobby.Queues[i],
+                left + queueW * 0.5f + i * (queueW + G), y, queueW, rowH, () => PickQueue(q), 0.6f));
+        }
+
+        // MODE: the map's game modes, four to a row, then the SUPER switch where the map has one.
+        y -= rowH * 0.5f + groupGap + gridH * 0.5f;
+        Caption("ModeCaption", y, "MODE");
+        float modeW = (w - (ModeColumns - 1) * G) / ModeColumns;
+        for (int i = 0; i < ModeSlots; i++)
+        {
+            int slot = i;
+            float cx = left + modeW * 0.5f + i % ModeColumns * (modeW + G);
+            float cy = y - i / ModeColumns * (gridH + G);
+            _modes[i] = TabletLayout.Fit(TabletLayout.Button(RootT, "Mode" + i, "MODE", cx, cy, modeW, gridH, () => PressMode(slot), 0.55f));
+            _modes[i].gameObject.SetActive(false);
+        }
+
+        // ROOM: hop to another public room (with the new choices) or leave; then the room's state.
+        y -= (ModeRows - 1) * (gridH + G) + gridH * 0.5f + groupGap + rowH * 0.5f;
+        Caption("RoomCaption", y, "ROOM");
+        const float valueW = 0.080f;
+        float segW = (w - valueW - 2f * G) * 0.5f;
+        _hop = TabletLayout.Button(RootT, "Hop", "HOP", left + segW * 0.5f, y, segW, rowH, Hop, 0.65f);
+        _disconnect = TabletLayout.Fit(TabletLayout.Button(RootT, "Disconnect", "DISCONNECT", left + segW * 1.5f + G, y, segW, rowH, Disconnect, 0.6f));
+        var box = UIKit.Panel(RootT, "RoomValue", new Vector3(R - valueW * 0.5f, y, TabletLayout.ZContent), new Vector2(valueW, rowH), GlassTone.Dark, 0.008f);
+        _roomValue = TabletLayout.Text(box.transform, "Label", -valueW * 0.5f + 0.004f, 0f, valueW - 0.008f, rowH, 0.6f, TextAlignmentOptions.Center, GlassTheme.Text);
+
+        // Status strip: what the room you're in plays, and a nudge when HOP would switch it.
+        y -= rowH * 0.5f + groupGap + stripH * 0.5f;
+        var strip = UIKit.Panel(RootT, "Status", new Vector3(0f, y, TabletLayout.ZContent),
+            new Vector2(TabletLayout.InnerWidth, stripH), GlassTone.Dark, 0.008f);
+        Transform st = strip.transform;
+        float half = TabletLayout.InnerWidth * 0.5f;
+        const float hintW = 0.082f;
+        TabletLayout.Text(st, "NowCaption", -half + 0.008f, 0f, 0.028f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "NOW");
+        _now = TabletLayout.Text(st, "Now", -half + 0.038f, 0f, 2f * half - 0.046f - hintW, stripH, 0.6f, TextAlignmentOptions.Left, GlassTheme.Text);
+        _hint = TabletLayout.Text(st, "Hint", half - 0.008f - hintW, 0f, hintW, stripH, 0.5f, TextAlignmentOptions.Right, GlassTheme.Warn);
+    }
+
+    private void Caption(string name, float y, string text) =>
+        TabletLayout.Text(RootT, name, TabletLayout.Left, y, 0.038f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, text);
+
+    private void PickQueue(int q)
+    {
+        Lobby.SetQueue(q);
+        Owner.RefreshNow(force: false);
+    }
+
+    private void PressMode(int slot)
+    {
+        if (slot == _superSlot)
+            Lobby.ToggleSuper();
+        else
+            Lobby.PickMode(slot);
+        Owner.RefreshNow(force: false);
+    }
+
+    private void Hop()
+    {
+        Lobby.Hop();
+        Owner.RefreshNow(force: false);
+    }
+
+    private void Disconnect()
+    {
+        Lobby.Disconnect();
+        Owner.RefreshNow(force: false);
+    }
+
+    public override void Refresh(bool force)
+    {
+        RefreshModes(force);
+        RefreshPicks(force);
+        RefreshRoom(force);
+    }
+
+    private void RefreshModes(bool force)
+    {
+        Lobby.UpdateModes();
+        int version = Lobby.ModesVersion;
+        if (!force && version == _shownModes)
+            return;
+        _shownModes = version;
+        _shownPicks = -1;
+        int n = Mathf.Min(Lobby.ModeCount, ModeSlots);
+        for (int i = 0; i < n; i++)
+            _modes[i].SetLabel(Lobby.ModeName(i));
+        _superSlot = Lobby.HasSuper && n < ModeSlots ? n : -1;
+        if (_superSlot >= 0)
+            _modes[_superSlot].SetLabel("SUPER");
+        for (int i = 0; i < ModeSlots; i++)
+            TabletLayout.SetActive(_modes[i].gameObject, i < n || i == _superSlot);
+    }
+
+    private void RefreshPicks(bool force)
+    {
+        // One bit per mode slot (picked), then per queue: picked, and pickable.
+        int picks = 0;
+        int n = Mathf.Min(Lobby.ModeCount, ModeSlots);
+        for (int i = 0; i < n; i++)
+        {
+            if (Lobby.ModePicked(i))
+                picks |= 1 << i;
+        }
+        if (_superSlot >= 0 && Lobby.SuperOn)
+            picks |= 1 << _superSlot;
+        string queue = Lobby.Queue;
+        for (int q = 0; q < _queues.Length; q++)
+        {
+            if (string.Equals(queue, Lobby.Queues[q], StringComparison.OrdinalIgnoreCase))
+                picks |= 1 << (16 + q);
+            if (Lobby.CanPickQueue(q))
+                picks |= 1 << (20 + q);
+        }
+        if (!force && picks == _shownPicks)
+            return;
+        _shownPicks = picks;
+        for (int i = 0; i < ModeSlots; i++)
+            _modes[i].Toggled = (picks & (1 << i)) != 0;
+        for (int q = 0; q < _queues.Length; q++)
+        {
+            _queues[q].Toggled = (picks & (1 << (16 + q))) != 0;
+            _queues[q].Interactable = (picks & (1 << (20 + q))) != 0;
+        }
+    }
+
+    private void RefreshRoom(bool force)
+    {
+        NetworkSystem? ns = NetworkSystem.Instance;
+        bool inRoom = ns != null && ns.InRoom;
+        int code = Lobby.Hopping ? RoomHopping
+            : inRoom ? ns!.RoomPlayerCount
+            : ns != null && ns.netState == NetSystemState.Connecting ? RoomJoining
+            : RoomSolo;
+        if (force || code != _shownRoom)
+        {
+            _shownRoom = code;
+            switch (code)
+            {
+                case RoomHopping: _roomValue.SetText("HOPPING..."); break;
+                case RoomJoining: _roomValue.SetText("JOINING..."); break;
+                case RoomSolo: _roomValue.SetText("NOT IN ROOM"); break;
+                default: _roomValue.SetText(code == 1 ? "1 PLAYER" : "{0} PLAYERS", code); break;
+            }
+            TabletLayout.SetColor(_roomValue, code >= 0 ? GlassTheme.Text : GlassTheme.TextDim);
+            _hop.Interactable = code != RoomHopping;
+            _disconnect.Interactable = inRoom;
+        }
+
+        string now = Lobby.RoomMode;
+        if (force || !ReferenceEquals(now, _shownNow))
+        {
+            _shownNow = now;
+            _now.SetText(now.Length > 0 ? now : "NOT IN A ROOM");
+            TabletLayout.SetColor(_now, now.Length > 0 ? GlassTheme.Text : GlassTheme.TextDim);
+        }
+
+        int differs = Lobby.NextJoinDiffers ? 1 : 0;
+        if (force || differs != _shownDiffers)
+        {
+            _shownDiffers = differs;
+            _hint.SetText(differs == 1 ? "HOP TO SWITCH" : "");
+            _hop.SetTone(differs == 1 ? GlassTone.Accent : GlassTone.Raised);
+        }
     }
 }
 
