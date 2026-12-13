@@ -161,6 +161,19 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     private int _shownFlip = -1;
     private int _shownMic = -1;
     private bool _ffmpegBusy;
+
+    // mic meter (OBS-style): green to -20 dB, yellow to -9 dB, red to 0, over a -60 dB floor
+    private const float MeterFloorDb = -60f, MeterYellowDb = -20f, MeterRedDb = -9f;
+    private const float MeterFallDbPerSec = 20f, MeterHoldSeconds = 1.5f;
+    private static readonly Color s_meterGreen = new(0.3f, 0.85f, 0.35f, 1f);
+    private static readonly Color s_meterYellow = new(0.95f, 0.8f, 0.2f, 1f);
+    private static readonly Color s_meterRed = new(0.95f, 0.25f, 0.2f, 1f);
+    private readonly MeshRenderer?[] _meterFill = new MeshRenderer?[3];
+    private MeshRenderer? _meterHold;
+    private TextMeshPro? _meterLabel;
+    private float _meterLeft, _meterWidth;
+    private float _meterDb = MeterFloorDb, _holdDb = MeterFloorDb, _holdUntil;
+    private int _meterMicShown = -1;
     private bool _awaitSave;           // this camera's video is still being finished (sound added)
 
     // per hand (0 left, 1 right)
@@ -194,6 +207,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         RenderPipelineManager.beginCameraRendering -= OnBeginCamera;
         RenderPipelineManager.endCameraRendering -= OnEndCamera;
         EndOwnShot();
+        VoiceTap.MeterWanted = false;
     }
 
     private void OnDestroy()
@@ -229,8 +243,28 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     /// <summary>True while REC records from this camera.</summary>
     private static bool Recording => Recorder.Instance is { RecordingFromCamera: true };
 
+    /// <summary>The tablet's CAMERA button: takes the camera out in front of you, or puts it away (REC goes on).</summary>
+    internal void ToggleFromMenu()
+    {
+        if (IsOpen)
+            Close();
+        else
+            Open(fromLeft: false, haptic: false);   // the button's own press already buzzed
+    }
+
+    /// <summary>What the tablet shows for the camera: its mode while out.</summary>
+    internal string ModeLabel => _mode switch
+    {
+        Mode.First => "1ST",
+        Mode.Third => "3RD",
+        Mode.Lock => "LOCK",
+        _ => "SELFIE",
+    };
+
     /// <summary>Takes out the camera in front of you (or, locked, where you locked it; or brings it back).</summary>
-    public void Open(bool fromLeft)
+    public void Open(bool fromLeft) => Open(fromLeft, haptic: true);
+
+    private void Open(bool fromLeft, bool haptic)
     {
         if (!EnsureBuilt())
             return;
@@ -244,7 +278,8 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         ReleaseAll();
         _root!.SetActive(true);
         Recorder.CameraSource = this;
-        HandInput.Haptic(fromLeft, 0.3f, 0.06f);
+        if (haptic)
+            HandInput.Haptic(fromLeft, 0.3f, 0.06f);
     }
 
     public void Close()
@@ -252,6 +287,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         if (!IsOpen)
             return;
         IsOpen = false;
+        VoiceTap.MeterWanted = false;
         _closing = _root != null && _root.activeSelf;
         _animStart = Time.unscaledTime;
         ReleaseAll();
@@ -329,6 +365,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             UpdateHandles();
             RenderPolicy();
             RefreshUi();
+            UpdateMeter();
         }
         catch (Exception ex)
         {
@@ -1523,6 +1560,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         _recTime = TabletLayout.Text(frame, "RecTime", dotX - 0.008f - 0.04f, dotY, 0.04f, 0.010f, 0.45f, TextAlignmentOptions.Right, GlassTheme.Text);
         _recTime.gameObject.SetActive(false);
         UIKit.Dot(shell, "FrontLens", new Vector3(0f, FrontLensY, TabletLayout.ZContent), 0.004f, new Color(0.05f, 0.05f, 0.07f, 1f));
+        BuildMeter(frame);
 
         // Under the screen: the modes, then a line that says what the mode does (or a status for a moment).
         float modeW = (FrameW - 3f * G) / 4f;
@@ -1577,6 +1615,117 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         _cam.targetTexture = _frame;
 
         _root.SetActive(false);
+    }
+
+    /// <summary>
+    /// The mic meter along the bottom of the picture, like OBS's mixer: a dark strip, "MIC", dim green / yellow / red
+    /// zones, the level lit over them, and a peak marker that holds for a moment. It is part of the device's screen, so
+    /// it shows in shots only where the device does (1ST, when you hold it in view).
+    /// </summary>
+    private void BuildMeter(Transform frame)
+    {
+        const float stripH = 0.010f, barH = 0.0035f, labelW = 0.014f, margin = 0.004f;
+        float stripY = -ScreenH * 0.5f + stripH * 0.5f;
+        MeshRenderer strip = Quad(frame, "MeterStrip", ScreenW, stripH, -0.0010f);
+        strip.transform.localPosition = new Vector3(0f, stripY, -0.0010f);
+        strip.sharedMaterial = GlassTheme.SolidWhite(1);
+        GlassTheme.TintDot(strip, new Color(0f, 0f, 0f, 0.55f));
+
+        _meterLabel = TabletLayout.Text(frame, "MeterLabel", -ScreenW * 0.5f + margin, stripY, labelW, stripH, 0.3f,
+            TextAlignmentOptions.Left, GlassTheme.Text, "MIC");
+        _meterLeft = -ScreenW * 0.5f + margin + labelW;
+        _meterWidth = ScreenW * 0.5f - margin - _meterLeft;
+
+        Color[] colors = { s_meterGreen, s_meterYellow, s_meterRed };
+        float[] from = { MeterFloorDb, MeterYellowDb, MeterRedDb };
+        float[] to = { MeterYellowDb, MeterRedDb, 0f };
+        for (int i = 0; i < 3; i++)
+        {
+            float x0 = MeterX(from[i]), x1 = MeterX(to[i]);
+            MeshRenderer zone = Quad(frame, "MeterZone" + i, x1 - x0, barH, -0.0011f);
+            zone.transform.localPosition = new Vector3((x0 + x1) * 0.5f, stripY, -0.0011f);
+            zone.sharedMaterial = GlassTheme.SolidWhite(1);
+            Color dim = colors[i];
+            dim.a = 0.22f;
+            GlassTheme.TintDot(zone, dim);
+
+            MeshRenderer fill = Quad(frame, "MeterFill" + i, 0f, barH, -0.0012f);
+            fill.transform.localPosition = new Vector3(x0, stripY, -0.0012f);
+            fill.sharedMaterial = GlassTheme.SolidWhite(1);
+            fill.enabled = false;
+            _meterFill[i] = fill;
+        }
+        _meterHold = Quad(frame, "MeterHold", 0.0009f, barH + 0.0015f, -0.0013f);
+        _meterHold.transform.localPosition = new Vector3(_meterLeft, stripY, -0.0013f);
+        _meterHold.sharedMaterial = GlassTheme.SolidWhite(1);
+        GlassTheme.TintDot(_meterHold, Color.white);
+        _meterHold.enabled = false;
+    }
+
+    /// <summary>Where a level sits along the meter (frame-local x).</summary>
+    private float MeterX(float db) => _meterLeft + _meterWidth * Mathf.InverseLerp(MeterFloorDb, 0f, db);
+
+    /// <summary>
+    /// Mic level with OBS-like ballistics: jumps up at once, falls 20 dB/s; the peak marker holds 1.5 s, then falls.
+    /// It reads what a recording gets (nothing while the game isn't sending your voice); grey when MIC is off.
+    /// </summary>
+    private void UpdateMeter()
+    {
+        if (_meterHold == null)
+            return;
+        VoiceTap.MeterWanted = true;
+        float now = Time.unscaledTime;
+        float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+        float peak = VoiceTap.TakeMicPeak();
+        float db = peak > 0.001f ? Mathf.Max(20f * Mathf.Log10(peak), MeterFloorDb) : MeterFloorDb;
+        _meterDb = db >= _meterDb ? db : Mathf.Max(db, _meterDb - MeterFallDbPerSec * dt);
+        if (db >= _holdDb)
+        {
+            _holdDb = db;
+            _holdUntil = now + MeterHoldSeconds;
+        }
+        else if (now > _holdUntil)
+        {
+            _holdDb = Mathf.Max(_meterDb, _holdDb - MeterFallDbPerSec * dt);
+        }
+
+        int micOn = Settings.RecordMic == null || Settings.RecordMic.Value ? 1 : 0;
+        if (micOn != _meterMicShown)
+        {
+            _meterMicShown = micOn;
+            Color grey = GlassTheme.TextDim;
+            GlassTheme.TintDot(_meterFill[0]!, micOn == 1 ? s_meterGreen : grey);
+            GlassTheme.TintDot(_meterFill[1]!, micOn == 1 ? s_meterYellow : grey);
+            GlassTheme.TintDot(_meterFill[2]!, micOn == 1 ? s_meterRed : grey);
+            TabletLayout.SetColor(_meterLabel!, micOn == 1 ? GlassTheme.Text : GlassTheme.TextDim);
+        }
+
+        SetMeterFill(0, MeterFloorDb, MeterYellowDb);
+        SetMeterFill(1, MeterYellowDb, MeterRedDb);
+        SetMeterFill(2, MeterRedDb, 0f);
+        bool hold = _holdDb > MeterFloorDb + 0.5f;
+        _meterHold.enabled = hold;
+        if (hold)
+        {
+            Transform ht = _meterHold.transform;
+            Vector3 hp = ht.localPosition;
+            ht.localPosition = new Vector3(MeterX(_holdDb), hp.y, hp.z);
+        }
+    }
+
+    private void SetMeterFill(int i, float fromDb, float toDb)
+    {
+        MeshRenderer r = _meterFill[i]!;
+        float top = Mathf.Min(_meterDb, toDb);
+        bool lit = top > fromDb;
+        r.enabled = lit;
+        if (!lit)
+            return;
+        float x0 = MeterX(fromDb), x1 = MeterX(top);
+        Transform t = r.transform;
+        Vector3 p = t.localPosition, s = t.localScale;
+        t.localPosition = new Vector3((x0 + x1) * 0.5f, p.y, p.z);
+        t.localScale = new Vector3(x1 - x0, s.y, 1f);
     }
 
     /// <summary>A caption over a "- value +" row, its top at <paramref name="top"/>; returns the value label.</summary>

@@ -26,14 +26,14 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - their reported FPS (red at 60 or below, which is bannable; amber from 61 to 71; green at 72 or above. Both thresholds are configurable);
   - a suspicion badge with the number of active flags.
 - **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, mod-menu network events (Pixelyth, Seralyth and their relatives), rig-deleting exploits, cheat-menu markers and spoofed mod lists, the game's own anti-cheat reports, and more (see below).
-- **Hand tablet** with six pages (its header shows the running version, for example `PLAYER CHECK · V1.7.3`):
+- **Hand tablet** with six pages (its header shows the running version, for example `PLAYER CHECK · V1.7.4`):
   - **Players**: everyone in the room at a glance.
   - **Inspect**, in three tabs (picking a player with the laser or on PLAYERS switches from ME to PLAYER):
     - **PLAYER**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. **MOD PROPERTIES** gets one page per mod, with the mod's full name and the keys it set (or the full key, for a mod Twisty doesn't know), so nothing is cut short. Also **MUTE** and **REPORT** for that player (see below), and **ASK AI** for a verdict from your AI (see [AI](#ai)).
     - **LIVE**: the player's in-game speed and hand reach, now and the 10-second peak (scaled to normal player size), and the buttons they're holding: grip, trigger and thumb on each hand. These come from their finger poses, which the game syncs, so a thumb resting on a button or the stick also counts.
     - **ME**: your own FPS (now and 10-second minimum), ping, speed (now and 10-second peak), and every button you're holding (X, Y, A, B, grips, triggers and stick clicks).
   - **Lobby**: the **QUEUE** (DEFAULT, MINIGAMES, or COMPETITIVE once you've beaten the obstacle course in City) and the **MODE** your next join asks for, from the modes the map offers (CASUAL, INFECTION and the rest, plus the game's **SUPER** switch where the map has one); **HOP** to another public room or **DISCONNECT**; and what the room you're in is playing. A new pick applies when you next join, so HOP lights up and the page says **HOP TO SWITCH** while your pick differs from the room.
-  - **World**: time of day and weather, and media controls (see [Media controls](#media-controls)).
+  - **World**: time of day and weather, media controls (see [Media controls](#media-controls)), and a **CAMERA** row: **TAKE OUT** puts the [hand camera](#hand-camera) in front of you and **PUT AWAY** puts it away, with its state beside it (AWAY, its mode, or `REC 1:23` while it records).
   - **Settings**, including **JARVIS** and **JARVIS IN MIC** toggles, the record button binding and a **REC** toggle.
   - **Theme**: accent colour (12 presets plus a fine hue stepper in 15° steps) and text weight (normal / bold / heavy). Changes apply instantly and are saved.
 - **Full text on hover**: when a name, mod property list, flag reason or any other tablet text is cut off with "…", hold your fingertip over it (or the mouse, on the desktop mirror). The tablet darkens and a card shows the whole text until you move away. Pushing in still presses the button underneath.
@@ -186,7 +186,7 @@ Cheater and attack alerts buzz both controllers lightly (off with the tablet's h
 
 ## Hand camera
 
-Hold **X** (left hand) or **A** (right hand) for about a second; you feel two light ticks, then the camera appears in front of you, a little below eye level, in the same glass style as the tablet. Hold again, or press the **X** in its top right corner, to put it away. If you've left it somewhere far away or behind you, the hold brings it back in front of you instead.
+Hold **X** (left hand) or **A** (right hand) for about a second; you feel two light ticks, then the camera appears in front of you, a little below eye level, in the same glass style as the tablet. Hold again, or press the **X** in its top right corner, to put it away. The **CAMERA** row on the tablet's World page does the same with a button. If you've left it somewhere far away or behind you, the hold brings it back in front of you instead.
 
 The camera is one piece with a grip built into each end. Squeeze **grip** on one to pick it up and carry it; hold both for a steadier shot, and tilt it by raising one side. Let go and it stays where it is, floating, so you can set it up and film yourself.
 
@@ -204,7 +204,7 @@ The other buttons, pressed with a fingertip:
 - **SMOOTH - / +** sets how much the lens smooths out shaky movement, from OFF to 5. The preview, photos and videos all use the smoothed view.
 - **FOV - / +** sets the field of view, from 20 to 110 degrees in steps of 10.
 - **FLIP** turns the view around (see above).
-- **MIC** turns your microphone in videos on or off (the same setting as `Recording.MicAudio`); it works while recording too.
+- **MIC** turns your microphone in videos on or off (the same setting as `Recording.MicAudio`); it works while recording too. A level meter along the bottom of the screen shows your mic like OBS's mixer: green, then yellow from -20 dB and red from -9 dB, with a peak marker that holds for a moment. It shows what a video would get, so it stays still while the game isn't sending your voice, and turns grey with MIC off.
 - **REC** records MP4 video from the camera, with sound, through the same recorder as the desktop recording. Press it again (it reads STOP) to finish; the line under the modes says **SAVING VIDEO...** while the sound is added, then **VIDEO SAVED**. Videos are `twisty-cam-<date>.mp4` in the recording folder, with no evidence log next to them. The very first time, REC fetches ffmpeg first (see [Recording](#recording)); the line under the modes shows the progress, then press REC again. While the screen is being recorded, the camera can't start its own recording. Putting the camera away doesn't stop its recording: it keeps filming, hidden, from where you left it (in LOCK it keeps following you). Take it out again and press STOP, or stop it with the tablet's REC or your record button. Put away and not recording, the camera draws nothing, so it costs no frame rate.
 - **PHOTO** (or the trigger on a hand holding a grip) saves a 16:9 JPEG, 1080p by default, to `BepInEx/Twisty/Photos`, with a flash and a shutter click only you hear.
 

@@ -1513,8 +1513,8 @@ internal sealed class InspectPage : TabletPage
 // =============================================================================================================
 
 /// <summary>
-/// Client-side time of day and weather overrides, and media controls. One row each, captioned on the left, above a
-/// status strip of what the game shows now. (Hop and disconnect are on the LOBBY page.)
+/// Client-side time of day and weather overrides, media controls, and the hand camera (take out / put away). One row
+/// each, captioned on the left, above a status strip of what the game shows now. (Hop and disconnect are on the LOBBY page.)
 /// </summary>
 internal sealed class WorldPage : TabletPage
 {
@@ -1529,8 +1529,11 @@ internal sealed class WorldPage : TabletPage
     private readonly GlassButton _playPause;
     private readonly GlassButton _next;
     private readonly TextMeshPro _mediaLine;
+    private readonly GlassButton _camera;
+    private readonly TextMeshPro _cameraState;
 
     private int _shownIndex = int.MinValue;
+    private int _shownCamera = int.MinValue;   // see RefreshCamera: state, plus 1 << 20 while the camera is out
     private int _shownFlags = -1;
     private string? _shownNowTime;
     private string? _shownNowWeather;
@@ -1584,6 +1587,13 @@ internal sealed class WorldPage : TabletPage
         float lineLeft = nextX + arrowW * 0.5f + G;
         _mediaLine = ValueBox("MediaLine", lineLeft, rowY, R - lineLeft, rowH, 0.55f, TextAlignmentOptions.Left);
 
+        // CAMERA: takes the hand camera out in front of you or puts it away (a recording goes on), and its state.
+        rowY -= rowStep;
+        Caption("CameraCaption", rowY, "CAMERA");
+        _camera = TabletLayout.Button(RootT, "Camera", "TAKE OUT", groupLeft + (groupRight - groupLeft) * 0.5f, rowY,
+            groupRight - groupLeft, rowH, ToggleCamera, 0.65f);
+        _cameraState = ValueBox("CameraState", R - toggleW, rowY, toggleW, rowH, 0.6f);
+
         // Status strip: what the game is showing right now.
         rowY -= rowStep;
         var strip = UIKit.Panel(RootT, "Status", new Vector3(0f, rowY, TabletLayout.ZContent),
@@ -1605,6 +1615,12 @@ internal sealed class WorldPage : TabletPage
     {
         var panel = UIKit.Panel(RootT, name, new Vector3(left + w * 0.5f, y, TabletLayout.ZContent), new Vector2(w, h), GlassTone.Dark, 0.008f);
         return TabletLayout.Text(panel.transform, "Label", -w * 0.5f + 0.004f, 0f, w - 0.008f, h, font, align, GlassTheme.Text);
+    }
+
+    private void ToggleCamera()
+    {
+        HandCam.HandCamera.Instance?.ToggleFromMenu();
+        Owner.RefreshNow(force: false);
     }
 
     private void SendMedia(MediaCommand command)
@@ -1668,6 +1684,7 @@ internal sealed class WorldPage : TabletPage
         }
 
         RefreshMedia(force);
+        RefreshCamera(force);
 
         bool available = EnvironmentController.Available;
         int avail = available ? 1 : 0;
@@ -1705,6 +1722,34 @@ internal sealed class WorldPage : TabletPage
             _shownNowWeather = sky;
             _nowWeather.SetText(sky);
         }
+    }
+
+    /// <summary>The CAMERA row: TAKE OUT or PUT AWAY, and PUT AWAY / the mode / REC m:ss beside it.</summary>
+    private void RefreshCamera(bool force)
+    {
+        HandCam.HandCamera? cam = HandCam.HandCamera.Instance;
+        Recording.Recorder? rec = Recording.Recorder.Instance;
+        bool open = cam != null && cam.IsOpen;
+        bool recording = rec != null && rec.RecordingFromCamera;
+        int state = cam == null ? -2
+            : recording ? 1000 + (int)(Time.unscaledTime - rec!.StartedAt)
+            : open ? (int)cam.CurrentMode
+            : -1;
+        int shown = state + (open ? 1 << 20 : 0);
+        if (!force && shown == _shownCamera)
+            return;
+        _shownCamera = shown;
+        _camera.Toggled = open;
+        _camera.SetLabel(open ? "PUT AWAY" : "TAKE OUT");
+        if (recording)
+        {
+            int secs = state - 1000;
+            _cameraState.SetText("REC {0}:{1:00}", secs / 60, secs % 60);
+            TabletLayout.SetColor(_cameraState, GlassTheme.Bad);
+            return;
+        }
+        _cameraState.SetText(cam == null ? "--" : open ? cam.ModeLabel : "AWAY");
+        TabletLayout.SetColor(_cameraState, open ? GlassTheme.Text : GlassTheme.TextDim);
     }
 
     private void RefreshMedia(bool force)

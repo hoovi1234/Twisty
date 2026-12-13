@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Photon.Voice;
 using Twisty.Recording;
 
@@ -24,6 +25,17 @@ internal sealed class VoiceTap
     /// the recording has your own voice. Shared by every tap, so a new voice stream (a new room) keeps feeding it.
     /// </summary>
     internal static volatile IAudioSink? MicSink;
+
+    /// <summary>
+    /// Set while the hand camera's mic meter shows: each frame then reports its peak (<see cref="TakeMicPeak"/>), the
+    /// same samples a recording would get.
+    /// </summary>
+    internal static volatile bool MeterWanted;
+
+    private static float s_micPeak;   // highest |sample| since the meter last took it
+
+    /// <summary>The loudest sample (0..1) since the last call, then starts over. Main thread.</summary>
+    internal static float TakeMicPeak() => Interlocked.Exchange(ref s_micPeak, 0f);
 
     private readonly object _lock = new();
     private readonly int _channels;
@@ -138,7 +150,7 @@ internal sealed class VoiceTap
     }
 
     /// <summary>True when a frame needs <see cref="Process"/> (not just <see cref="Touch"/>).</summary>
-    private bool Wanted => _busy || MicSink != null;
+    private bool Wanted => _busy || MicSink != null || MeterWanted;
 
     /// <summary>Records, captures and/or injects one frame. Returns true when <paramref name="buf"/> was changed.</summary>
     private bool Process(float[] buf, int length)
@@ -152,6 +164,19 @@ internal sealed class VoiceTap
 
         IAudioSink? sink = MicSink;
         sink?.Push(buf, length, ch, rate);
+        if (MeterWanted)
+        {
+            float peak = 0f;
+            for (int i = 0; i < length; i++)
+            {
+                float a = Math.Abs(buf[i]);
+                if (a > peak)
+                    peak = a;
+            }
+            // A meter: losing one frame's peak to a race with TakeMicPeak is fine.
+            if (peak > Volatile.Read(ref s_micPeak))
+                Volatile.Write(ref s_micPeak, peak);
+        }
         if (!_busy)
         {
             Touch();
