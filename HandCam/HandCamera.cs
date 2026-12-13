@@ -22,6 +22,9 @@ namespace Twisty.HandCam;
 /// <summary>
 /// A camera you set up in the world: hold X (left hand) or A (right hand) for a second and it appears in front of you;
 /// hold again to put it away (or, if it is far away, to bring it back). The X in its top right corner closes it too.
+/// Putting it away while it records keeps recording, from where the device was (LOCK: still following you); stop it
+/// with the tablet's REC, the record button, or by taking the camera out again. Put away and not recording, the lens
+/// draws nothing.
 /// <para>
 /// The device is one glass body in the tablet's style with a grip built into each end: squeeze grip on one to carry
 /// it (one hand, or both for a steadier hold); let go and it stays where it is. Its face has the live preview, a mode
@@ -38,7 +41,7 @@ namespace Twisty.HandCam;
 /// Photos are JPEGs in <c>BepInEx/Twisty/Photos</c> (GPU readback, encoded off the main thread). REC records video,
 /// with the game's sound and your microphone, from this camera through the recorder (<see cref="Recorder.CameraSource"/>).
 /// The lens renders only what it needs: the preview while you can see the screen, and while recording just the
-/// frames the video uses; photos and videos keep their full size when the game's render scale is lowered (by
+/// frames the video uses (also when put away); put away and not recording, nothing; photos and videos keep their full size when the game's render scale is lowered (by
 /// TwistyFPS, for one). Everything here is local: nothing reaches the network.
 /// </para>
 /// </summary>
@@ -220,8 +223,11 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
 
     // ------------------------------------------------------------------ public API
 
-    /// <summary>The camera's current picture, for the recorder. Null while closed.</summary>
-    public RenderTexture? Frame => IsOpen && _cam != null && _cam.targetTexture == _video ? _video : null;
+    /// <summary>The camera's current picture, for the recorder (also while put away, which doesn't stop REC).</summary>
+    public RenderTexture? Frame => _cam != null && _cam.targetTexture == _video ? _video : null;
+
+    /// <summary>True while REC records from this camera.</summary>
+    private static bool Recording => Recorder.Instance is { RecordingFromCamera: true };
 
     /// <summary>Takes out the camera in front of you (or, locked, where you locked it; or brings it back).</summary>
     public void Open(bool fromLeft)
@@ -245,14 +251,12 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     {
         if (!IsOpen)
             return;
-        Recorder? rec = Recorder.Instance;
-        if (rec != null && rec.RecordingFromCamera)
-            rec.StopRecording();
         IsOpen = false;
         _closing = _root != null && _root.activeSelf;
         _animStart = Time.unscaledTime;
         ReleaseAll();
-        if (_cam != null)
+        // Recording goes on with the device put away (see LateUpdate); otherwise the lens stops drawing now.
+        if (_cam != null && !_capturing && !Recording)
             _cam.enabled = false;
     }
 
@@ -293,8 +297,13 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     {
         try
         {
-            if (_root == null || (!IsOpen && !_closing))
+            if (_root == null)
                 return;
+            if (!IsOpen && !_closing)
+            {
+                PutAway();
+                return;
+            }
             if (!Place())
             {
                 _root.SetActive(false);
@@ -302,9 +311,13 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
                     _cam.enabled = false;
                 return;
             }
-            if (!Animate())
-                return;
+            bool shown = Animate();
             if (!IsOpen)
+            {
+                PutAway();   // closing: the device shrinks away, the lens films on if REC is on
+                return;
+            }
+            if (!shown)
                 return;
 
             bool animDone = Time.unscaledTime - _animStart >= OpenSeconds;
@@ -321,6 +334,22 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         {
             Log.Once("HandCamera.LateUpdate", ex);
         }
+    }
+
+    /// <summary>
+    /// Put away: while REC records from the camera, the hidden device keeps its place (LOCK: follows you) and the lens
+    /// keeps taking the frames the video uses; otherwise the lens draws nothing.
+    /// </summary>
+    private void PutAway()
+    {
+        if (Recording)
+        {
+            if (Place())
+                RenderPolicy();
+            return;
+        }
+        if (_cam != null && _cam.enabled && !_capturing)
+            _cam.enabled = false;
     }
 
     /// <summary>
@@ -846,7 +875,8 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             EndOwnShot();   // the lens's last picture didn't finish
         if (_drawnInto != null)
         {
-            CopyToScreen(_drawnInto);
+            if (IsOpen)
+                CopyToScreen(_drawnInto);   // put away, nobody sees the screen
             _drawnInto = null;
         }
         if (LensTarget(out Vector3 anchor, out Vector3 pos, out Quaternion look))
@@ -883,6 +913,10 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         if (recording)
         {
             render = rec!.CameraFrameDue;
+        }
+        else if (!IsOpen)
+        {
+            render = false;
         }
         else
         {

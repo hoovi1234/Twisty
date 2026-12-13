@@ -26,7 +26,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - their reported FPS (red at 60 or below, which is bannable; amber from 61 to 71; green at 72 or above. Both thresholds are configurable);
   - a suspicion badge with the number of active flags.
 - **Cheat heuristics**: low, zero or spoofed FPS, non-vanilla network packets, teleports, speed, long arms, long-distance tags, mod-menu network events (Pixelyth, Seralyth and their relatives), rig-deleting exploits, cheat-menu markers and spoofed mod lists, the game's own anti-cheat reports, and more (see below).
-- **Hand tablet** with six pages (its header shows the running version, for example `PLAYER CHECK · V1.7.1`):
+- **Hand tablet** with six pages (its header shows the running version, for example `PLAYER CHECK · V1.7.2`):
   - **Players**: everyone in the room at a glance.
   - **Inspect**, in three tabs (picking a player with the laser or on PLAYERS switches from ME to PLAYER):
     - **PLAYER**: one player's platform, account creation date ("joined", with its age, e.g. `2021-03-14 (4Y)`), FPS (now / average / 10 s minimum), ping, master client, and the top 4 active flags by severity with their reasons (a count shows when there are more). **DETAILS** shows every active flag one at a time (`<` / `>`), with its full reason and an explanation of what it means. Also **MUTE** and **REPORT** for that player (see below), and **ASK AI** for a verdict from your AI (see [AI](#ai)).
@@ -205,7 +205,7 @@ The other buttons, pressed with a fingertip:
 - **FOV - / +** sets the field of view, from 20 to 110 degrees in steps of 10.
 - **FLIP** turns the view around (see above).
 - **MIC** turns your microphone in videos on or off (the same setting as `Recording.MicAudio`); it works while recording too.
-- **REC** records MP4 video from the camera, with sound, through the same recorder as the desktop recording. Press it again (it reads STOP) to finish; the line under the modes says **SAVING VIDEO...** while the sound is added, then **VIDEO SAVED**. Videos are `twisty-cam-<date>.mp4` in the recording folder, with no evidence log next to them. The very first time, REC fetches ffmpeg first (see [Recording](#recording)); the line under the modes shows the progress, then press REC again. While the screen is being recorded, the camera can't start its own recording.
+- **REC** records MP4 video from the camera, with sound, through the same recorder as the desktop recording. Press it again (it reads STOP) to finish; the line under the modes says **SAVING VIDEO...** while the sound is added, then **VIDEO SAVED**. Videos are `twisty-cam-<date>.mp4` in the recording folder, with no evidence log next to them. The very first time, REC fetches ffmpeg first (see [Recording](#recording)); the line under the modes shows the progress, then press REC again. While the screen is being recorded, the camera can't start its own recording. Putting the camera away doesn't stop its recording: it keeps filming, hidden, from where you left it (in LOCK it keeps following you). Take it out again and press STOP, or stop it with the tablet's REC or your record button. Put away and not recording, the camera draws nothing, so it costs no frame rate.
 - **PHOTO** (or the trigger on a hand holding a grip) saves a 16:9 JPEG, 1080p by default, to `BepInEx/Twisty/Photos`, with a flash and a shutter click only you hear.
 
 SMOOTH and FOV are saved in the config, so they stay the way you left them. The camera is about the tablet's size and follows `Tablet.Scale`.
