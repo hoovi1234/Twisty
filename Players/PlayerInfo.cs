@@ -31,6 +31,7 @@ public enum Suspicion
     CheatMenu = 1 << 20,
     ModSpoof = 1 << 21,
     Attack = 1 << 22,
+    PropertyHack = 1 << 23,
 }
 
 public enum Severity
@@ -94,16 +95,16 @@ public static class SuspicionInfo
         Suspicion.BadName, Suspicion.NoUserId, Suspicion.GameReport, Suspicion.FarTag,
         Suspicion.BannableFps, Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam,
         Suspicion.CosmeticMod, Suspicion.RareCosmetic, Suspicion.MenuEvent, Suspicion.DestroyExploit,
-        Suspicion.CheatMenu, Suspicion.ModSpoof, Suspicion.Attack,
+        Suspicion.CheatMenu, Suspicion.ModSpoof, Suspicion.Attack, Suspicion.PropertyHack,
     };
 
-    public const int Count = 23;
+    public const int Count = 24;
 
     public static Severity SeverityOf(Suspicion flag) => flag switch
     {
         Suspicion.BannableFps or Suspicion.ZeroFps or Suspicion.NonVanillaPacket or Suspicion.GameReport
             or Suspicion.MenuEvent or Suspicion.DestroyExploit or Suspicion.CheatMenu or Suspicion.ModSpoof
-            or Suspicion.Attack => Severity.Likely,
+            or Suspicion.Attack or Suspicion.PropertyHack => Severity.Likely,
         Suspicion.LowFps or Suspicion.FpsMismatch or Suspicion.Teleport or Suspicion.Speed
             or Suspicion.LongArms or Suspicion.FarTag or Suspicion.TagSpam or Suspicion.NameSpam
             or Suspicion.ColorSpam or Suspicion.CosmeticMod => Severity.Suspicious,
@@ -145,6 +146,7 @@ public static class SuspicionInfo
         Suspicion.CheatMenu => "CHEAT MENU",
         Suspicion.ModSpoof => "MOD SPOOF",
         Suspicion.Attack => "ATTACKING YOU",
+        Suspicion.PropertyHack => "PROPERTY HACK",
         _ => "",
     };
 
@@ -154,6 +156,7 @@ public static class SuspicionInfo
         Suspicion.MenuEvent => "Sent a network event that only mod menus use: the admin console, friend or Patreon system, or networked platforms of menus like Pixelyth and Seralyth. The normal game never sends these.",
         Suspicion.DestroyExploit => "Told the room to delete another player's rig or objects. The normal game never does this; menus use it to make players vanish (ghost, quarantine).",
         Suspicion.CheatMenu => "The player's properties carry the marker of a known cheat menu (for example Void, Genesis or Orbit). It can be faked, but no normal player has it.",
+        Suspicion.PropertyHack => "Changed another player's properties, or the room's game mode without being the master. The normal game only ever changes your own. Menus do this to wipe or fake someone's mods for mod checkers, or to kick players off a map trigger.",
         Suspicion.ModSpoof => "The player claims to run a long list of mods at once. Menus do this with \"break mod checkers\" or a mod spoofer, to drown out tools like this one.",
         Suspicion.Attack => "Tried to lag, crash or kick you: a flood of network events, a broken event menus use as a lag or crash gun, or a guardian grab from far away. Twisty's shield ignored it.",
         Suspicion.BannableFps => "Reported FPS has stayed at or below the bannable limit. A weak or overheating headset can also do this.",
@@ -409,6 +412,13 @@ public sealed class PlayerInfo
     internal float MenuEventUntil = -1f;
     internal float DestroyUntil = -1f;
     internal float AttackUntil = -1f;
+    internal float PropertyHackUntil = -1f;
+
+    /// <summary>
+    /// Another player changed this player's properties (<see cref="MenuEventWatch"/>), so their mod keys may have been
+    /// planted or wiped: Cheat menu and Mod spoof are not raised from them for the rest of the room.
+    /// </summary>
+    internal bool PropsTampered;
     internal byte LastNetEventCode;
     internal float LastNetEventTime = -999f;
 

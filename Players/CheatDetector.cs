@@ -326,6 +326,7 @@ public static class CheatDetector
         ExpireLatch(info, Suspicion.MenuEvent, info.MenuEventUntil, now);
         ExpireLatch(info, Suspicion.DestroyExploit, info.DestroyUntil, now);
         ExpireLatch(info, Suspicion.Attack, info.AttackUntil, now);
+        ExpireLatch(info, Suspicion.PropertyHack, info.PropertyHackUntil, now);
         EvaluateLongArms(info, now, fresh);
         EvaluateProperties(info, now);
         EvaluateName(info);
@@ -695,7 +696,13 @@ public static class CheatDetector
         info.Version++;
 
         var sb = s_reason;
-        if (catalogued >= ModCatalog.SpoofThreshold)
+        if (info.PropsTampered)
+        {
+            // Someone else edited these properties, so the keys say nothing about this player.
+            info.ClearFlag(Suspicion.CheatMenu);
+            info.ClearFlag(Suspicion.ModSpoof);
+        }
+        else if (catalogued >= ModCatalog.SpoofThreshold)
         {
             info.ClearFlag(Suspicion.CheatMenu);
             info.SetFlag(Suspicion.ModSpoof, $"Claims {catalogued} known mods at once");
@@ -826,6 +833,19 @@ public static class CheatDetector
         !(info.HasFlag(flag) && info.LastNetEventCode == code && now - info.LastNetEventTime < NetEventReasonSeconds);
 
     /// <summary>
+    /// Another player changed <paramref name="victim"/>'s properties: from now on their mod keys can't be trusted, so
+    /// Cheat menu and Mod spoof are dropped and the properties are looked at again on the next scan.
+    /// </summary>
+    internal static void OnPropsTampered(PlayerInfo victim)
+    {
+        if (victim.PropsTampered)
+            return;
+        victim.PropsTampered = true;
+        victim.PropSignature = int.MinValue;
+        victim.NextPropScan = 0f;
+    }
+
+    /// <summary>
     /// A mod-menu network event or destroy exploit from this player (<see cref="MenuEventWatch"/>), latched for five
     /// minutes from the last one. <paramref name="reason"/> null keeps the current reason (see
     /// <see cref="NeedsNetEventReason"/>).
@@ -836,6 +856,8 @@ public static class CheatDetector
             info.DestroyUntil = now + NetEventLatchSeconds;
         else if (flag == Suspicion.Attack)
             info.AttackUntil = now + NetEventLatchSeconds;
+        else if (flag == Suspicion.PropertyHack)
+            info.PropertyHackUntil = now + NetEventLatchSeconds;
         else
             info.MenuEventUntil = now + NetEventLatchSeconds;
         info.LastNetEventCode = code;

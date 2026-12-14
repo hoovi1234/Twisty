@@ -5,7 +5,7 @@ namespace Twisty.Players;
 
 /// <summary>
 /// Photon player-property keys that known mods set to announce themselves, with the mod's name. Collected from the
-/// mod-checker lists that public mod menus ship (Pixelyth and Seralyth, both forks of the same menu), so it names
+/// mod-checker lists that public mod menus ship (Pixelyth and Seralyth, both forks of the same menu, and ii Reborn), so it names
 /// the usual suspects; a key alone is spoofable and proves nothing. Matched case-insensitively.
 /// </summary>
 internal static class ModCatalog
@@ -32,6 +32,9 @@ internal static class ModCatalog
         { "eyerock reborn", "Eye Rock" },
         { "asteroidlite", "Asteroid Lite" },
         { "y u lookin in here weirdo", "Malachi Reborn" },
+        { "hgrehngio889584739_hugb", "Resurgence" },
+        { "hgrehngio889584739_hugb\n", "Resurgence" },
+        { "iiAdminCosmetic", "ii Reborn" },   // its fake staff cosmetics, shared with other ii users
 
         // Other mods (mostly harmless: watches, phones, cosmetics, body tracking...).
         { "HP_Left", "Holdable Pad" },
@@ -96,6 +99,7 @@ internal static class ModCatalog
         { "GorillaShop", "Gorilla Shop" },
         { "Fusioned", "Fusioned" },
         { "Atlas", "Atlas" },
+        { "silliness", "Silliness" },
     };
 
     /// <summary>Keys that only cheat menus set.</summary>
@@ -104,6 +108,7 @@ internal static class ModCatalog
         "genesis", "void", "void_menu_open", "6p72ly3j85pau2g9mda6ib8px", "6XpyykmrCthKhFeUfkYGxv7xnXpoe2", "cronos",
         "ORBIT", "ØƦƁƖƬ", "Violet On Top", "violetpaiduser", "violetfree", "obsidianmc", "dark",
         "hidden menu", "oblivionuser", "eyerock reborn", "asteroidlite", "y u lookin in here weirdo",
+        "hgrehngio889584739_hugb", "hgrehngio889584739_hugb\n", "iiAdminCosmetic",
     };
 
     /// <summary>

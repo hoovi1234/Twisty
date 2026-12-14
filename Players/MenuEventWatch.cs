@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ExitGames.Client.Photon;
 using Photon.Pun;
 using Photon.Realtime;
@@ -15,6 +16,11 @@ namespace Twisty.Players;
 /// <item><b>Destroy exploits</b> (DESTROY EXPLOIT): PUN's Destroy (204) or DestroyPlayer (207) for objects that belong
 /// to another player still in the room. The game only destroys its own objects (and room objects); menus send these
 /// to make players vanish for everyone or for one person (ghost, quarantine).</item>
+/// <item><b>Property hacks</b> (PROPERTY HACK): Photon's PropertiesChanged (253) where the sender changed another
+/// player's properties, or the room's <c>gameMode</c> without being the master. The game only ever sets the local
+/// player's properties (all four <c>Player.SetCustomProperties</c> callers use the local player); menus such as
+/// ii Reborn wipe or stuff other players' mod keys to fool mod checkers, and rewrite the game mode to kick players
+/// off a map trigger. The edited player is marked so their planted keys don't flag them.</item>
 /// </list>
 /// Nothing is sent. Events from players Twisty isn't tracking yet are held for a few seconds.
 /// </summary>
@@ -22,6 +28,8 @@ internal static class MenuEventWatch
 {
     private const byte FriendCode = 53, PatreonCode = 63, ConsoleCode = 68, PlatformCode = 69;
     private const byte PunDestroy = 204, PunDestroyPlayer = 207;
+    private const byte PropertiesChanged = EventCode.PropertiesChanged;   // 253
+    private const string GameModeKey = "gameMode";
     private const float PendingSeconds = 15f;
 
     private static LoadBalancingClient? s_client;
@@ -72,7 +80,8 @@ internal static class MenuEventWatch
     private static void OnEvent(EventData e)
     {
         byte code = e.Code;
-        if (code != ConsoleCode && code != FriendCode && code != PatreonCode && code != PlatformCode && code != PunDestroy && code != PunDestroyPlayer)
+        if (code != ConsoleCode && code != FriendCode && code != PatreonCode && code != PlatformCode && code != PunDestroy && code != PunDestroyPlayer
+            && code != PropertiesChanged)
             return;
         try
         {
@@ -97,6 +106,12 @@ internal static class MenuEventWatch
 
         float now = Time.time;
         PlayerInfo? info = tracker.GetByActor(sender);
+
+        if (code == PropertiesChanged)
+        {
+            HandleProperties(e, sender, info, room, local, tracker, now);
+            return;
+        }
 
         if (code is PunDestroy or PunDestroyPlayer)
         {
@@ -128,6 +143,57 @@ internal static class MenuEventWatch
             _ => "Menu platform event",
         };
         Report(info, sender, Suspicion.MenuEvent, code, reason, now);
+    }
+
+    /// <summary>
+    /// A property change by <paramref name="sender"/>: fine for their own properties and for room properties other
+    /// than the game mode (the game's master-side systems set those); anything else is a property hack.
+    /// </summary>
+    private static void HandleProperties(EventData e, int sender, PlayerInfo? info, Room room, Player? local, PlayerTracker tracker, float now)
+    {
+        int target = e[ParameterCode.TargetActorNr] is int t ? t : 0;
+        if (target == sender || e[ParameterCode.Properties] is not Hashtable props)
+            return;
+
+        string reason;
+        if (target == 0)
+        {
+            if (!props.ContainsKey(GameModeKey) || sender == room.MasterClientId)
+                return;
+            reason = "Changed the room's game mode";
+        }
+        else
+        {
+            bool mine = local != null && target == local.ActorNumber;
+            PlayerInfo? victim = mine ? null : tracker.GetByActor(target);
+            if (victim != null)
+                CheatDetector.OnPropsTampered(victim);
+            if (info != null && !CheatDetector.NeedsNetEventReason(info, Suspicion.PropertyHack, PropertiesChanged, now))
+            {
+                CheatDetector.OnNetEvent(info, Suspicion.PropertyHack, PropertiesChanged, null, now);
+                return;
+            }
+            reason = PropertyReason(props, mine ? null : victim?.DisplayName ?? "a player");
+        }
+        Report(info, sender, Suspicion.PropertyHack, PropertiesChanged, reason, now);
+    }
+
+    /// <summary>What a change to someone else's properties did; <paramref name="victim"/> null means you.</summary>
+    private static string PropertyReason(Hashtable props, string? victim)
+    {
+        int removed = 0, mods = 0;
+        foreach (KeyValuePair<object, object> entry in (Dictionary<object, object>)props)
+        {
+            if (entry.Value == null)
+                removed++;
+            else if (entry.Key is string key && ModCatalog.TryName(key, out _))
+                mods++;
+        }
+        if (removed > 0 && removed == props.Count)
+            return victim == null ? "Wiped your mod properties" : "Wiped " + victim + "'s mod properties";
+        if (mods >= ModCatalog.SpoofThreshold)
+            return victim == null ? "Gave you " + mods + " fake mods" : "Gave " + victim + " " + mods + " fake mods";
+        return victim == null ? "Changed your properties" : "Changed " + victim + "'s properties";
     }
 
     /// <summary>
