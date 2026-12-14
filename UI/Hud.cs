@@ -25,9 +25,12 @@ namespace Twisty.UI;
 internal sealed class Hud : MonoBehaviour
 {
     // ---- layout (camera-local metres; the toast faces the eye) ------------------------------------------------
+    // Text is sized for a lowered render scale (TwistyFPS): at 0.6 m a 0.75 cm cap height is about 0.7 degrees,
+    // roughly 10 px even at 70% resolution.
     private const float Distance = 0.6f;
-    private const float CornerX = 0.19f, CornerTop = 0.12f, CornerBottom = -0.12f;
-    private const float W = 0.17f, H = 0.052f, Gap = 0.006f, Pad = 0.011f;
+    private const float CornerX = 0.22f, CornerTop = 0.12f, CornerBottom = -0.12f;
+    private const float W = 0.25f, H = 0.078f, Gap = 0.008f, Pad = 0.014f;
+    private const float TitleFont = 0.95f, LineFont = 0.75f, LineSpacing = 2f;
     private const int Slots = 3;
 
     // ---- timing --------------------------------------------------------------------------------------------
@@ -435,12 +438,15 @@ internal sealed class Hud : MonoBehaviour
             slot.Root = t;
             Transform panel = UIKit.Panel(t, "Panel", Vector3.zero, new Vector2(W, H), GlassTone.Dark, 0.012f).transform;
             float l = -W * 0.5f + Pad, width = W - 2f * Pad;
-            float titleY = H * 0.5f - Pad - 0.004f;
-            GameObject dot = UIKit.Dot(panel, "Dot", new Vector3(l + 0.004f, titleY, TabletLayout.ZContent), 0.008f, GlassTheme.Bad);
+            float titleY = H * 0.5f - Pad - 0.005f;
+            GameObject dot = UIKit.Dot(panel, "Dot", new Vector3(l + 0.006f, titleY, TabletLayout.ZContent), 0.012f, GlassTheme.Bad);
             slot.Dot = TabletLayout.DotRenderer(dot)!;
-            slot.Title = TabletLayout.Text(panel, "Title", l + 0.012f, titleY, width - 0.012f, 0.012f, 0.62f, TextAlignmentOptions.Left, GlassTheme.Text);
-            slot.Line1 = TabletLayout.Text(panel, "Line1", l, titleY - 0.0145f, width, 0.010f, 0.48f, TextAlignmentOptions.Left, GlassTheme.Text);
-            slot.Line2 = TabletLayout.Text(panel, "Line2", l, titleY - 0.0265f, width, 0.010f, 0.48f, TextAlignmentOptions.Left, GlassTheme.TextDim);
+            slot.Title = TabletLayout.Text(panel, "Title", l + 0.017f, titleY, width - 0.017f, 0.018f, TitleFont, TextAlignmentOptions.Left, GlassTheme.Text);
+            // Both lines at full brightness: dim text loses too much contrast once the render scale drops.
+            slot.Line1 = TabletLayout.Text(panel, "Line1", l, titleY - 0.022f, width, 0.015f, LineFont, TextAlignmentOptions.Left, GlassTheme.Text);
+            slot.Line2 = TabletLayout.Text(panel, "Line2", l, titleY - 0.041f, width, 0.015f, LineFont, TextAlignmentOptions.Left, GlassTheme.Text);
+            slot.Line1.characterSpacing = LineSpacing;
+            slot.Line2.characterSpacing = LineSpacing;
             MakeOnTop(t);
             t.gameObject.SetActive(false);
             _slots[i] = slot;
@@ -458,16 +464,16 @@ internal sealed class Hud : MonoBehaviour
         foreach (TextMeshPro tmp in root.GetComponentsInChildren<TextMeshPro>(true))
         {
             if (tmp.fontSharedMaterial != null)
-                tmp.fontSharedMaterial = OnTop(tmp.fontSharedMaterial);
+                tmp.fontSharedMaterial = OnTop(tmp.fontSharedMaterial, text: true);
         }
         foreach (MeshRenderer r in root.GetComponentsInChildren<MeshRenderer>(true))
         {
             if (r.GetComponent<TextMeshPro>() == null && r.sharedMaterial != null)
-                r.sharedMaterial = OnTop(r.sharedMaterial);
+                r.sharedMaterial = OnTop(r.sharedMaterial, text: false);
         }
     }
 
-    private static Material OnTop(Material m)
+    private static Material OnTop(Material m, bool text)
     {
         if (s_onTop.TryGetValue(m, out Material? copy))
             return copy;
@@ -475,7 +481,26 @@ internal sealed class Hud : MonoBehaviour
         copy.renderQueue = m.renderQueue + 150;   // after the world, the tablet, overlays and the laser
         copy.SetFloat(IdZTest, (float)CompareFunction.Always);
         copy.SetFloat(IdGuiZTest, (float)CompareFunction.Always);
+        if (text)
+            Legible(copy);
         s_onTop[m] = copy;
         return copy;
+    }
+
+    /// <summary>
+    /// Alert text is read at a glance, often at a lowered render scale: at least bold, with a wider, darker outline
+    /// than the tablet's so letter edges stay apart over bright scenery.
+    /// </summary>
+    private static void Legible(Material m)
+    {
+        if (m.HasProperty(ShaderUtilities.ID_FaceDilate))
+            m.SetFloat(ShaderUtilities.ID_FaceDilate, Mathf.Max(m.GetFloat(ShaderUtilities.ID_FaceDilate), 0.25f));
+        if (m.HasProperty(ShaderUtilities.ID_OutlineWidth))
+        {
+            m.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.2f);
+            m.SetColor(ShaderUtilities.ID_OutlineColor, new Color(0f, 0f, 0f, 0.9f));
+            m.EnableKeyword(ShaderUtilities.Keyword_Outline);
+        }
+        ShaderUtilities.UpdateShaderRatios(m);
     }
 }
