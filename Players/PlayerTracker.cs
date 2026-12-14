@@ -130,10 +130,18 @@ public sealed class PlayerTracker : MonoBehaviour
             Instance = null;
     }
 
+    private const float RateGraceAfterJoin = 15f;
+    private const float RateGraceAfterHitch = 3f;
+    private const float HitchSeconds = 0.5f;
+    private float _roomSince = -999f;
+    private float _lastHitch = -999f;
+
     private void Update()
     {
         try
         {
+            if (Time.unscaledDeltaTime > HitchSeconds)
+                _lastHitch = Time.realtimeSinceStartup;
             EnsureSubscribed();
             MenuEventWatch.Ensure();
             DetectRoomChange();
@@ -373,6 +381,7 @@ public sealed class PlayerTracker : MonoBehaviour
 
         bool leftPreviousRoom = _lastRoom.Length > 0;
         _lastRoom = room;
+        _roomSince = Time.realtimeSinceStartup;
         _pendingReports.Clear();
         PlatformDetector.ClearAll();
 
@@ -493,6 +502,11 @@ public sealed class PlayerTracker : MonoBehaviour
         string? localId = PhotonNetwork.LocalPlayer?.UserId;
         if (string.Equals(userId, localId, StringComparison.Ordinal))
             return; // the game also reports the local player; never about us
+
+        // Rate reports right after joining or after a freeze are messages that arrived bunched up, not spam.
+        float now = Time.realtimeSinceStartup;
+        if (CheatDetector.IsRateReport(reason) && (now - _roomSince < RateGraceAfterJoin || now - _lastHitch < RateGraceAfterHitch))
+            return;
 
         var info = FindByUserId(userId);
         if (info == null)

@@ -97,3 +97,34 @@ internal static class RigCosmeticsLoadedPatch
         }
     }
 }
+
+/// <summary>
+/// Hand-tap sounds sent as an RPC (buttons, held items). The game sends a volume of 0.33 at most and turns anything
+/// louder down to 0.1; menus send 999999 for sound spam, so a volume above 1 marks the sender (SOUND EXPLOIT).
+/// </summary>
+[HarmonyPatch(typeof(VRRigSerializer), nameof(VRRigSerializer.RPC_PlayHandTap))]
+internal static class HandTapPatch
+{
+    private const float MaxVolume = 1f;
+    private const string Reason = "Played sounds far louder than the game allows";
+
+    /// <summary>Not a Photon code: tells the flag's repeat check this was a hand tap.</summary>
+    private const byte HandTapCode = 0xF3;
+
+    private static void Prefix(float tapVolume, PhotonMessageInfo info)
+    {
+        try
+        {
+            if (!(tapVolume > MaxVolume))
+                return;
+            Photon.Realtime.Player? sender = info.Sender;
+            if (sender == null || sender.IsLocal)
+                return;
+            MenuEventWatch.Flag(sender.ActorNumber, Suspicion.SoundExploit, HandTapCode, Reason);
+        }
+        catch (Exception ex)
+        {
+            Log.Once("patch.handTap", ex);
+        }
+    }
+}

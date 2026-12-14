@@ -267,7 +267,7 @@ public static class Settings
         ShieldEnabled = cfg.Bind(ShieldSection, "Enabled", true,
             "Protects your game from crash, lag and kick attacks by mod menus. Only changes how your game treats what it receives; sends nothing.");
         ShieldBadEvents = cfg.Bind(ShieldSection, "BlockBadEvents", true,
-            "Ignore network event floods, broken lag/crash events and events that delete other players' rigs.");
+            "Ignore network event floods, broken lag/crash events, voice chat floods (deafen guns) and events that delete other players' rigs.");
         ShieldRemoteGrabs = cfg.Bind(ShieldSection, "BlockRemoteGrabs", true,
             "Ignore guardian grabs from a guardian whose hand is nowhere near you (the guardian kick and crash).");
         ShieldAntiKick = cfg.Bind(ShieldSection, "AntiKick", true,

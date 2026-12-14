@@ -327,6 +327,8 @@ public static class CheatDetector
         ExpireLatch(info, Suspicion.DestroyExploit, info.DestroyUntil, now);
         ExpireLatch(info, Suspicion.Attack, info.AttackUntil, now);
         ExpireLatch(info, Suspicion.PropertyHack, info.PropertyHackUntil, now);
+        ExpireLatch(info, Suspicion.SoundExploit, info.SoundExploitUntil, now);
+        ExpireLatch(info, Suspicion.RpcSpam, info.RpcSpamUntil, now);
         EvaluateLongArms(info, now, fresh);
         EvaluateProperties(info, now);
         EvaluateName(info);
@@ -858,6 +860,8 @@ public static class CheatDetector
             info.AttackUntil = now + NetEventLatchSeconds;
         else if (flag == Suspicion.PropertyHack)
             info.PropertyHackUntil = now + NetEventLatchSeconds;
+        else if (flag == Suspicion.SoundExploit)
+            info.SoundExploitUntil = now + NetEventLatchSeconds;
         else
             info.MenuEventUntil = now + NetEventLatchSeconds;
         info.LastNetEventCode = code;
@@ -866,19 +870,107 @@ public static class CheatDetector
             info.SetFlag(flag, TextUtil.Clean(reason, MaxReasonLength));
     }
 
-    /// <summary>The game's own anti-cheat (MonkeAgent.SendReport) reported this player.</summary>
+    /// <summary>The game's rate report: more than 50 calls of one RPC between two of its checks.</summary>
+    private const string RateReport = "too many rpc calls! ";
+
+    /// <summary>
+    /// The master sends one of these per shared object to a player who joins, more than the game's own limit, so the
+    /// game reports the master every time. Sent by anyone else, the game reports that separately.
+    /// </summary>
+    private const string OwnershipRpc = "SetOwnershipFromMasterClient";
+
+    private const float RpcSpamLatchSeconds = 300f;
+    private static readonly string[] RpcSuffixes = { "Shared", "RPC", "Rpc" };
+
+    /// <summary>True for the game's "too many rpc calls" report, which normal players trip in bursts.</summary>
+    internal static bool IsRateReport(string? reason) => reason != null && reason.StartsWith(RateReport, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The game's own anti-cheat (MonkeAgent.SendReport) reported this player. Rate reports become RPC SPAM
+    /// (Suspicious); the rest are validity checks and become GAME REPORT, in plain words.
+    /// </summary>
     internal static void OnGameReport(PlayerInfo info, string? reason)
     {
         reason ??= "";
+        if (IsRateReport(reason))
+        {
+            OnRpcSpam(info, reason.Substring(RateReport.Length).Trim());
+            return;
+        }
         if (info.HasFlag(Suspicion.GameReport) && string.Equals(info.LastGameReportRaw, reason, StringComparison.Ordinal))
             return;
         info.LastGameReportRaw = reason;
 
-        string text = TextUtil.Clean(reason, MaxReasonLength);
+        string text = TextUtil.Clean(ExplainReport(reason), MaxReasonLength);
         if (text.Length == 0)
             text = "Reported by game anti-cheat";
         info.SetFlag(Suspicion.GameReport, text);
         Log.Info($"Game anti-cheat report observed for {info.DisplayName} ({info.UserId}): {text}");
+    }
+
+    private static void OnRpcSpam(PlayerInfo info, string rpc)
+    {
+        if (string.Equals(rpc, OwnershipRpc, StringComparison.Ordinal))
+            return;
+        info.RpcSpamUntil = Time.time + RpcSpamLatchSeconds;
+        if (info.HasFlag(Suspicion.RpcSpam) && string.Equals(info.LastRpcSpam, rpc, StringComparison.Ordinal))
+            return;
+        info.LastRpcSpam = rpc;
+        string text = TextUtil.Clean("Spammed " + RpcWords(rpc), MaxReasonLength);
+        info.SetFlag(Suspicion.RpcSpam, text);
+        Log.Info($"Game anti-cheat rate report for {info.DisplayName} ({info.UserId}): too many '{rpc}' calls");
+    }
+
+    /// <summary>An RPC name as words: <c>RPC_PlayHandTapShared</c> → "play hand tap".</summary>
+    private static string RpcWords(string rpc)
+    {
+        string name = rpc;
+        if (name.StartsWith("RPC_", StringComparison.Ordinal))
+            name = name.Substring(4);
+        foreach (string suffix in RpcSuffixes)
+        {
+            if (name.Length > suffix.Length && name.EndsWith(suffix, StringComparison.Ordinal))
+                name = name.Substring(0, name.Length - suffix.Length);
+        }
+        if (name.Length == 0)
+            return "network messages";
+        var sb = new StringBuilder(name.Length + 8);
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (c == '_')
+            {
+                sb.Append(' ');
+                continue;
+            }
+            if (i > 0 && char.IsUpper(c) && (char.IsLower(name[i - 1]) || (i + 1 < name.Length && char.IsLower(name[i + 1]))))
+                sb.Append(' ');
+            sb.Append(char.ToLowerInvariant(c));
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>The game's report texts (some deliberately garbled) in plain words.</summary>
+    private static string ExplainReport(string reason)
+    {
+        const string BadData = "inappropriate tag data being sent ";
+        if (reason.StartsWith(BadData, StringComparison.Ordinal))
+            return "Sent broken " + reason.Substring(BadData.Length) + " data";
+        if (reason.EndsWith(" when they weren't the master client", StringComparison.Ordinal))
+            return reason.Replace(" when they weren't the master client", " while not master").Replace("Sent an ", "Sent ");
+        return reason.Trim() switch
+        {
+            "gorvity bisdabled" => "Turned gravity off",
+            "jimp 2mcuh." => "Jumped impossibly far",
+            "wack rad." => "Impossible arm reach",
+            "invlProj" => "Threw an invalid projectile",
+            "bad net obj creation" => "Created a bad network object",
+            "possible kick attempt" => "Possible kick attempt",
+            "evading the name ban" => "Evading a name ban",
+            "extremely far tag" => "Tagged from extremely far",
+            "invalid RPC stuff" => "Sent an invalid RPC",
+            _ => reason,
+        };
     }
 
     /// <summary>The master broadcast a tag by <paramref name="tagger"/> on <paramref name="taggedRig"/>.</summary>

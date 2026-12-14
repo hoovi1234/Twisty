@@ -100,6 +100,7 @@ internal static class ModCatalog
         { "Fusioned", "Fusioned" },
         { "Atlas", "Atlas" },
         { "silliness", "Silliness" },
+        { "LegsNotArms", "Legs Not Arms" },   // ZlothY's mod, also built into the hamburbur menu
     };
 
     /// <summary>Keys that only cheat menus set.</summary>

@@ -32,6 +32,8 @@ public enum Suspicion
     ModSpoof = 1 << 21,
     Attack = 1 << 22,
     PropertyHack = 1 << 23,
+    SoundExploit = 1 << 24,
+    RpcSpam = 1 << 25,
 }
 
 public enum Severity
@@ -96,18 +98,19 @@ public static class SuspicionInfo
         Suspicion.BannableFps, Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam,
         Suspicion.CosmeticMod, Suspicion.RareCosmetic, Suspicion.MenuEvent, Suspicion.DestroyExploit,
         Suspicion.CheatMenu, Suspicion.ModSpoof, Suspicion.Attack, Suspicion.PropertyHack,
+        Suspicion.SoundExploit, Suspicion.RpcSpam,
     };
 
-    public const int Count = 24;
+    public const int Count = 26;
 
     public static Severity SeverityOf(Suspicion flag) => flag switch
     {
         Suspicion.BannableFps or Suspicion.ZeroFps or Suspicion.NonVanillaPacket or Suspicion.GameReport
             or Suspicion.MenuEvent or Suspicion.DestroyExploit or Suspicion.CheatMenu or Suspicion.ModSpoof
-            or Suspicion.Attack or Suspicion.PropertyHack => Severity.Likely,
+            or Suspicion.Attack or Suspicion.PropertyHack or Suspicion.SoundExploit => Severity.Likely,
         Suspicion.LowFps or Suspicion.FpsMismatch or Suspicion.Teleport or Suspicion.Speed
             or Suspicion.LongArms or Suspicion.FarTag or Suspicion.TagSpam or Suspicion.NameSpam
-            or Suspicion.ColorSpam or Suspicion.CosmeticMod => Severity.Suspicious,
+            or Suspicion.ColorSpam or Suspicion.CosmeticMod or Suspicion.RpcSpam => Severity.Suspicious,
         Suspicion.ModProperties or Suspicion.BadName or Suspicion.NoUserId or Suspicion.RareCosmetic => Severity.Info,
         _ => Severity.Clean,
     };
@@ -147,6 +150,8 @@ public static class SuspicionInfo
         Suspicion.ModSpoof => "MOD SPOOF",
         Suspicion.Attack => "ATTACKING YOU",
         Suspicion.PropertyHack => "PROPERTY HACK",
+        Suspicion.SoundExploit => "SOUND EXPLOIT",
+        Suspicion.RpcSpam => "RPC SPAM",
         _ => "",
     };
 
@@ -157,12 +162,14 @@ public static class SuspicionInfo
         Suspicion.DestroyExploit => "Told the room to delete another player's rig or objects. The normal game never does this; menus use it to make players vanish (ghost, quarantine).",
         Suspicion.CheatMenu => "The player's properties carry the marker of a known cheat menu (for example Void, Genesis or Orbit). It can be faked, but no normal player has it.",
         Suspicion.PropertyHack => "Changed another player's properties, or the room's game mode without being the master. The normal game only ever changes your own. Menus do this to wipe or fake someone's mods for mod checkers, or to kick players off a map trigger.",
+        Suspicion.SoundExploit => "Played a hand-tap sound at a volume the game never sends (it sends 0.33 at most). Menus send 999999 for sound spam and loud sounds; the game turns it down, so you only hear the spam.",
         Suspicion.ModSpoof => "The player claims to run a long list of mods at once. Menus do this with \"break mod checkers\" or a mod spoofer, to drown out tools like this one.",
-        Suspicion.Attack => "Tried to lag, crash or kick you: a flood of network events, a broken event menus use as a lag or crash gun, or a guardian grab from far away. Twisty's shield ignored it.",
+        Suspicion.Attack => "Tried to lag, crash, deafen or kick you: a flood of network events or fake voice frames, a broken event menus use as a lag or crash gun, or a guardian grab from far away. Twisty's shield ignored it.",
         Suspicion.BannableFps => "Reported FPS has stayed at or below the bannable limit. A weak or overheating headset can also do this.",
         Suspicion.ZeroFps => "Packets keep arriving while reporting 0 FPS. The normal game cannot send this, so it points to a spoofed or broken client.",
         Suspicion.NonVanillaPacket => "The movement packet has bits set that the normal game never uses. Usually a mod menu. A game update could also cause it.",
-        Suspicion.GameReport => "The game's own anti-cheat reported this player. You only see reports your own client made.",
+        Suspicion.GameReport => "The game's own anti-cheat caught this player sending something invalid: an action only the master or a guardian may send, a possible kick attempt, broken cosmetic or sound data, an evaded name ban. You only see reports your own client made.",
+        Suspicion.RpcSpam => "The game's own anti-cheat counted more than 50 network messages of one kind from this player in a moment (the reason names which). Menus spam sounds, doors and effects like this, but a lag spike can bunch up a normal player's messages too, so it is only Suspicious. The burst of ownership updates the master sends when you join is ignored.",
         Suspicion.LowFps => "Reported FPS has stayed below the low-FPS threshold. Lag switches and FPS limiters do this, and so do weak headsets.",
         Suspicion.FpsMismatch => "The per-packet FPS and the averaged FPS disagree for seconds at a time, so one of them is probably faked.",
         Suspicion.Teleport => "Several long position jumps without the game's teleport or portal marker. Heavy packet loss can cause false positives.",
@@ -413,6 +420,9 @@ public sealed class PlayerInfo
     internal float DestroyUntil = -1f;
     internal float AttackUntil = -1f;
     internal float PropertyHackUntil = -1f;
+    internal float SoundExploitUntil = -1f;
+    internal float RpcSpamUntil = -1f;
+    internal string? LastRpcSpam;
 
     /// <summary>
     /// Another player changed this player's properties (<see cref="MenuEventWatch"/>), so their mod keys may have been

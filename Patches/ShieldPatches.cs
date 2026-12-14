@@ -19,9 +19,9 @@ namespace Twisty.Patches;
 // on its own, so a missing target disables only that protection. Every hook fails open (lets the game run).
 
 /// <summary>
-/// Every Photon event of the game's room connection, before the game's handlers (<see cref="EventFirewall"/>). Voice
-/// runs on a second <see cref="LoadBalancingClient"/> with its own actor numbers; its events are left to
-/// <see cref="VoiceInfoPatch"/>.
+/// Every Photon event, before the game's handlers: the game's room connection goes to <see cref="EventFirewall"/>.
+/// Voice runs on a second <see cref="LoadBalancingClient"/> with its own actor numbers; its events go to
+/// <see cref="VoiceGuard.AllowEvent"/> (frame floods), and voice formats to <see cref="VoiceInfoPatch"/>.
 /// </summary>
 [HarmonyPatch(typeof(LoadBalancingClient), nameof(LoadBalancingClient.OnEvent))]
 internal static class EventFirewallPatch
@@ -37,8 +37,11 @@ internal static class EventFirewallPatch
     {
         try
         {
-            return photonEvent == null || !ReferenceEquals(__instance, PhotonNetwork.NetworkingClient)
-                || EventFirewall.Allow(photonEvent);
+            if (photonEvent == null)
+                return true;
+            return ReferenceEquals(__instance, PhotonNetwork.NetworkingClient)
+                ? EventFirewall.Allow(photonEvent)
+                : VoiceGuard.AllowEvent(__instance, photonEvent);
         }
         catch (Exception ex)
         {
