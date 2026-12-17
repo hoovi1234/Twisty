@@ -164,7 +164,7 @@ public static class SuspicionInfo
         Suspicion.PropertyHack => "Changed another player's properties, or the room's game mode without being the master. The normal game only ever changes your own. Menus do this to wipe or fake someone's mods for mod checkers, or to kick players off a map trigger.",
         Suspicion.SoundExploit => "Played a hand-tap sound at a volume the game never sends (it sends 0.33 at most). Menus send 999999 for sound spam and loud sounds; the game turns it down, so you only hear the spam.",
         Suspicion.ModSpoof => "The player claims to run a long list of mods at once. Menus do this with \"break mod checkers\" or a mod spoofer, to drown out tools like this one.",
-        Suspicion.Attack => "Tried to lag, crash, deafen or kick you: a flood of network events or fake voice frames, a broken event menus use as a lag or crash gun, or a guardian grab from far away. Twisty's shield ignored it.",
+        Suspicion.Attack => "Tried to lag, crash, deafen or kick you: a flood of network events or fake voice frames, a broken event menus use as a lag or crash gun, a fake arcade game state that freezes the game, or a guardian grab from far away. Twisty's shield ignored it.",
         Suspicion.BannableFps => "Reported FPS has stayed at or below the bannable limit. A weak or overheating headset can also do this.",
         Suspicion.ZeroFps => "Packets keep arriving while reporting 0 FPS. The normal game cannot send this, so it points to a spoofed or broken client.",
         Suspicion.NonVanillaPacket => "The movement packet has bits set that the normal game never uses. Usually a mod menu. A game update could also cause it.",

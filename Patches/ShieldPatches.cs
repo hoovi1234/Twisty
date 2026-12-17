@@ -145,6 +145,24 @@ internal static class SpeakerStartPatch
     }
 }
 
+/// <summary>The master's arcade game state, before the game simulates its way to the present (<see cref="ArcadeGuard"/>).</summary>
+[HarmonyPatch(typeof(ArcadeMachine), nameof(ArcadeMachine.ArcadeGame_JoinGameData_RPC))]
+internal static class ArcadeJoinPatch
+{
+    private static bool Prefix(double anchorFrameTimestamp, PhotonMessageInfo info)
+    {
+        try
+        {
+            return ArcadeGuard.Allow(anchorFrameTimestamp, info.Sender);
+        }
+        catch (Exception ex)
+        {
+            Log.Once("shield.arcade", ex);
+            return true;
+        }
+    }
+}
+
 /// <summary>Being thrown by a guardian counts as a push (anti-kick).</summary>
 [HarmonyPatch(typeof(VRRig), nameof(VRRig.DroppedByPlayer))]
 internal static class ThrownPatch
