@@ -499,7 +499,8 @@ public sealed class LaserPointer : MonoBehaviour
             HandInput.Haptic(_laserLeft, 0.1f, 0.02f);
     }
 
-    private static int LocomotionMask()
+    /// <summary>The layers the player can climb on: what the laser, the hand camera and the inspect hologram ray-test.</summary>
+    internal static int LocomotionMask()
     {
         GTPlayer? player = GTPlayer.Instance;
         return player != null ? player.locomotionEnabledLayers.value : GTPlayer.LocomotionEnabledLayers.value;

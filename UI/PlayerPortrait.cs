@@ -1,4 +1,5 @@
 using System;
+using Twisty.Config;
 using Twisty.Input;
 using Twisty.Players;
 using TMPro;
@@ -7,15 +8,18 @@ using UnityEngine;
 namespace Twisty.UI;
 
 /// <summary>
-/// The card that floats beside the menu while you inspect a player: their gorilla, live, filmed by a small camera of
-/// its own that orbits them slowly, plus their name, distance and verdict. Drag across the picture with the laser
-/// (trigger held) to spin the view around them; let go and it drifts on from there.
-/// <para>
-/// The camera sees what the game's third-person camera sees, minus <c>LCKHide</c> and Twisty's UI layer, through a
-/// thin depth slab around the player (near and far clip planes hugging them), so walls between you and them and the
-/// map behind them drop out and the player stands alone on a dark backdrop. It renders only while the card shows,
-/// at <see cref="Fps"/>, into a small texture. Everything is local.
-/// </para>
+/// The card that floats beside the menu while you inspect a player: their gorilla, live, plus their name, distance and
+/// verdict. Drag across the view with the laser (trigger held) to spin it around them; let go and it drifts on from
+/// there. Two views, switched with the card's VIEW button and kept in <c>Tablet.InspectHologram</c>:
+/// <list type="bullet">
+/// <item>3D (default): a hologram of the gorilla in the terrain around them (<see cref="PortraitHologram"/>).</item>
+/// <item>2D: a small camera of the card's own that orbits them slowly. It sees what the game's third-person camera
+/// sees, minus <c>LCKHide</c> and Twisty's UI layer, through a depth slab around the player (near and far clip planes
+/// around them), so walls between you and them drop out. At CLOSE range the slab hugs the player, who stands alone on
+/// a dark backdrop; at longer ranges the camera pulls back and up and the slab widens, so the map around them shows.
+/// It renders only while the card shows, at <see cref="Fps"/>, into a small texture.</item>
+/// </list>
+/// The RANGE button (<c>Tablet.InspectRange</c>) sets how much of the surroundings either view shows. Everything is local.
 /// </summary>
 internal sealed class PlayerPortrait
 {
@@ -25,12 +29,21 @@ internal sealed class PlayerPortrait
     private const float CardRadius = 0.014f;
     private const float Pad = 0.008f;
     private const float ScreenW = CardW - 2f * Pad;
-    private const float ScreenH = 0.136f;
+    private const float ScreenH = 0.114f;
     private const float ScreenCy = CardH * 0.5f - Pad - 0.012f - ScreenH * 0.5f;
 
-    private const int TexW = 320, TexH = 368;   // ScreenW : ScreenH
+    private const int TexW = 320, TexH = 358;   // ScreenW : ScreenH
+    private const float ButtonH = 0.016f;
+    private const float ButtonsY = ScreenCy - ScreenH * 0.5f - 0.003f - ButtonH * 0.5f;
     private const float Fps = 30f;
     private const float FovDeg = 26f;
+    private const float RangeFovDeg = 34f;     // 2D at RANGE 4 M and up
+    private const float RangeElevationDeg = 24f;
+    private const float HoloCloseRange = 2.5f;  // the 3D view's radius at CLOSE
+
+    // RANGE steps (Tablet.InspectRange): world metres around the player; 0 is CLOSE.
+    private static readonly float[] RangeMetres = { 0f, 4f, 10f, 20f };
+    private static readonly string[] RangeLabels = { "RANGE CLOSE", "RANGE 4 M", "RANGE 10 M", "RANGE 20 M" };
     private const float AutoSwayDeg = 38f;      // the camera drifts this far either side of the player's front
     private const float AutoSwaySpeed = 0.35f;
     private const float DragDegPerMetre = 1600f;  // the card's width is about half a turn
@@ -49,6 +62,10 @@ internal sealed class PlayerPortrait
     private readonly Renderer? _swatch;
     private readonly MeshRenderer _verdictBar;
     private readonly GameObject _away;
+    private readonly MeshRenderer _picture;
+    private readonly PortraitHologram _hologram;
+    private readonly GlassButton _viewButton;
+    private readonly GlassButton _rangeButton;
     private readonly Vector3 _restPos;
     private readonly Quaternion _restRot;
 
@@ -76,6 +93,7 @@ internal sealed class PlayerPortrait
     private int _version = int.MinValue;
     private int _tenthsShown = int.MinValue;
     private int _visibleShown = -1;
+    private int _modeShown = -1;
 
     public PlayerPortrait(Transform parent, Vector3 restPos, Quaternion restRot)
     {
@@ -109,8 +127,16 @@ internal sealed class PlayerPortrait
             new Vector2(ScreenW + 0.004f, ScreenH + 0.004f), GlassTone.Dark, 0.008f).transform;
         _rt = new RenderTexture(TexW, TexH, 24, RenderTextureFormat.ARGB32) { name = "TwistyPortrait", antiAliasing = 2 };
         _screenMat = GlassTheme.CreateScreenMaterial(_rt, 1);
-        MeshRenderer screen = Quad(frame, "Picture", ScreenW, ScreenH, -0.0006f);
-        screen.sharedMaterial = _screenMat;
+        _picture = Quad(frame, "Picture", ScreenW, ScreenH, -0.0006f);
+        _picture.sharedMaterial = _screenMat;
+
+        // The 3D view floats in front of the frame.
+        _hologram = new PortraitHologram(_cardT, new Vector3(0f, ScreenCy - 0.012f, -0.05f), UIKit.ComputeBand(_cardT));
+
+        // View and range.
+        float bw = (ScreenW - 0.004f) * 0.5f;
+        _viewButton = TabletLayout.Button(_cardT, "View", "3D VIEW", -bw * 0.5f - 0.002f, ButtonsY, bw, ButtonH, ToggleView, 0.42f);
+        _rangeButton = TabletLayout.Button(_cardT, "Range", RangeLabels[0], bw * 0.5f + 0.002f, ButtonsY, bw, ButtonH, NextRange, 0.42f);
 
         // Shown over the picture when the player's gorilla isn't loaded (too far, or gone).
         _away = new GameObject("Away");
@@ -122,7 +148,7 @@ internal sealed class PlayerPortrait
             TextAlignmentOptions.Center, GlassTheme.TextDim, "DRAG TO SPIN");
 
         // Name, verdict.
-        float nameY = ScreenCy - ScreenH * 0.5f - 0.004f - 0.011f;
+        float nameY = ButtonsY - ButtonH * 0.5f - 0.004f - 0.008f;
         var swatch = UIKit.Dot(_cardT, "Swatch", new Vector3(L + 0.004f, nameY, TabletLayout.ZContent), 0.008f, Color.white);
         _swatch = TabletLayout.DotRenderer(swatch);
         _name = TabletLayout.Text(_cardT, "Name", L + 0.010f, nameY, ScreenW - 0.010f, 0.014f, 0.72f, TextAlignmentOptions.Left, GlassTheme.Text);
@@ -151,6 +177,7 @@ internal sealed class PlayerPortrait
             _yawOffset = 0f;
             _hasYaw = false;
             _swayClock = 0f;
+            _hologram.Invalidate();
         }
 
         UiMotion.Spring(ref _show, ref _showV, _want ? 1f : 0f, _want ? 15f : 22f, _want ? 0.62f : 1f, dt);
@@ -165,6 +192,8 @@ internal sealed class PlayerPortrait
                 _cam.enabled = false;
             _target = null;
             _dragging = false;
+            _hologram.SetVisible(false);
+            _modeShown = -1;
             return;
         }
         if (!_root.activeSelf)
@@ -196,12 +225,15 @@ internal sealed class PlayerPortrait
         _dragging = false;
         if (_cam != null && _cam.enabled)
             _cam.enabled = false;
+        _hologram.SetVisible(false);
+        _modeShown = -1;
         if (_root.activeSelf)
             _root.SetActive(false);
     }
 
     public void Destroy()
     {
+        _hologram.Destroy();
         if (_cam != null)
             UnityEngine.Object.Destroy(_cam.gameObject);
         if (_rt != null)
@@ -211,6 +243,34 @@ internal sealed class PlayerPortrait
         _cam = null;
         _rt = null;
         _screenMat = null;
+    }
+
+    // ------------------------------------------------------------------ view and range
+
+    private static bool Hologram => Settings.InspectHologram.Value;
+
+    private static int RangeIndex => Mathf.Clamp(Settings.InspectRange.Value, 0, RangeMetres.Length - 1);
+
+    private void ToggleView() => Settings.InspectHologram.Value = !Settings.InspectHologram.Value;
+
+    private void NextRange() => Settings.InspectRange.Value = (RangeIndex + 1) % RangeMetres.Length;
+
+    /// <summary>Button labels, the picture and the hologram for the current view. Cheap when nothing changed.</summary>
+    private void RefreshMode(bool visible)
+    {
+        bool holo = Hologram;
+        int range = RangeIndex;
+        int mode = (holo ? 1 : 0) | (range << 1) | (visible ? 64 : 0);
+        if (mode == _modeShown)
+            return;
+        _modeShown = mode;
+        _viewButton.SetLabel(holo ? "3D VIEW" : "2D VIEW");
+        _viewButton.Toggled = holo;
+        _rangeButton.SetLabel(RangeLabels[range]);
+        TabletLayout.SetActive(_picture.gameObject, !holo);
+        _hologram.SetVisible(holo && visible);
+        if (holo && _cam != null && _cam.enabled)
+            _cam.enabled = false;
     }
 
     // ------------------------------------------------------------------ dragging
@@ -283,7 +343,9 @@ internal sealed class PlayerPortrait
             TabletLayout.SetActive(_away, !visible);
             TabletLayout.SetActive(_hint.gameObject, visible);
         }
-        if (!visible || _rt == null)
+        RefreshMode(visible);
+        bool holo = Hologram;
+        if (!visible || (!holo && _rt == null))
         {
             if (_cam != null && _cam.enabled)
                 _cam.enabled = false;
@@ -303,6 +365,13 @@ internal sealed class PlayerPortrait
         else
         {
             UiMotion.Spring(ref _yawSmooth, ref _yawV, yawTarget, _dragging ? 18f : 6f, 0.9f, dt);
+        }
+
+        float range = RangeMetres[RangeIndex];
+        if (holo)
+        {
+            Hologram3D(rig!, range > 0f ? range : HoloCloseRange);
+            return;
         }
 
         if (now < _nextRender)
@@ -328,17 +397,62 @@ internal sealed class PlayerPortrait
             fwd = Vector3.forward;
         fwd.Normalize();
 
-        float dist = 2.05f * sf;
         Vector3 dir = Quaternion.AngleAxis(_yawSmooth, up) * fwd;
-        Vector3 camPos = center + dir * dist + up * (0.22f * sf);
+        Vector3 camPos;
+        float near, far;
+        if (range <= 0f)
+        {
+            // CLOSE: the player alone.
+            camPos = center + dir * (2.05f * sf) + up * (0.22f * sf);
+            float d0 = (center - camPos).magnitude;
+            near = d0 - 0.85f * sf;
+            far = d0 + 1.1f * sf;
+            _cam!.fieldOfView = FovDeg;
+        }
+        else
+        {
+            // Pulled back and up so a circle of the range fits, with the slab widened to it: what's between you and
+            // the player beyond that still drops out, the ground and anything near them shows.
+            float half = RangeFovDeg * 0.5f * Mathf.Deg2Rad;
+            float dist = range * 1.1f / Mathf.Tan(half);
+            float el = RangeElevationDeg * Mathf.Deg2Rad;
+            camPos = center + dir * (dist * Mathf.Cos(el)) + up * (dist * Mathf.Sin(el));
+            near = dist - range * 1.25f;
+            far = dist + range * 1.25f;
+            _cam!.fieldOfView = RangeFovDeg;
+        }
         Vector3 look = center - camPos;
-        _cam!.transform.SetPositionAndRotation(camPos, Quaternion.LookRotation(look, up));
-        float d = look.magnitude;
-        _cam.nearClipPlane = Mathf.Max(0.03f, d - 0.85f * sf);
-        _cam.farClipPlane = d + 1.1f * sf;
+        _cam.transform.SetPositionAndRotation(camPos, Quaternion.LookRotation(look, up));
+        _cam.nearClipPlane = Mathf.Max(0.03f, near);
+        _cam.farClipPlane = Mathf.Max(_cam.nearClipPlane + 0.1f, far);
         _cam.cullingMask = CullingMask();
         _cam.backgroundColor = Backdrop();
         _cam.enabled = true;
+    }
+
+    /// <summary>The 3D view: the same orbit as the camera's, so dragging and the drift work the same way.</summary>
+    private void Hologram3D(VRRig rig, float range)
+    {
+        if (_cam != null && _cam.enabled)
+            _cam.enabled = false;
+        float sf = rig.scaleFactor;
+        if (!(sf > 0.01f) || float.IsNaN(sf))
+            sf = 1f;
+        Vector3 body = LaserPointer.BodyPosition(rig);
+        Vector3 head = LaserPointer.TryHeadPosition(rig, out Vector3 hp) ? hp : body + Vector3.up * 0.35f * sf;
+        Vector3 fwd = Vector3.ProjectOnPlane(rig.transform.forward, Vector3.up);
+        if (fwd.sqrMagnitude < 1e-4f)
+            fwd = Vector3.forward;
+        fwd.Normalize();
+        Vector3 toViewer = Quaternion.AngleAxis(_yawSmooth, Vector3.up) * fwd;
+        try
+        {
+            _hologram.Update(rig, body, head, toViewer, range, sf);
+        }
+        catch (Exception ex)
+        {
+            Log.Once("PlayerPortrait.Hologram", ex);
+        }
     }
 
     /// <summary>A very dark wash of the accent, so the gorilla stands out and the card matches the theme.</summary>

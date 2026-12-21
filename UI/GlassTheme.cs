@@ -625,6 +625,20 @@ public static class GlassTheme
             : CreateTransparent("Twisty_Glow", BlendMode.SrcAlpha, BlendMode.One, queue, Color.black, tex, true);
     }
 
+    /// <summary>
+    /// A new additive, untextured material for the inspect card's hologram, drawn after the band's text so it floats over the
+    /// card. With <paramref name="vertexColors"/> it uses URP Particles/Unlit (vertex colour times tint; a point cloud fades
+    /// with vertex alpha) when available. The caller owns it, tints it (<see cref="SetTint"/>) and destroys it.
+    /// </summary>
+    internal static Material CreateHologramMaterial(int band, bool vertexColors)
+    {
+        int queue = QueueText + Mathf.Clamp(band, 0, BandCount - 1) * QueueBandStep + 1;
+        Shader? particles = vertexColors ? Shader.Find("Universal Render Pipeline/Particles/Unlit") : null;
+        return particles != null
+            ? CreateTransparent("Twisty_Hologram", BlendMode.SrcAlpha, BlendMode.One, queue, Color.white, null, true, particles)
+            : CreateTransparent("Twisty_Hologram", BlendMode.SrcAlpha, BlendMode.One, queue, Color.white, null, true);
+    }
+
     /// <summary>Sets the colour of a material made here (glow, laser copies), whatever shader it fell back to.</summary>
     internal static void SetTint(Material m, Color c) => SetMaterialColor(m, c, false);
 
