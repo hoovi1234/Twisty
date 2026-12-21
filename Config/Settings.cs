@@ -46,6 +46,8 @@ public static class Settings
     // Tablet / laser
     public static ConfigEntry<float> TabletScale = null!;
     public static ConfigEntry<bool> HapticsEnabled = null!;
+    public static ConfigEntry<bool> UiSounds = null!;
+    public static ConfigEntry<bool> MenuFollow = null!;
 
     // Theme
     public static ConfigEntry<string> AccentColor = null!;
@@ -179,10 +181,14 @@ public static class Settings
             "Forced weather: true = rain, false = clear skies.");
 
         TabletScale = cfg.Bind(TabletSection, "Scale", 1f,
-            new ConfigDescription("Tablet size multiplier.",
+            new ConfigDescription("Size of the floating menu (and the hand camera).",
                 new AcceptableValueRange<float>(0.8f, 2f)));
         HapticsEnabled = cfg.Bind(TabletSection, "Haptics", true,
-            "Controller vibration feedback for tablet presses and laser selection.");
+            "Controller vibration feedback for menu clicks and laser selection.");
+        UiSounds = cfg.Bind(TabletSection, "UiSounds", true,
+            "Soft clicks when the laser hovers or presses a menu button, and a sound when the menu opens and closes. Only you hear them.");
+        MenuFollow = cfg.Bind(TabletSection, "FollowView", true,
+            "The floating menu drifts back in front of you when you turn away from it. Off: it stays where it opened until you press Y or B.");
 
         AccentColor = cfg.Bind(ThemeSection, "AccentColor", "#EB2B36",
             "Accent colour of the glass UI and laser, as #RRGGBB. The tablet's THEME page changes it.");
@@ -193,7 +199,7 @@ public static class Settings
         DesktopToggleKey = cfg.Bind(DesktopSection, "ToggleKey", KeyCode.F2,
             "Key that shows or hides the desktop window (the game window must have focus).");
         MirrorToggleKey = cfg.Bind(DesktopSection, "MirrorToggleKey", KeyCode.F3,
-            "Key that shows or hides the clickable desktop mirror of the hand tablet.");
+            "Key that shows or hides the clickable desktop mirror of the floating menu.");
 
         AiUrl = cfg.Bind(AiSection, "Url", "",
             "OpenAI-compatible API base URL, e.g. https://api.openai.com/v1 or http://localhost:11434/v1. "

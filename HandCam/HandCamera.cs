@@ -88,7 +88,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     private const float GrabOut = 0.035f, GrabIn = 0.012f, GrabY = 0.03f, GrabZ = 0.07f;
 
     // ---- behaviour ---------------------------------------------------------------------------------------
-    private const float OpenSeconds = 0.15f, CloseSeconds = 0.09f;
+    private const float OpenSeconds = 0.2f;   // presses and grabs wait this long after it comes out
     private const float PreviewFps = 30f;
     private const int PreviewWidth = 512, PreviewHeight = 288;
     private const float MinEffectiveScale = 0.8f;
@@ -105,6 +105,9 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     private Transform? _rootT;
     private Transform? _deviceT;
     private Transform? _bodyT;
+    private GlassHalo? _halo;
+    private LaserSurface? _surface;
+    private float _open, _openV;     // open/close spring (0 put away .. 1 out, overshoots on the way out)
     private Renderer? _screen;
     private Material? _screenMat;
     private Renderer? _flash;
@@ -271,12 +274,20 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         LoadMode();
         if (!(_mode == Mode.Lock && LockedPose(out _pos, out _rot)) && !SpawnPose(out _pos, out _rot))
             return;
+        if (!_closing || _open < 0.3f)
+        {
+            _open = 0f;
+            _openV = 0f;
+        }
         IsOpen = true;
         _closing = false;
         _animStart = Time.unscaledTime;
         _hasLens = false;
         ReleaseAll();
         _root!.SetActive(true);
+        if (_surface != null)
+            _surface.ReadyAt = Time.unscaledTime + 0.25f;
+        UiSound.Open();
         Recorder.CameraSource = this;
         if (haptic)
             HandInput.Haptic(fromLeft, 0.3f, 0.06f);
@@ -289,6 +300,8 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         IsOpen = false;
         VoiceTap.MeterWanted = false;
         _closing = _root != null && _root.activeSelf;
+        if (_closing)
+            UiSound.Close();
         _animStart = Time.unscaledTime;
         ReleaseAll();
         // Recording goes on with the device put away (see LateUpdate); otherwise the lens stops drawing now.
@@ -680,30 +693,40 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         return true;
     }
 
+    /// <summary>
+    /// Out: a bouncy spring, popping up from small with a little overshoot. Away: a firm spring down to nothing.
+    /// Returns false once fully put away. The body only scales (the lens is placed from it).
+    /// </summary>
     private bool Animate()
     {
-        float elapsed = Time.unscaledTime - _animStart;
-        float s;
+        float dt = UiMotion.Dt;
         if (_closing)
-        {
-            float t = Mathf.Clamp01(elapsed / CloseSeconds);
-            if (t >= 1f)
-            {
-                _closing = false;
-                _bodyT!.localScale = Vector3.one;
-                _root!.SetActive(false);
-                return false;
-            }
-            s = Mathf.Lerp(1f, 0.6f, t * t);
-        }
+            UiMotion.Spring(ref _open, ref _openV, 0f, 26f, 1f, dt);
         else
+            UiMotion.Spring(ref _open, ref _openV, 1f, 14f, 0.5f, dt);
+        if (_closing && _open < 0.05f)
         {
-            float inv = 1f - Mathf.Clamp01(elapsed / OpenSeconds);
-            s = Mathf.Lerp(0.35f, 1f, 1f - inv * inv * inv);
+            _closing = false;
+            _open = 0f;
+            _openV = 0f;
+            _bodyT!.localScale = Vector3.one;
+            _root!.SetActive(false);
+            return false;
         }
         if (!_root!.activeSelf)
             _root.SetActive(true);
-        _bodyT!.localScale = new Vector3(s, s, 1f);
+        float k = Mathf.Max(_open, 0f);
+        float s = Mathf.Max(0.001f, Mathf.Lerp(0.3f, 1f, Mathf.Min(k, 1.15f)));
+        _bodyT!.localScale = new Vector3(s, s, s);
+        if (_halo != null)
+        {
+            _halo.Fade = Mathf.Clamp01(k);
+            // Recording: the glow turns red and breathes faster, so you can tell from across the room.
+            bool rec = Recording;
+            _halo.Override = rec ? GlassTheme.Bad : default;
+            _halo.Speed = rec ? 4.2f : 1.6f;
+            _halo.Breathe = rec ? 0.55f : 0.28f;
+        }
         return true;
     }
 
@@ -1527,8 +1550,14 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         body.SetParent(_deviceT, false);
         _bodyT = body;
 
-        // One piece from grip to grip, so the grips are part of the body rather than bars on arms.
+        // A soft glow around the body (red and quicker while it records), then one piece from grip to grip, so the
+        // grips are part of the body rather than bars on arms. The laser can point at it and click its buttons.
+        _halo = UIKit.Halo(body, "Halo", Vector3.zero, new Vector2(BodyW, BodyH), 0.03f);
+        _halo.Strength = 0.34f;
         Transform shell = UIKit.Panel(body, "Shell", Vector3.zero, new Vector2(BodyW, BodyH), GlassTone.Base, 0.03f).transform;
+        _surface = shell.gameObject.AddComponent<LaserSurface>();
+        _surface.Size = new Vector2(BodyW, BodyH);
+        _surface.Halo = _halo;
         for (int side = 0; side < 2; side++)
         {
             float x = side == 0 ? -GripX : GripX;

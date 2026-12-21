@@ -113,6 +113,26 @@ public static class UIKit
         return go;
     }
 
+    /// <summary>
+    /// Soft accent glow around a panel of <paramref name="panelSize"/> centred at <paramref name="localPos"/> under
+    /// <paramref name="parent"/>, a hair behind it. It breathes gently; tune it through the returned component.
+    /// </summary>
+    internal static GlassHalo Halo(Transform parent, string name, Vector3 localPos, Vector2 panelSize, float panelRadius)
+    {
+        var go = new GameObject(name);
+        Transform t = go.transform;
+        t.SetParent(parent, false);
+        t.localPosition = new Vector3(localPos.x, localPos.y, localPos.z + 0.0008f);
+        t.localRotation = Quaternion.identity;
+        t.localScale = Vector3.one;
+        go.AddComponent<MeshFilter>().sharedMesh = GlassTheme.GlowMesh(panelSize, panelRadius, out _);
+        MeshRenderer r = go.AddComponent<MeshRenderer>();
+        GlassTheme.Configure(r);
+        GlassHalo halo = go.AddComponent<GlassHalo>();
+        halo.Init(r, GlassTheme.CreateGlowMaterial(ComputeBand(parent)));
+        return halo;
+    }
+
     // ------------------------------------------------------------------ internal helpers (usable by other UI code)
 
     /// <summary>Changes a panel's tone, keeping its draw depth. No-op if unchanged or not a glass panel.</summary>
@@ -186,6 +206,75 @@ internal sealed class OverlayBand : MonoBehaviour
 {
 }
 
+/// <summary>
+/// The breathing glow behind a floating panel. Its colour is the accent unless <see cref="Override"/> is set (the
+/// camera turns it red while recording); <see cref="Kick"/> flares it for a moment (a click). Owns its material.
+/// </summary>
+internal sealed class GlassHalo : MonoBehaviour
+{
+    /// <summary>Resting brightness (0..1).</summary>
+    public float Strength = 0.42f;
+
+    /// <summary>How much it breathes, as a fraction of <see cref="Strength"/>.</summary>
+    public float Breathe = 0.28f;
+
+    /// <summary>Breaths per second times 2π.</summary>
+    public float Speed = 1.6f;
+
+    /// <summary>Colour instead of the accent, or alpha 0 for the accent.</summary>
+    public Color Override;
+
+    /// <summary>Extra multiplier set by the owner each frame (e.g. the open animation).</summary>
+    public float Fade = 1f;
+
+    private MeshRenderer _renderer = null!;
+    private Material _mat = null!;
+    private float _flare;
+    private Color _shown = new(-1f, -1f, -1f, -1f);
+
+    internal void Init(MeshRenderer r, Material m)
+    {
+        _renderer = r;
+        _mat = m;
+        r.sharedMaterial = m;
+    }
+
+    /// <summary>Flares the glow by <paramref name="amount"/>, fading out over a quarter second.</summary>
+    public void Kick(float amount = 0.5f) => _flare = Mathf.Min(_flare + amount, 1.2f);
+
+    private void Update()
+    {
+        try
+        {
+            float dt = UiMotion.Dt;
+            _flare = Mathf.Max(0f, _flare - dt * 4f);
+            float breathe = 1f + Breathe * Mathf.Sin(Time.unscaledTime * Speed);
+            float i = Mathf.Clamp01((Strength * breathe + _flare) * Fade);
+            Color c = Override.a > 0f ? Override : GlassTheme.Accent;
+            var want = new Color(c.r, c.g, c.b, i);
+            if (Mathf.Abs(want.a - _shown.a) > 0.002f || want.r != _shown.r || want.g != _shown.g || want.b != _shown.b)
+            {
+                _shown = want;
+                GlassTheme.SetTint(_mat, want);
+            }
+            bool on = i > 0.003f;
+            if (_renderer.enabled != on)
+                _renderer.enabled = on;
+        }
+        catch (Exception ex)
+        {
+            enabled = false;
+            Twisty.Log.Once("GlassHalo.Update", ex);
+        }
+    }
+
+    private void OnDestroy()
+    {
+        if (_mat != null)
+            Destroy(_mat);
+    }
+}
+
 /// <summary>Glass panel bookkeeping (tone, size, depth). Has no Update; costs nothing per frame.</summary>
 internal sealed class GlassPanel : MonoBehaviour
 {
@@ -247,8 +336,18 @@ public sealed class GlassButton : MonoBehaviour
     internal const float HitDepthBack = 0.03f;
 
     private const float PulseDuration = 0.12f;
-    private const float HoverLift = -0.0018f;
-    private const float PressSink = 0.0012f;
+    private const float HoverLift = -0.0032f;
+    private const float PressSink = 0.0016f;
+    private const float HoverScale = 1.045f;
+    private const float PressScale = 0.93f;
+    // Jelly: a stiff, under-damped spring, so presses squish and bounce back and hovers float up with a little wobble.
+    private const float SpringOmega = 34f;
+    private const float SpringZeta = 0.42f;
+    // Pop-in when a button appears (page shown, menu opened): it starts small and forward, and springs into place,
+    // later the lower and further right it sits, so a page cascades in.
+    private const float PopScale = 0.8f;
+    private const float PopZ = -0.006f;
+    private const float PopStagger = 0.13f;
 
     private static readonly List<GlassButton> s_all = new(64);
 
@@ -273,8 +372,27 @@ public sealed class GlassButton : MonoBehaviour
     private bool _hover;
     private float _pulse;
     private float _z;
+    private float _zv;
     private float _scale = 1f;
+    private float _sv;
+    private float _delay;
     private bool _animating;
+    private LaserSurface? _surface;
+    private bool _surfaceResolved;
+
+    /// <summary>The laser surface this button sits on (null: the laser can't click it).</summary>
+    internal LaserSurface? Surface
+    {
+        get
+        {
+            if (!_surfaceResolved)
+            {
+                _surfaceResolved = true;
+                _surface = GetComponentInParent<LaserSurface>();
+            }
+            return _surface;
+        }
+    }
     private string _label = string.Empty;
     private Color _textColor;
 
@@ -409,6 +527,8 @@ public sealed class GlassButton : MonoBehaviour
             return;
         _hover = hover;
         _animating = true;
+        if (hover)
+            _zv -= 0.12f;   // a little lift-off kick
         ApplyTone();
     }
 
@@ -420,6 +540,9 @@ public sealed class GlassButton : MonoBehaviour
 
         _pulse = PulseDuration;
         _animating = true;
+        _delay = 0f;
+        _sv -= 2.2f;    // squish
+        _zv += 0.25f;
         ApplyTone();
 
         try
@@ -436,6 +559,20 @@ public sealed class GlassButton : MonoBehaviour
     {
         if (!s_all.Contains(this))
             s_all.Add(this);
+
+        // Pop in, staggered by position (top-left first), so a page or the menu cascades into place.
+        if (_visual != null)
+        {
+            Vector3 p = transform.localPosition;
+            _delay = PopStagger * (0.75f * Mathf.Clamp01((0.1f - p.y) / 0.2f) + 0.25f * Mathf.Clamp01((p.x + 0.15f) / 0.3f));
+            _scale = PopScale;
+            _z = PopZ;
+            _sv = 0f;
+            _zv = 0f;
+            _animating = true;
+            _visual.localPosition = new Vector3(0f, 0f, _z);
+            _visual.localScale = new Vector3(_scale, _scale, 1f);
+        }
     }
 
     private void OnDisable()
@@ -445,7 +582,10 @@ public sealed class GlassButton : MonoBehaviour
         _hover = false;
         _pulse = 0f;
         _z = 0f;
+        _zv = 0f;
         _scale = 1f;
+        _sv = 0f;
+        _delay = 0f;
         _animating = false;
         if (_visual != null)
         {
@@ -463,7 +603,12 @@ public sealed class GlassButton : MonoBehaviour
 
         try
         {
-            float dt = Time.unscaledDeltaTime;
+            float dt = UiMotion.Dt;
+            if (_delay > 0f)
+            {
+                _delay -= dt;
+                return;
+            }
             if (_pulse > 0f)
             {
                 _pulse -= dt;
@@ -476,15 +621,16 @@ public sealed class GlassButton : MonoBehaviour
 
             bool hover = _hover && _interactable;
             float targetZ = _pulse > 0f ? PressSink : hover ? HoverLift : 0f;
-            float targetS = _pulse > 0f ? 0.965f : hover ? 1.025f : 1f;
-            float k = 1f - Mathf.Exp(-dt * 32f);
-            _z = Mathf.Lerp(_z, targetZ, k);
-            _scale = Mathf.Lerp(_scale, targetS, k);
+            float targetS = _pulse > 0f ? PressScale : hover ? HoverScale : 1f;
+            UiMotion.Spring(ref _z, ref _zv, targetZ, SpringOmega, SpringZeta, dt);
+            UiMotion.Spring(ref _scale, ref _sv, targetS, SpringOmega, SpringZeta, dt);
 
-            if (_pulse <= 0f && Mathf.Abs(_z - targetZ) < 0.00002f && Mathf.Abs(_scale - targetS) < 0.0005f)
+            if (_pulse <= 0f && UiMotion.Settled(_z, _zv, targetZ, 0.00002f) && UiMotion.Settled(_scale, _sv, targetS, 0.0005f))
             {
                 _z = targetZ;
                 _scale = targetS;
+                _zv = 0f;
+                _sv = 0f;
                 _animating = false;
             }
 

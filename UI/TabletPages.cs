@@ -214,6 +214,9 @@ internal abstract class TabletPage
 
     public void SetVisible(bool visible) => TabletLayout.SetActive(Root, visible);
 
+    /// <summary>The page root, which the menu slides and scales when the page comes in.</summary>
+    public Transform Transform => RootT;
+
     /// <summary>Update displayed values. <paramref name="force"/> = rewrite everything; otherwise only changed values.</summary>
     public abstract void Refresh(bool force);
 }
@@ -838,7 +841,7 @@ internal sealed class InspectPage : TabletPage
         e.SetParent(RootT, false);
         float midY = (top + TabletLayout.ContentBottom) * 0.5f;
         TabletLayout.Paragraph(e, "Message", 0f, midY + 0.014f, 0.23f, 0.04f, 0.68f, GlassTheme.TextDim,
-            "Hold the trigger, aim at a player and let go, or pick one from PLAYERS.");
+            "Aim away from the menu, hold the trigger on a player and let go, or pick one from PLAYERS.");
         _emptyLaser = TabletLayout.Button(e, "Laser", "LASER", 0f, midY - 0.026f, 0.09f, 0.022f, TabletController.ToggleLaser, 0.75f);
 
         _filled.SetActive(false);
@@ -882,6 +885,9 @@ internal sealed class InspectPage : TabletPage
 
     /// <summary>A player was just picked (laser, PLAYERS page): if Inspect is on ME, it shows PLAYER instead.</summary>
     internal static void LeaveMeTab() => s_leaveMe = true;
+
+    /// <summary>True while the page shows another player (PLAYER or LIVE), so the portrait card goes with it.</summary>
+    internal bool ShowsPlayer => _tab != TabMe;
 
     private void SetTab(int tab)
     {
@@ -2003,7 +2009,7 @@ internal sealed class SettingsPage : TabletPage
     {
         const float L = TabletLayout.Left;
         const float G = TabletLayout.Gap;
-        const int cols = 4;
+        const int cols = 5;
         const float btnH = 0.022f;
         float btnW = (TabletLayout.InnerWidth - G * (cols - 1)) / cols;
 
@@ -2017,6 +2023,8 @@ internal sealed class SettingsPage : TabletPage
             new Toggle("MOD-PROPS FLAG", () => Settings.FlagUnknownProperties),
             new Toggle("JARVIS", () => Settings.JarvisEnabled),
             new Toggle("JARVIS IN MIC", () => Settings.JarvisSpeakInMic),
+            new Toggle("UI SOUNDS", () => Settings.UiSounds),
+            new Toggle("FOLLOW VIEW", () => Settings.MenuFollow),
         };
 
         float top = TabletLayout.ContentTop - btnH * 0.5f;
@@ -2027,11 +2035,11 @@ internal sealed class SettingsPage : TabletPage
             float cx = L + btnW * 0.5f + col * (btnW + G);
             float cy = top - row * (btnH + G);
             Toggle toggle = _toggles[i];
-            toggle.Button = TabletLayout.Button(RootT, "Toggle" + i, toggle.Label, cx, cy, btnW, btnH, () =>
+            toggle.Button = TabletLayout.Fit(TabletLayout.Button(RootT, "Toggle" + i, toggle.Label, cx, cy, btnW, btnH, () =>
             {
                 ConfigEntryFlip(toggle);
                 Owner.RefreshNow(force: false);
-            }, 0.5f);
+            }, 0.5f), 0.36f);
         }
 
         // Steppers.
@@ -2039,7 +2047,7 @@ internal sealed class SettingsPage : TabletPage
         float stepY = capY - 0.005f - btnH * 0.5f - 0.002f;
         float halfW = (TabletLayout.InnerWidth - 0.010f) * 0.5f;
         _fpsValue = Stepper(RootT, "LowFps", "LOW-FPS THRESHOLD", L, capY, stepY, halfW, btnH, () => StepFps(-1), () => StepFps(+1));
-        _sizeValue = Stepper(RootT, "Size", "TABLET SIZE", L + halfW + 0.010f, capY, stepY, halfW, btnH, () => StepSize(-1), () => StepSize(+1));
+        _sizeValue = Stepper(RootT, "Size", "MENU SIZE", L + halfW + 0.010f, capY, stepY, halfW, btnH, () => StepSize(-1), () => StepSize(+1));
 
         // Recording: controller button binding (left half) and a REC toggle (right half).
         float recY = TabletLayout.ContentBottom + btnH * 0.5f + 0.002f;

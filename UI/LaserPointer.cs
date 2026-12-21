@@ -9,8 +9,10 @@ using UnityEngine.Rendering;
 namespace Twisty.UI;
 
 /// <summary>
-/// Player-selection laser. Lives on the hand that is NOT holding the tablet (right hand when the tablet is
-/// closed). On by default, but only shown while that hand's trigger is held: the beam locks onto the player nearest
+/// The laser, on both hands. Pointed at the floating menu, the portrait card or the camera, it is the UI pointer: the
+/// beam rests on the glass with a cursor, the button under it lights up, and the trigger clicks it (always on). Aimed
+/// anywhere else, it picks players (on by default, the LASER toggle): only while that hand's trigger is held, the beam
+/// locks onto the player nearest
 /// to where you aim (within <see cref="LockDeg"/>, in line of sight, with stickiness so it doesn't flick between two),
 /// and letting go of the trigger opens the locked player's Inspect page. Targeting is pure math (ray vs. head/body
 /// spheres of every tracked remote rig). The beam is a camera-facing ribbon rebuilt in place every frame from cached
@@ -26,7 +28,7 @@ public sealed class LaserPointer : MonoBehaviour
     /// <summary>Remote player currently under the laser, or null.</summary>
     public PlayerInfo? Hovered { get; private set; }
 
-    /// <summary>Laser on/off (on by default). Toggled by the tablet's LASER button.</summary>
+    /// <summary>Player picking on/off (on by default). Toggled by the menu's LASER button; the UI pointer always works.</summary>
     public bool Enabled
     {
         get => _enabled;
@@ -86,6 +88,7 @@ public sealed class LaserPointer : MonoBehaviour
     private MeshRenderer? _dotRenderer;
     private Transform? _haloT;
     private GameObject? _haloGo;
+    private Material? _cursorMat;      // white, drawn over every UI band
 
     private Vector3[] _verts = Array.Empty<Vector3>();
     private Vector2[] _uvs = Array.Empty<Vector2>();
@@ -138,6 +141,8 @@ public sealed class LaserPointer : MonoBehaviour
                 Destroy(_beamHoverMat);
             if (_beamTex != null)
                 Destroy(_beamTex);
+            if (_cursorMat != null)
+                Destroy(_cursorMat);
         }
         catch (Exception ex)
         {
@@ -147,6 +152,9 @@ public sealed class LaserPointer : MonoBehaviour
 
     private void OnDisable()
     {
+        EndDrag();
+        EndUi();
+        _aiming = false;
         if (_root != null)
             _root.SetActive(false);
     }
@@ -167,73 +175,261 @@ public sealed class LaserPointer : MonoBehaviour
 
     // ---- main loop ----------------------------------------------------------------------------------------
 
-    private const float SuspendEnterMargin = 0.08f;   // tablet-local metres around the tablet box
-    private const float SuspendExitMargin = 0.12f;    // hysteresis so the beam does not flicker at the boundary
-    private bool _suspended;
+    /// <summary>A fingertip this close to the open camera is poking its buttons, so that hand's beam steps aside.</summary>
+    private const float CameraPokeMargin = 0.08f;
+
+    // UI pointing, per hand (0 left, 1 right).
+    private readonly bool[] _blocked = new bool[2];
+    private readonly bool[] _uiHitOk = new bool[2];
+    private readonly UiHit[] _uiHits = new UiHit[2];
+    private readonly Vector3[] _uiOrigins = new Vector3[2];
+    private int _uiHand = 1;
+    private bool _uiShown;          // the beam rests on a UI surface this frame
+    private UiHit _ui;              // what it rests on
+    private GlassButton? _uiHover;
+    private LaserSurface? _dragSurface;
+    private int _dragHand;
+    private float _clickFlash;
+
+    /// <summary>Where the laser meets a UI surface under <paramref name="root"/> this frame, or null.</summary>
+    internal Vector3? UiPointOn(Transform root)
+    {
+        if (!_uiShown || _ui.Surface == null || !_ui.Surface.transform.IsChildOf(root))
+            return null;
+        return _ui.Point;
+    }
 
     private void Tick()
     {
-        if (!_enabled)
-            return;
-
         HandInput.Poll();
 
-        TabletController? tablet = TabletController.Instance;
-        bool laserLeft = tablet != null && tablet.IsOpen && !tablet.InLeftHand;
-        if (laserLeft != _laserLeft)
-        {
-            _laserLeft = laserLeft;
-            _aiming = false;
-            SetHovered(null, tick: false);
-        }
-
-        // The laser hand is also the hand that pokes tablet buttons: while its fingertip is at the tablet the beam
-        // steps aside (no hover, no trigger-select) so a poke can never also select whatever the ray crosses.
-        if (tablet != null && tablet.IsOpen)
-        {
-            Vector3? tip = HandInput.FingerTip(laserLeft);
-            if (tip.HasValue)
-                _suspended = tablet.IsNear(tip.Value, _suspended ? SuspendExitMargin : SuspendEnterMargin);
-            else
-                _suspended = false;
-        }
-        else
-        {
-            _suspended = false;
-        }
-
-        // A hand holding the camera uses its trigger as the shutter, and a fingertip near it pokes its buttons.
+        // A hand holding the camera uses its trigger as the shutter, and a fingertip at it pokes its buttons.
         HandCam.HandCamera? camera = HandCam.HandCamera.Instance;
-        if (!_suspended && camera != null && camera.IsOpen)
+        for (int h = 0; h < 2; h++)
         {
-            Vector3? tip = HandInput.FingerTip(laserLeft);
-            _suspended = camera.IsHeldBy(laserLeft) || (tip.HasValue && camera.IsNear(tip.Value, SuspendEnterMargin));
+            bool left = h == 0;
+            bool blocked = false;
+            if (camera != null && camera.IsOpen)
+            {
+                Vector3? tip = HandInput.FingerTip(left);
+                blocked = camera.IsHeldBy(left) || (tip.HasValue && camera.IsNear(tip.Value, CameraPokeMargin));
+            }
+            _blocked[h] = blocked;
         }
 
-        if (_suspended)
-            _aiming = false;
+        if (_dragSurface != null)
+        {
+            DragTick();
+            return;
+        }
+        if (!_aiming && UiTick())
+            return;
+        EndUi();
+        PlayerTick();
+    }
 
-        // Only while the trigger is held: a press starts aiming (a trigger already held for something else
-        // doesn't), and letting go selects whoever is locked.
+    // ---- pointing at the menu, the portrait card and the camera -------------------------------------------
+
+    /// <summary>
+    /// Either hand's ray against the UI. The beam shows on whichever hand points at a surface (the one that clicked
+    /// last wins when both do); a button under it lights up, and the trigger clicks it. Returns false when nothing is
+    /// pointed at, or when a trigger went down on a hand aimed away from the UI, which starts picking a player.
+    /// </summary>
+    private bool UiTick()
+    {
+        if (LaserSurface.All.Count == 0)
+            return false;   // nothing to point at
+        for (int h = 0; h < 2; h++)
+        {
+            _uiHitOk[h] = !_blocked[h] && TryGetRay(h == 0, out _uiOrigins[h], out Vector3 dir) && LaserUi.Raycast(_uiOrigins[h], dir, out _uiHits[h]);
+        }
+
+        int pressed = -1;
+        if (HandInput.TriggerDown(false) && _uiHitOk[1])
+            pressed = 1;
+        else if (HandInput.TriggerDown(true) && _uiHitOk[0])
+            pressed = 0;
+
+        if (pressed < 0 && _enabled
+            && ((HandInput.TriggerDown(false) && !_uiHitOk[1] && !_blocked[1]) || (HandInput.TriggerDown(true) && !_uiHitOk[0] && !_blocked[0])))
+            return false;   // a trigger aimed away from the UI: that's for picking a player
+
+        if (pressed >= 0)
+            _uiHand = pressed;
+        else if (!_uiHitOk[_uiHand] && _uiHitOk[1 - _uiHand])
+            _uiHand = 1 - _uiHand;
+        if (!_uiHitOk[_uiHand])
+            return false;
+
+        bool left = _uiHand == 0;
+        _ui = _uiHits[_uiHand];
+        _uiShown = true;
+        SetHovered(null, tick: false);
+        SetUiHover(_ui.Button, left);
+        if (pressed == _uiHand)
+            Click(left);
+        UpdateUiVisuals(_uiOrigins[_uiHand], _ui.Point, _ui.Normal, _ui.Button != null || _dragSurface != null, HandInput.PlayerScale);
+        return true;
+    }
+
+    private void Click(bool left)
+    {
+        LaserSurface? surface = _ui.Surface;
+        if (surface != null && !surface.Ready)
+            return;
+        _clickFlash = 1f;
+        GlassButton? button = _ui.Button;
+        if (button != null)
+        {
+            HandInput.Haptic(left, 0.25f, 0.04f);
+            UiSound.Click();
+            if (surface != null && surface.Halo != null)
+                surface.Halo.Kick(0.3f);
+            button.Press();
+            return;
+        }
+        if (surface != null && surface.Pressed != null)
+        {
+            _dragSurface = surface;
+            _dragHand = _uiHand;
+            HandInput.Haptic(left, 0.12f, 0.02f);
+            Vector3 l = surface.transform.InverseTransformPoint(_ui.Point);
+            try
+            {
+                surface.Pressed(new Vector2(l.x, l.y));
+            }
+            catch (Exception ex)
+            {
+                Log.Once("LaserPointer.Pressed", ex);
+            }
+        }
+    }
+
+    /// <summary>Trigger held after pressing a draggable surface: follows the ray across its plane until let go.</summary>
+    private void DragTick()
+    {
+        LaserSurface surface = _dragSurface!;
+        bool left = _dragHand == 0;
+        bool held = left ? HandInput.LeftTrigger : HandInput.RightTrigger;
+        if (!held || surface == null || !surface.isActiveAndEnabled || _blocked[_dragHand] || !TryGetRay(left, out Vector3 origin, out Vector3 dir))
+        {
+            EndDrag();
+            return;
+        }
+        if (!LaserSurface.RayPlane(surface.transform, origin, dir, out float dist, out Vector2 local) || dist > LaserUi.MaxDistance)
+            return;   // pointing past its edge for a moment: hold the drag
+
+        _ui.Surface = surface;
+        _ui.Button = null;
+        _ui.Distance = dist;
+        _ui.Point = origin + dir * dist;
+        _ui.Normal = -surface.transform.forward;
+        _uiShown = true;
+        try
+        {
+            surface.Dragged?.Invoke(local);
+        }
+        catch (Exception ex)
+        {
+            Log.Once("LaserPointer.Dragged", ex);
+        }
+        UpdateUiVisuals(origin, _ui.Point, _ui.Normal, true, HandInput.PlayerScale);
+    }
+
+    private void EndDrag()
+    {
+        LaserSurface? surface = _dragSurface;
+        _dragSurface = null;
+        if (surface == null)
+            return;
+        try
+        {
+            surface.Released?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            Log.Once("LaserPointer.Released", ex);
+        }
+    }
+
+    private void EndUi()
+    {
+        if (!_uiShown && _uiHover == null)
+            return;
+        _uiShown = false;
+        _ui = default;
+        SetUiHover(null, false);
+    }
+
+    private void SetUiHover(GlassButton? button, bool left)
+    {
+        if (ReferenceEquals(button, _uiHover))
+            return;
+        try
+        {
+            if (_uiHover != null)
+                _uiHover.SetHover(false);
+            if (button != null)
+            {
+                button.SetHover(true);
+                HandInput.Haptic(left, 0.05f, 0.01f);
+                UiSound.Hover();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Once("LaserPointer.UiHover", ex);
+        }
+        _uiHover = button;
+    }
+
+    // ---- picking a player ---------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Trigger pressed on a hand aimed away from the UI (and not busy with the camera): the beam locks onto the
+    /// nearest player; letting go selects them. Off while <see cref="Enabled"/> is false.
+    /// </summary>
+    private void PlayerTick()
+    {
+        if (!_enabled)
+        {
+            _aiming = false;
+            Hide();
+            return;
+        }
+
         if (!_aiming)
         {
-            if (_suspended || !HandInput.TriggerDown(laserLeft))
+            int start = -1;
+            if (HandInput.TriggerDown(false) && !_blocked[1])
+                start = 1;
+            else if (HandInput.TriggerDown(true) && !_blocked[0])
+                start = 0;
+            if (start < 0)
             {
                 Hide();
                 return;
             }
             _aiming = true;
+            _laserLeft = start == 0;
         }
-        else if (!(laserLeft ? HandInput.LeftTrigger : HandInput.RightTrigger))
+        else if (_blocked[_laserLeft ? 0 : 1])
+        {
+            _aiming = false;
+            Hide();
+            return;
+        }
+        else if (!(_laserLeft ? HandInput.LeftTrigger : HandInput.RightTrigger))
         {
             _aiming = false;
             PlayerInfo? locked = Hovered;
             Hide();
             if (locked != null)
-                Select(locked, laserLeft);
+                Select(locked, _laserLeft);
             return;
         }
 
+        bool laserLeft = _laserLeft;
         if (!TryGetRay(laserLeft, out Vector3 origin, out Vector3 dir))
         {
             Hide();
@@ -504,7 +700,7 @@ public sealed class LaserPointer : MonoBehaviour
         return soft;
     }
 
-    private static bool TryHeadPosition(VRRig rig, out Vector3 pos)
+    internal static bool TryHeadPosition(VRRig rig, out Vector3 pos)
     {
         VRMap head = rig.head;
         if (head != null && head.rigTarget != null)
@@ -521,7 +717,7 @@ public sealed class LaserPointer : MonoBehaviour
         return false;
     }
 
-    private static Vector3 BodyPosition(VRRig rig)
+    internal static Vector3 BodyPosition(VRRig rig)
     {
         RigContainer container = rig.rigContainer;
         if (container != null)
@@ -578,7 +774,7 @@ public sealed class LaserPointer : MonoBehaviour
 
                 if (_dotRenderer != null)
                 {
-                    Material want = hovering ? GlassTheme.Solid(GlassTheme.Text) : GlassTheme.Laser;
+                    Material want = hovering ? CursorMaterial() : GlassTheme.Laser;
                     if (_dotRenderer.sharedMaterial != want)
                         _dotRenderer.sharedMaterial = want;
                 }
@@ -605,6 +801,78 @@ public sealed class LaserPointer : MonoBehaviour
                     _haloGo.SetActive(false);
             }
         }
+    }
+
+    /// <summary>
+    /// The UI pointer: a slimmer beam from the hand to the spot on the glass, and a cursor lying on the glass there (a
+    /// white dot in a soft accent glow) that swells over a button and flashes on a click.
+    /// </summary>
+    private void UpdateUiVisuals(Vector3 origin, Vector3 point, Vector3 normal, bool overButton, float scale)
+    {
+        if (!EnsureVisuals() || _root == null || _rootT == null || _beamMesh == null)
+            return;
+
+        Transform? head = HandInput.Head;
+        Vector3 to = point - origin;
+        float length = Mathf.Max(to.magnitude, 0.01f);
+        Vector3 dir = to / length;
+        Vector3 camPos = head != null ? head.position : origin - dir;
+        Vector3 camUp = head != null ? head.up : Vector3.up;
+
+        if (!_root.activeSelf)
+            _root.SetActive(true);
+        _rootT.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+        _rootT.localScale = Vector3.one;
+
+        BuildBeam(origin, dir, length, camPos, camUp, BeamWidth * 0.8f * scale);
+        if (_beamRenderer != null)
+        {
+            Material? mat = overButton ? _beamHoverMat : _beamMat;
+            if (mat != null && _beamRenderer.sharedMaterial != mat)
+                _beamRenderer.sharedMaterial = mat;
+        }
+
+        _clickFlash = Mathf.Max(0f, _clickFlash - UiMotion.Dt * 5f);
+        float camDist = (point - camPos).magnitude;
+        float size = Mathf.Clamp(camDist * 0.0072f, 0.0035f * scale, 0.05f);
+        float flash = 1f + 0.7f * _clickFlash;
+        Quaternion face = normal.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(-normal, camUp) : Quaternion.identity;
+        Vector3 p = point + normal * (0.0025f * scale);
+
+        if (_dotT != null)
+        {
+            GameObject dotGo = _dotT.gameObject;
+            if (!dotGo.activeSelf)
+                dotGo.SetActive(true);
+            float ds = size * (overButton ? 0.85f : 0.6f) * flash;
+            _dotT.SetPositionAndRotation(p, face);
+            _dotT.localScale = new Vector3(ds, ds, ds);
+            if (_dotRenderer != null)
+            {
+                Material want = CursorMaterial();
+                if (_dotRenderer.sharedMaterial != want)
+                    _dotRenderer.sharedMaterial = want;
+            }
+        }
+        if (_haloT != null && _haloGo != null)
+        {
+            if (!_haloGo.activeSelf)
+                _haloGo.SetActive(true);
+            float pulse = overButton ? 2.6f + 0.18f * Mathf.Sin(Time.unscaledTime * 8f) : 1.9f;
+            float hs = size * pulse * (1f + 0.9f * _clickFlash);
+            _haloT.SetPositionAndRotation(p + normal * (-0.0004f * scale), face);
+            _haloT.localScale = new Vector3(hs, hs, hs);
+        }
+    }
+
+    /// <summary>White for the cursor and the locked dot, in a queue above every UI band (and the laser's glow).</summary>
+    private Material CursorMaterial()
+    {
+        if (_cursorMat != null)
+            return _cursorMat;
+        _cursorMat = new Material(GlassTheme.Solid(GlassTheme.Text)) { name = "TwistyLaserCursor" };
+        _cursorMat.renderQueue = GlassTheme.QueueLaser + 2;
+        return _cursorMat;
     }
 
     /// <summary>

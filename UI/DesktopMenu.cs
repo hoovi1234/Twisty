@@ -89,7 +89,7 @@ public sealed class DesktopMenu : MonoBehaviour
                 _rect = GUILayout.Window(WindowId, _rect, DrawWindow, "Twisty " + Constants.Version + "   (" + toggle + " to hide)");
             }
             if (_mirrorOpen)
-                _mirrorRect = GUILayout.Window(MirrorWindowId, _mirrorRect, DrawMirror, "Tablet   (" + mirrorKey + " to hide)");
+                _mirrorRect = GUILayout.Window(MirrorWindowId, _mirrorRect, DrawMirror, "Menu   (" + mirrorKey + " to hide)");
             GUI.matrix = old;
         }
         catch (Exception ex)
@@ -164,7 +164,7 @@ public sealed class DesktopMenu : MonoBehaviour
     {
         GUILayout.BeginHorizontal();
         _tab = (Tab)GUILayout.Toolbar((int)_tab, TabNames);
-        if (GUILayout.Toggle(_mirrorOpen, "Tablet mirror", GUI.skin.button, GUILayout.Width(120)) != _mirrorOpen)
+        if (GUILayout.Toggle(_mirrorOpen, "Menu mirror", GUI.skin.button, GUILayout.Width(120)) != _mirrorOpen)
             SetOpen(_open, !_mirrorOpen);
         GUILayout.EndHorizontal();
         GUILayout.Space(6);
@@ -197,7 +197,7 @@ public sealed class DesktopMenu : MonoBehaviour
         if (tex == null)
         {
             if (e.type == EventType.Repaint)
-                GUI.Box(r, "Starting the tablet...");
+                GUI.Box(r, "Starting the menu...");
         }
         else
         {
@@ -219,7 +219,7 @@ public sealed class DesktopMenu : MonoBehaviour
             }
         }
 
-        GUILayout.Label("Click the buttons like on the hand tablet. It also works while the tablet is closed in VR.", _wrap);
+        GUILayout.Label("Click the buttons like with the laser in VR. It also works while the menu is put away.", _wrap);
         GUI.DragWindow(new Rect(0, 0, 10000, 22));
     }
 
@@ -366,7 +366,7 @@ public sealed class DesktopMenu : MonoBehaviour
         if (GUILayout.Button(muted ? "Unmute" : "Mute"))
             Moderation.SetMuted(selected, !muted);
         GUI.enabled = true;
-        if (GUILayout.Button("Show on tablet") && tracker != null)
+        if (GUILayout.Button("Show on the menu") && tracker != null)
             tracker.Selected = selected;
         GUILayout.EndHorizontal();
 

@@ -104,6 +104,8 @@ public static class GlassTheme
     private static ShaderKind s_shaderKind;
     private static bool s_shaderResolved;
     private static Texture2D? s_glassTex;
+    private static Texture2D? s_glowTex;
+    private static readonly Dictionary<(int w, int h, int r), Mesh> s_glowMeshes = new();
     private static Material? s_laser;
     private static Mesh? s_quad;
     private static Mesh? s_circle;
@@ -357,6 +359,11 @@ public static class GlassTheme
         foreach (Mesh mesh in s_nineSlices.Values)
             DestroySafe(mesh);
         s_nineSlices.Clear();
+        foreach (Mesh mesh in s_glowMeshes.Values)
+            DestroySafe(mesh);
+        s_glowMeshes.Clear();
+        DestroySafe(s_glowTex);
+        s_glowTex = null;
 
         DestroySafe(s_laser);
         DestroySafe(s_quad);
@@ -597,6 +604,97 @@ public static class GlassTheme
         Mesh mesh = BuildGrid("Twisty_9Slice", xs, ys, uv, uv);
         s_nineSlices[key] = mesh;
         return mesh;
+    }
+
+    // ------------------------------------------------------------------ glow halo
+
+    /// <summary>A panel's corner radius over its glow's corner radius: the glow reaches out 1.5 corner radii.</summary>
+    internal const float GlowCornerRatio = 0.4f;
+
+    /// <summary>
+    /// A new additive material for a soft glow around a panel (see <see cref="GlowMesh"/>), one queue below the band's
+    /// glass so the glass draws over it. The caller owns it, tints it per frame (<see cref="SetTint"/>) and destroys it.
+    /// </summary>
+    internal static Material CreateGlowMaterial(int band)
+    {
+        Texture2D tex = EnsureGlowTexture();
+        int queue = QueueGlass + Mathf.Clamp(band, 0, BandCount - 1) * QueueBandStep - 1;
+        Shader? particles = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+        return particles != null
+            ? CreateTransparent("Twisty_Glow", BlendMode.SrcAlpha, BlendMode.One, queue, Color.black, tex, true, particles)
+            : CreateTransparent("Twisty_Glow", BlendMode.SrcAlpha, BlendMode.One, queue, Color.black, tex, true);
+    }
+
+    /// <summary>Sets the colour of a material made here (glow, laser copies), whatever shader it fell back to.</summary>
+    internal static void SetTint(Material m, Color c) => SetMaterialColor(m, c, false);
+
+    /// <summary>
+    /// The glow ring around a panel of <paramref name="panelSize"/> with corner <paramref name="panelRadius"/>: a 9-slice
+    /// grid reaching <paramref name="spread"/> metres past the panel's edge, brightest at the edge. Cached; shared.
+    /// </summary>
+    internal static Mesh GlowMesh(Vector2 panelSize, float panelRadius, out float spread)
+    {
+        float w = Mathf.Max(0.001f, Mathf.Abs(panelSize.x));
+        float h = Mathf.Max(0.001f, Mathf.Abs(panelSize.y));
+        float pr = Mathf.Clamp(panelRadius, 0.001f, 0.5f * Mathf.Min(w, h));
+        float r = pr / GlowCornerRatio;
+        spread = r - pr;
+
+        var key = (Mathf.RoundToInt(w * 10000f), Mathf.RoundToInt(h * 10000f), Mathf.RoundToInt(pr * 10000f));
+        if (s_glowMeshes.TryGetValue(key, out Mesh? cached) && cached != null)
+            return cached;
+
+        float hw = w * 0.5f + spread, hh = h * 0.5f + spread;
+        var xs = new[] { -hw, -hw + r, hw - r, hw };
+        var ys = new[] { -hh, -hh + r, hh - r, hh };
+        var uv = new[] { 0f, 0.5f, 0.5f, 1f };
+        Mesh mesh = BuildGrid("Twisty_Glow", xs, ys, uv, uv);
+        s_glowMeshes[key] = mesh;
+        return mesh;
+    }
+
+    private static Texture2D EnsureGlowTexture()
+    {
+        if (s_glowTex != null)
+            return s_glowTex;
+
+        // Each quarter of the texture is one corner of the ring: the panel's corner arc sits at GlowCornerRatio of
+        // the way out from the texture centre, the light falls off from there to nothing at the edge, and inside it
+        // there is only a faint rim (the glass covers the rest).
+        const int size = 64;
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false, true)
+        {
+            name = "Twisty_GlowTex",
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Bilinear,
+            hideFlags = HideFlags.HideAndDontSave,
+        };
+        var px = new Color32[size * size];
+        const float k = GlowCornerRatio;
+        for (int y = 0; y < size; y++)
+        {
+            float dy = Mathf.Abs((y + 0.5f) / size - 0.5f) * 2f;
+            for (int x = 0; x < size; x++)
+            {
+                float dx = Mathf.Abs((x + 0.5f) / size - 0.5f) * 2f;
+                float rho = Mathf.Sqrt(dx * dx + dy * dy);
+                float val;
+                if (rho < k)
+                {
+                    val = 0.5f * SmoothStep(k - 0.07f, k, rho);
+                }
+                else
+                {
+                    float t = Mathf.Clamp01((rho - k) / (1f - k));
+                    val = Mathf.Pow(1f - t, 2.4f);
+                }
+                px[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(Mathf.Clamp01(val) * 255f));
+            }
+        }
+        tex.SetPixels32(px);
+        tex.Apply(false, true);
+        s_glowTex = tex;
+        return tex;
     }
 
     // ------------------------------------------------------------------ tones
