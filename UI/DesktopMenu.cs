@@ -488,12 +488,16 @@ public sealed class DesktopMenu : MonoBehaviour
 
         GUILayout.Space(6);
         bool nvidia = Jarvis.JarvisController.UseNvidiaSpeech;
-        GUILayout.Label(nvidia ? "Speech: NVIDIA (Parakeet speech-to-text, Magpie voice), same key as the AI tab"
+        bool windowsOnly = string.Equals(Settings.JarvisSpeechProvider.Value.Trim(), "windows", StringComparison.OrdinalIgnoreCase);
+        GUILayout.Label(windowsOnly ? "Speech: Windows' offline recognizer and voices only"
+            : nvidia ? "Speech: NVIDIA (Parakeet speech-to-text, Magpie voice), same key as the AI tab"
             : "Speech: OpenAI-compatible /audio/transcriptions and /audio/speech", _bold);
+        if (!windowsOnly)
+            GUILayout.Label(Jarvis.WindowsSpeech.Available ? "If that fails, Jarvis uses Windows' offline speech instead." : "No offline fallback here (Windows speech isn't available).", _wrap);
         GUILayout.BeginHorizontal();
         GUILayout.Label("Provider", GUILayout.Width(70));
         _jSpeech = GUILayout.TextField(_jSpeech, 10, GUILayout.Width(80));
-        GUILayout.Label("auto, openai or nvidia");
+        GUILayout.Label("auto, openai, nvidia or windows");
         GUILayout.EndHorizontal();
         GUILayout.BeginHorizontal();
         GUILayout.Label("NV voice", GUILayout.Width(70));
@@ -684,7 +688,8 @@ public sealed class DesktopMenu : MonoBehaviour
         Settings.RecordVideo.Value = GUILayout.Toggle(Settings.RecordVideo.Value, " Video (desktop view, needs ffmpeg)");
         GUI.enabled = true;
         Settings.RecordGameAudio.Value = GUILayout.Toggle(Settings.RecordGameAudio.Value, " Game sound in videos (what you hear)");
-        Settings.RecordMic.Value = GUILayout.Toggle(Settings.RecordMic.Value, " Your mic in videos (as voice chat hears it; silent while muted)");
+        Settings.RecordMic.Value = GUILayout.Toggle(Settings.RecordMic.Value, " Your mic in videos (in or out of a room, muted or not)");
+        Jarvis.VoiceTap.MuteOthers = GUILayout.Toggle(Jarvis.VoiceTap.MuteOthers, " Mute me for others (videos and Jarvis still hear you)");
         if (Settings.RecordMic.Value)
         {
             GUILayout.BeginHorizontal();

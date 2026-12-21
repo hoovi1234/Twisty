@@ -239,8 +239,10 @@ public static class Settings
         JarvisApiKey = cfg.Bind(JarvisSection, "ApiKey", "",
             "API key for Url above (plain text). Empty = the AI ApiKey.");
         JarvisSpeechProvider = cfg.Bind(JarvisSection, "SpeechProvider", "auto",
-            "Speech API style: auto, openai or nvidia. auto picks nvidia when the speech URL (or the AI Url) is an "
-            + "nvidia.com address, so NVIDIA NIM users get NVIDIA's own speech models with the same API key.");
+            "Speech API style: auto, openai, nvidia or windows. auto picks nvidia when the speech URL (or the AI Url) is an "
+            + "nvidia.com address, so NVIDIA NIM users get NVIDIA's own speech models with the same API key. When the speech "
+            + "service fails, Jarvis falls back to Windows' own offline speech recognizer and voices; windows uses only those "
+            + "(nothing is sent anywhere for speech). Not under Wine/Proton.");
         JarvisNvidiaVoice = cfg.Bind(JarvisSection, "NvidiaVoice", "Magpie-Multilingual.EN-US.Aria",
             "NVIDIA Magpie voice, e.g. Magpie-Multilingual.EN-US.Aria, .Mia or .Sofia; .Jason, .Leo or .Ray for a male voice.");
         JarvisNvidiaTtsUrl = cfg.Bind(JarvisSection, "NvidiaTtsUrl",
@@ -351,7 +353,8 @@ public static class Settings
         RecordGameAudio = cfg.Bind(RecordingSection, "GameAudio", true,
             "Record what you hear in the game into videos (the screen's and the camera's).");
         RecordMic = cfg.Bind(RecordingSection, "MicAudio", true,
-            "Record your microphone into videos, as the game's voice chat picks it up (silent while you're muted). "
+            "Record your microphone into videos: the game's voice chat in a room, or Twisty opens the mic itself outside a room, while "
+            + "the game has you muted and while push-to-talk is up. MUTE on the camera mutes you for others only. "
             + "The MIC button on the camera switches this too.");
         MicVolume = cfg.Bind(RecordingSection, "MicVolume", 1f,
             new ConfigDescription("Loudness of your microphone in videos, against the game sound (1 = as recorded).", new AcceptableValueRange<float>(0.25f, 4f)));

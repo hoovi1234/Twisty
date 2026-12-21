@@ -9,7 +9,9 @@ namespace Twisty.Jarvis;
 /// A processor in the game's own outgoing voice stream (Photon Voice), added in front of the built-in processors.
 /// It copies microphone frames while Jarvis is listening and, during a video recording, into
 /// <see cref="MicSink"/> (so the mic is never opened twice), and, when asked, replaces the outgoing audio with
-/// Jarvis's voice so the room hears it.
+/// Jarvis's voice so the room hears it, or with silence while <see cref="MuteOthers"/> is on (your recording, meter
+/// and Jarvis still get your voice). Photon only runs it while you are in a room and the game is sending your voice;
+/// the rest of the time <see cref="LocalMic"/> feeds the same consumers through <see cref="Deliver"/>.
 /// <para>
 /// <see cref="Process"/> runs on Photon's audio thread; everything shared is under one lock. Frames may arrive at
 /// the microphone's rate rather than the voice's, so the rate is worked out from each frame's length and the
@@ -32,7 +34,41 @@ internal sealed class VoiceTap
     /// </summary>
     internal static volatile bool MeterWanted;
 
+    /// <summary>
+    /// Twisty's own mute: the room hears silence (or Jarvis, when he speaks in the mic) while the game keeps sending, so
+    /// frames still reach the recording, the meter and Jarvis. Not saved: every session starts unmuted.
+    /// </summary>
+    internal static volatile bool MuteOthers;
+
     private static float s_micPeak;   // highest |sample| since the meter last took it
+    private static int s_lastFrameTick;
+    private static volatile bool s_anyFrames;
+
+    /// <summary>True while the game's voice stream is passing frames through a tap (in a room and sending).</summary>
+    internal static bool Live => s_anyFrames && unchecked(System.Environment.TickCount - Volatile.Read(ref s_lastFrameTick)) < 300;
+
+    /// <summary>
+    /// Hands one microphone frame to the recording (<see cref="MicSink"/>) and the camera's meter. Called on Photon's
+    /// audio thread by a tap and on the main thread by <see cref="LocalMic"/>; never both for long (the local mic stays
+    /// quiet while <see cref="Live"/>).
+    /// </summary>
+    internal static void Deliver(float[] buf, int length, int channels, int rate)
+    {
+        IAudioSink? sink = MicSink;
+        sink?.Push(buf, length, channels, rate);
+        if (!MeterWanted)
+            return;
+        float peak = 0f;
+        for (int i = 0; i < length; i++)
+        {
+            float a = Math.Abs(buf[i]);
+            if (a > peak)
+                peak = a;
+        }
+        // A meter: losing one frame's peak to a race with TakeMicPeak is fine.
+        if (peak > Volatile.Read(ref s_micPeak))
+            Volatile.Write(ref s_micPeak, peak);
+    }
 
     /// <summary>The loudest sample (0..1) since the last call, then starts over. Main thread.</summary>
     internal static float TakeMicPeak() => Interlocked.Exchange(ref s_micPeak, 0f);
@@ -145,12 +181,15 @@ internal sealed class VoiceTap
     /// <summary>Marks a frame as seen without touching it (nothing to capture or inject).</summary>
     private void Touch()
     {
-        _lastFrameTick = System.Environment.TickCount;
+        int now = System.Environment.TickCount;
+        _lastFrameTick = now;
         _hasFrames = true;
+        Volatile.Write(ref s_lastFrameTick, now);
+        s_anyFrames = true;
     }
 
     /// <summary>True when a frame needs <see cref="Process"/> (not just <see cref="Touch"/>).</summary>
-    private bool Wanted => _busy || MicSink != null || MeterWanted;
+    private bool Wanted => _busy || MicSink != null || MeterWanted || MuteOthers;
 
     /// <summary>Records, captures and/or injects one frame. Returns true when <paramref name="buf"/> was changed.</summary>
     private bool Process(float[] buf, int length)
@@ -162,25 +201,11 @@ internal sealed class VoiceTap
         if (rate <= 0)
             return false;
 
-        IAudioSink? sink = MicSink;
-        sink?.Push(buf, length, ch, rate);
-        if (MeterWanted)
-        {
-            float peak = 0f;
-            for (int i = 0; i < length; i++)
-            {
-                float a = Math.Abs(buf[i]);
-                if (a > peak)
-                    peak = a;
-            }
-            // A meter: losing one frame's peak to a race with TakeMicPeak is fine.
-            if (peak > Volatile.Read(ref s_micPeak))
-                Volatile.Write(ref s_micPeak, peak);
-        }
+        Deliver(buf, length, ch, rate);
         if (!_busy)
         {
             Touch();
-            return false;
+            return Silence(buf, length);
         }
 
         lock (_lock)
@@ -225,10 +250,23 @@ internal sealed class VoiceTap
                     _busy = _capture != null;
                 }
             }
+            else
+            {
+                changed = Silence(buf, length);
+            }
         }
 
         Touch();
         return changed;
+    }
+
+    /// <summary>Blanks the outgoing frame while <see cref="MuteOthers"/> is on. Returns true when it did.</summary>
+    private static bool Silence(float[] buf, int length)
+    {
+        if (!MuteOthers)
+            return false;
+        Array.Clear(buf, 0, length);
+        return true;
     }
 
     private sealed class FloatProcessor : IProcessor<float>

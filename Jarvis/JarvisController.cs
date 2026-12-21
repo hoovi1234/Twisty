@@ -42,7 +42,6 @@ public sealed class JarvisController : MonoBehaviour
     private const int MaxListenSeconds = 20;
     private const float TapSeconds = 0.35f;
     private const float MinSpeechSeconds = 0.3f;
-    private const int UnityMicRate = 16000;
     private const int TimeoutSeconds = 45;
     private const int MaxHistory = 6;
     private const int MaxSpokenChars = 600;
@@ -87,11 +86,9 @@ public sealed class JarvisController : MonoBehaviour
     private float _listenStart;
     private int _request;
 
-    private Recorder? _recorder;
     private LocalVoice? _tappedVoice;
     private VoiceTap? _tap;
-    private bool _unityMic;
-    private AudioClip? _micClip;
+    private bool _unityMic;   // listening through LocalMic (no room voice to tap)
 
     private AudioSource _source = null!;
     private AudioClip? _speech;
@@ -223,7 +220,6 @@ public sealed class JarvisController : MonoBehaviour
     {
         NetworkSystem? ns = NetworkSystem.Instance;
         Recorder? rec = ns != null ? ns.localRecorder : null;
-        _recorder = rec;
         LocalVoice? voice = rec != null ? rec.Voice : null;
         if (ReferenceEquals(voice, _tappedVoice))
             return;
@@ -239,13 +235,6 @@ public sealed class JarvisController : MonoBehaviour
         {
             Log.Once("Jarvis.Attach", ex);
         }
-    }
-
-    /// <summary>The game records with Unity's microphone right now, so Jarvis must not open it too.</summary>
-    private bool UnityMicTaken()
-    {
-        Recorder? rec = _recorder;
-        return (rec != null && rec.IsRecording && rec.MicrophoneType == Recorder.MicType.Unity) || Microphone.IsRecording(null);
     }
 
     private void PollButton()
@@ -295,19 +284,14 @@ public sealed class JarvisController : MonoBehaviour
             _tap.StartCapture(MaxListenSeconds);
             _unityMic = false;
         }
-        else if (Microphone.devices.Length > 0 && !UnityMicTaken())
+        else if (Recording.LocalMic.Instance != null && Recording.LocalMic.Instance.StartCapture(MaxListenSeconds))
         {
-            _micClip = Microphone.Start(null, false, MaxListenSeconds, UnityMicRate);
+            // Outside a room, or the game has you muted: Twisty's own mic (the one the camera records from).
             _unityMic = true;
-            if (_micClip == null)
-            {
-                Fail("Couldn't open your microphone.");
-                return;
-            }
         }
         else
         {
-            Fail("Can't hear your microphone. Is it muted in Gorilla Tag?");
+            Fail("Can't open your microphone. Is another app using it?");
             return;
         }
 
@@ -319,7 +303,9 @@ public sealed class JarvisController : MonoBehaviour
     private void TickListening()
     {
         bool full = Time.unscaledTime - _listenStart >= MaxListenSeconds;
-        bool lostVoice = !_unityMic && (_tap == null || !_tap.Flowing);
+        bool lostVoice = _unityMic
+            ? Recording.LocalMic.Instance == null || !Recording.LocalMic.Instance.Running
+            : _tap == null || !_tap.Flowing;
         if (full || lostVoice)
             StopListening();
     }
@@ -330,22 +316,9 @@ public sealed class JarvisController : MonoBehaviour
         int rate = 0, channels = 1, count = 0;
         if (_unityMic)
         {
-            AudioClip? clip = _micClip;
-            int pos = Microphone.GetPosition(null);
-            Microphone.End(null);
-            if (clip != null)
-            {
-                channels = clip.channels;
-                rate = clip.frequency;
-                count = Mathf.Clamp(pos, 0, clip.samples) * channels;
-                if (count > 0)
-                {
-                    samples = new float[count];
-                    ClipGetData(clip, samples);
-                }
-                Destroy(clip);
-            }
-            _micClip = null;
+            Recording.LocalMic? mic = Recording.LocalMic.Instance;
+            if (mic != null)
+                samples = mic.StopCapture(out rate, out channels, out count);
             _unityMic = false;
         }
         else if (_tap != null)
@@ -519,7 +492,38 @@ public sealed class JarvisController : MonoBehaviour
             req.SetRequestHeader("Authorization", "Bearer " + key);
     }
 
+    /// <summary>
+    /// Speech to text: the speech service, then Windows' offline recognizer if that fails (or only Windows, with
+    /// <c>SpeechProvider = windows</c>).
+    /// </summary>
     private static IEnumerator Transcribe(byte[] wav, Result result)
+    {
+        bool windowsOnly = SpeechProviderName == "windows";
+        if (!windowsOnly)
+        {
+            yield return CloudTranscribe(wav, result);
+            if (result.Error == null || !WindowsSpeech.Available)
+                yield break;
+            Log.Warn("[Jarvis] " + result.Error + " Trying Windows speech recognition.");
+        }
+        else if (!WindowsSpeech.Available)
+        {
+            result.Error = "Windows speech isn't available here (it needs Windows, not Wine).";
+            yield break;
+        }
+        WindowsSpeech.Job job = WindowsSpeech.Recognize(wav, Language());
+        while (!job.Done)
+            yield return null;
+        if (job.Error != null)
+        {
+            result.Error = result.Error != null ? result.Error + " Windows speech: " + job.Error : job.Error;
+            yield break;
+        }
+        result.Error = null;
+        result.Text = job.Text ?? "";
+    }
+
+    private static IEnumerator CloudTranscribe(byte[] wav, Result result)
     {
         bool nvidia = UseNvidiaSpeech;
         var form = new List<IMultipartFormSection>
@@ -534,6 +538,8 @@ public sealed class JarvisController : MonoBehaviour
         {
             req = UnityWebRequest.Post(nvidia ? Settings.JarvisNvidiaSttUrl.Value.Trim() : AudioBase() + "/audio/transcriptions", form);
             req.timeout = TimeoutSeconds;
+            if (nvidia)
+                NvidiaWait(req);
             Authorize(req, AudioKey());
         }
         catch (Exception ex)
@@ -549,6 +555,11 @@ public sealed class JarvisController : MonoBehaviour
             if (req.result != UnityWebRequest.Result.Success)
             {
                 result.Error = Failure("Speech-to-text", req, body);
+                yield break;
+            }
+            if (req.responseCode == 202)
+            {
+                result.Error = "NVIDIA's speech service is busy (still queued).";
                 yield break;
             }
             try
@@ -1059,7 +1070,54 @@ public sealed class JarvisController : MonoBehaviour
         }
     }
 
+    /// <summary>Text to speech: the speech service, then a Windows voice if that fails (or only Windows).</summary>
     private static IEnumerator Speech(string text, Action<byte[]> done, Action<string> failed)
+    {
+        bool windowsOnly = SpeechProviderName == "windows";
+        string? cloudError = null;
+        if (!windowsOnly)
+        {
+            byte[]? audio = null;
+            yield return CloudSpeech(text, bytes => audio = bytes, err => cloudError = err);
+            if (audio != null)
+            {
+                done(audio);
+                yield break;
+            }
+            if (!WindowsSpeech.Available)
+            {
+                failed(cloudError ?? "no audio");
+                yield break;
+            }
+            Log.Warn("[Jarvis] voice failed (" + cloudError + "). Using a Windows voice.");
+        }
+        else if (!WindowsSpeech.Available)
+        {
+            failed("Windows speech isn't available here");
+            yield break;
+        }
+        WindowsSpeech.Job job = WindowsSpeech.Speak(text, Language());
+        while (!job.Done)
+            yield return null;
+        if (job.Audio != null)
+            done(job.Audio);
+        else
+            failed(cloudError != null ? cloudError + "; Windows: " + job.Error : job.Error ?? "no audio");
+    }
+
+    private static string SpeechProviderName => (Settings.JarvisSpeechProvider?.Value ?? "auto").Trim().ToLowerInvariant();
+
+    /// <summary>
+    /// NVIDIA's hosted functions hold a request open while it waits in their queue; ask for an answer (or a 202
+    /// "still queued") within 15 s, so an outage there turns into the Windows fallback quickly instead of a long hang.
+    /// </summary>
+    private static void NvidiaWait(UnityWebRequest req)
+    {
+        req.SetRequestHeader("NVCF-POLL-SECONDS", "15");
+        req.timeout = 20;
+    }
+
+    private static IEnumerator CloudSpeech(string text, Action<byte[]> done, Action<string> failed)
     {
         if (text.Length > MaxSpokenChars)
             text = text.Substring(0, MaxSpokenChars);
@@ -1123,6 +1181,7 @@ public sealed class JarvisController : MonoBehaviour
         {
             req = UnityWebRequest.Post(Settings.JarvisNvidiaTtsUrl.Value.Trim(), form);
             req.timeout = TimeoutSeconds;
+            NvidiaWait(req);
             Authorize(req, AudioKey());
         }
         catch (Exception ex)
@@ -1247,6 +1306,7 @@ public sealed class JarvisController : MonoBehaviour
 
     private void Fail(string message)
     {
+        Log.Warn("[Jarvis] " + message);
         State = Phase.Idle;
         LastAnswer = message;
         Caption().Show(message, JarvisCaption.Tone.Warn, 4f);
@@ -1259,10 +1319,7 @@ public sealed class JarvisController : MonoBehaviour
         StopAllCoroutines();
         if (_unityMic)
         {
-            Microphone.End(null);
-            if (_micClip != null)
-                Destroy(_micClip);
-            _micClip = null;
+            Recording.LocalMic.Instance?.StopCapture(out _, out _, out _);
             _unityMic = false;
         }
         _tap?.StopCapture(out _, out _, out _);
@@ -1284,16 +1341,4 @@ public sealed class JarvisController : MonoBehaviour
     }
 
     private JarvisCaption Caption() => _caption ??= new JarvisCaption();
-
-    private static System.Reflection.MethodInfo? s_getData;
-
-    /// <summary>
-    /// AudioClip.GetData(float[], int), called by reflection: the compiler also sees a Span overload, and Span is
-    /// missing from the .NET Framework reference assemblies this project builds against.
-    /// </summary>
-    private static void ClipGetData(AudioClip clip, float[] samples)
-    {
-        s_getData ??= typeof(AudioClip).GetMethod("GetData", new[] { typeof(float[]), typeof(int) });
-        s_getData?.Invoke(clip, new object[] { samples, 0 });
-    }
 }

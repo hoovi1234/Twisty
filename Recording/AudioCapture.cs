@@ -19,7 +19,8 @@ internal interface IAudioSink
 /// <summary>
 /// Records the sound of a video while it is being recorded, to two WAV files next to it: what you hear (the game's
 /// final mix, read at the <see cref="AudioListener"/> by <see cref="ListenerTap"/>) and your microphone (the game's own
-/// outgoing voice stream, through <c>Jarvis/VoiceTap.cs</c>, so the mic is never opened a second time). The recorder
+/// outgoing voice stream through <c>Jarvis/VoiceTap.cs</c> while you are in a room and sending, otherwise
+/// <see cref="LocalMic"/>; both go through <see cref="MicResampler"/>, so the track keeps one format). The recorder
 /// muxes them into the MP4 once ffmpeg has finished it.
 /// <para>
 /// Audio threads only copy into a ring buffer; a background thread writes the files. Both tracks start when the
@@ -41,6 +42,7 @@ internal sealed class AudioCapture
     private readonly AutoResetEvent _wake = new(false);
     private volatile bool _stop;
     private long _gate;   // Stopwatch timestamp of the first video frame; 0 until then
+    private readonly MicResampler _micIn;
     private ListenerTap? _listenerTap;
     private float _nextListenerCheck;
 
@@ -53,7 +55,8 @@ internal sealed class AudioCapture
         Mic.Enabled = Settings.RecordMic == null || Settings.RecordMic.Value;
         ListenerTap.Rate = AudioSettings.outputSampleRate;
         ListenerTap.Target = Game;
-        VoiceTap.MicSink = Mic;
+        _micIn = new MicResampler(Mic);
+        VoiceTap.MicSink = _micIn;
         AttachListener();
         _thread = new Thread(WriterLoop) { IsBackground = true, Name = "Twisty audio writer" };
         _thread.Start();
@@ -86,7 +89,7 @@ internal sealed class AudioCapture
     {
         if (ReferenceEquals(ListenerTap.Target, Game))
             ListenerTap.Target = null;
-        if (ReferenceEquals(VoiceTap.MicSink, Mic))
+        if (ReferenceEquals(VoiceTap.MicSink, _micIn))
             VoiceTap.MicSink = null;
         if (_listenerTap != null)
             UnityEngine.Object.Destroy(_listenerTap);
@@ -427,5 +430,74 @@ internal sealed class ListenerTap : MonoBehaviour
         {
             // Never disturb the game's audio.
         }
+    }
+}
+
+/// <summary>
+/// Turns every microphone frame into mono at <see cref="OutRate"/> before it reaches the mic track, which keeps the
+/// format of its first frame: the room's voice stream and <see cref="LocalMic"/> can differ in rate and channels, and
+/// the recording switches between them as you join, leave, mute or use push-to-talk. Linear interpolation, carrying
+/// the fractional position and the last sample across frames. Pushed from Photon's audio thread or the main thread.
+/// </summary>
+internal sealed class MicResampler : IAudioSink
+{
+    internal const int OutRate = 48000;
+
+    private readonly IAudioSink _target;
+    private readonly object _lock = new();
+    private float[] _out = new float[4096];
+    private int _inRate;
+    private double _pos;     // next output position, in input frames of the current chunk (-1..0 means "after _prev")
+    private float _prev;
+
+    internal MicResampler(IAudioSink target) => _target = target;
+
+    public void Push(float[] data, int count, int channels, int rate)
+    {
+        if (data == null || channels <= 0 || rate <= 0)
+            return;
+        int frames = Math.Min(count, data.Length) / channels;
+        if (frames <= 0)
+            return;
+        lock (_lock)
+        {
+            if (rate != _inRate)
+            {
+                _inRate = rate;   // a new source: start clean
+                _pos = 0;
+                _prev = Mono(data, 0, channels);
+            }
+            double step = (double)rate / OutRate;
+            int need = (int)((frames + 1) / step) + 2;
+            if (_out.Length < need)
+                _out = new float[need];   // rare: only when a larger frame size shows up
+
+            int n = 0;
+            double p = _pos;
+            while (p < frames - 1)
+            {
+                int i = (int)Math.Floor(p);
+                float t = (float)(p - i);
+                float a = i < 0 ? _prev : Mono(data, i, channels);
+                float b = Mono(data, i + 1, channels);
+                _out[n++] = a + (b - a) * t;
+                p += step;
+            }
+            _pos = p - frames;
+            _prev = Mono(data, frames - 1, channels);
+            if (n > 0)
+                _target.Push(_out, n, 1, OutRate);
+        }
+    }
+
+    private static float Mono(float[] data, int frame, int channels)
+    {
+        if (channels == 1)
+            return data[frame];
+        float sum = 0f;
+        int at = frame * channels;
+        for (int c = 0; c < channels; c++)
+            sum += data[at + c];
+        return sum / channels;
     }
 }

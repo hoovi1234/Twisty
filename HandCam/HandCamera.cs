@@ -28,7 +28,7 @@ namespace Twisty.HandCam;
 /// <para>
 /// The device is one glass body in the tablet's style with a grip built into each end: squeeze grip on one to carry
 /// it (one hand, or both for a steadier hold); let go and it stays where it is. Its face has the live preview, a mode
-/// row under it (3RD, 1ST, SELFIE, LOCK), SMOOTH and FOV steppers, FLIP and MIC on the left, and REC and PHOTO on the
+/// row under it (3RD, 1ST, SELFIE, LOCK), SMOOTH and FOV steppers, FLIP, MIC and MUTE (for others) on the left, and REC and PHOTO on the
 /// right. Buttons are pressed with a fingertip like the tablet, and the trigger of a hand holding a grip takes a photo.
 /// </para>
 /// <para>
@@ -113,7 +113,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     private Renderer? _flash;
     private GameObject? _recDot;
     private TextMeshPro? _recTime, _info, _smoothValue, _fovValue;
-    private GlassButton? _photo, _rec, _flip, _mic, _close, _smoothDown, _smoothUp, _fovDown, _fovUp;
+    private GlassButton? _photo, _rec, _flip, _mic, _mute, _close, _smoothDown, _smoothUp, _fovDown, _fovUp;
     private readonly GlassButton?[] _modeButtons = new GlassButton?[4];
     private readonly GameObject?[] _handles = new GameObject?[2];
     private readonly GlassTone[] _handleTone = { GlassTone.Raised, GlassTone.Raised };
@@ -163,6 +163,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     private int _shownMode = -1;
     private int _shownFlip = -1;
     private int _shownMic = -1;
+    private int _shownMute = -1;
     private bool _ffmpegBusy;
 
     // mic meter (OBS-style): green to -20 dB, yellow to -9 dB, red to 0, over a -60 dB floor
@@ -839,6 +840,13 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             Settings.RecordMic.Value = !Settings.RecordMic.Value;
     }
 
+    /// <summary>MUTE: the room stops hearing you; the recording, the meter and Jarvis still do.</summary>
+    private void ToggleMute()
+    {
+        VoiceTap.MuteOthers = !VoiceTap.MuteOthers;
+        Status(VoiceTap.MuteOthers ? "MUTED FOR OTHERS" : "OTHERS HEAR YOU");
+    }
+
     // ------------------------------------------------------------------ the lens camera
 
     private static int SmoothLevel => Settings.CameraSmooth != null ? Mathf.Clamp(Settings.CameraSmooth.Value, 0, SmoothMax) : 2;
@@ -1474,6 +1482,13 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             _shownMic = mic;
             _mic!.Toggled = mic == 1;
         }
+        int mute = VoiceTap.MuteOthers ? 1 : 0;
+        if (mute != _shownMute)
+        {
+            _shownMute = mute;
+            _mute!.Toggled = mute == 1;
+            _mute.SetLabel(mute == 1 ? "MUTED" : "MUTE");
+        }
 
         int smooth = SmoothLevel;
         if (smooth != _shownSmooth)
@@ -1601,9 +1616,9 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         }
         _info = TabletLayout.Text(shell, "Info", -FrameW * 0.5f, InfoY, FrameW, 0.011f, 0.4f, TextAlignmentOptions.Center, GlassTheme.TextDim);
 
-        // Left column: SMOOTH and FOV steppers, FLIP and MIC, spread over the full height.
+        // Left column: SMOOTH and FOV steppers, FLIP, MIC and MUTE, spread over the full height.
         const float stepperH = 0.0255f, buttonH = 0.018f;
-        float gap = (CH - 2f * stepperH - 2f * buttonH) / 3f;
+        float gap = (CH - 2f * stepperH - 3f * buttonH) / 4f;
         float y = Top;
         _smoothValue = Stepper(shell, "Smooth", "SMOOTH", LeftColX, y, ColW, out _smoothDown, out _smoothUp, StepSmooth);
         y -= stepperH + gap;
@@ -1612,6 +1627,8 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         _flip = TabletLayout.Button(shell, "Flip", "FLIP", LeftColX, y - buttonH * 0.5f, ColW, buttonH, Flip, 0.5f);
         y -= buttonH + gap;
         _mic = TabletLayout.Button(shell, "Mic", "MIC", LeftColX, y - buttonH * 0.5f, ColW, buttonH, ToggleMic, 0.5f);
+        y -= buttonH + gap;
+        _mute = TabletLayout.Button(shell, "Mute", "MUTE", LeftColX, y - buttonH * 0.5f, ColW, buttonH, ToggleMute, 0.5f, GlassTone.Danger);
 
         // Right column: X (close) in the corner, then REC and PHOTO.
         const float closeS = 0.016f;
@@ -1696,7 +1713,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
 
     /// <summary>
     /// Mic level with OBS-like ballistics: jumps up at once, falls 20 dB/s; the peak marker holds 1.5 s, then falls.
-    /// It reads what a recording gets (nothing while the game isn't sending your voice); grey when MIC is off.
+    /// It reads what a recording gets (the room voice, or LocalMic outside a room or while muted); grey when MIC is off.
     /// </summary>
     private void UpdateMeter()
     {

@@ -971,13 +971,18 @@ internal sealed class TabletHeader
 
     public void Refresh(bool force)
     {
-        // Subtitle doubles as the recording indicator.
+        // Subtitle doubles as the recording indicator, and says when the camera's MUTE has you muted for others.
         Recording.Recorder? rec = Recording.Recorder.Instance;
-        int recSecs = rec != null && rec.IsRecording ? (int)(Time.unscaledTime - rec.StartedAt) : -1;
+        int recSecs = rec != null && rec.IsRecording ? (int)(Time.unscaledTime - rec.StartedAt) : Jarvis.VoiceTap.MuteOthers ? -3 : -1;
         if (force || recSecs != _recSecsShown)
         {
             _recSecsShown = recSecs;
-            if (recSecs < 0)
+            if (recSecs == -3)
+            {
+                _subtitle.SetText("MUTED FOR OTHERS");
+                _subtitle.color = GlassTheme.Warn;
+            }
+            else if (recSecs < 0)
             {
                 _subtitle.SetText(Tagline);
                 _subtitle.color = GlassTheme.TextDim;
