@@ -3,6 +3,7 @@ using System.Reflection;
 using ExitGames.Client.Photon;
 using GorillaLocomotion;
 using GorillaNetworking;
+using GorillaTagScripts;
 using HarmonyLib;
 using Photon.Pun;
 using Photon.Realtime;
@@ -158,6 +159,42 @@ internal static class ArcadeJoinPatch
         catch (Exception ex)
         {
             Log.Once("shield.arcade", ex);
+            return true;
+        }
+    }
+}
+
+/// <summary>A piece of a zone's shared state, before the game copies it into its buffer (<see cref="ZoneDataGuard"/>).</summary>
+[HarmonyPatch(typeof(GameEntityManager), nameof(GameEntityManager.SendTableDataRPC))]
+internal static class ZoneDataPatch
+{
+    private static bool Prefix(int totalBytes, PhotonMessageInfo info)
+    {
+        try
+        {
+            return ZoneDataGuard.AllowZone(totalBytes, info.Sender);
+        }
+        catch (Exception ex)
+        {
+            Log.Once("shield.zonedata", ex);
+            return true;
+        }
+    }
+}
+
+/// <summary>A piece of the Monke Blocks table (<see cref="ZoneDataGuard"/>).</summary>
+[HarmonyPatch(typeof(BuilderTableNetworking), nameof(BuilderTableNetworking.SendTableDataRPC))]
+internal static class BlocksDataPatch
+{
+    private static bool Prefix(byte[] bytes, PhotonMessageInfo info)
+    {
+        try
+        {
+            return ZoneDataGuard.AllowBlocks(bytes, info.Sender);
+        }
+        catch (Exception ex)
+        {
+            Log.Once("shield.blocksdata", ex);
             return true;
         }
     }

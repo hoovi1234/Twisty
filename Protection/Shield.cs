@@ -13,6 +13,7 @@ namespace Twisty.Protection;
 /// <item><see cref="EventFirewall"/>: event floods, broken lag/crash events, rig-deleting events.</item>
 /// <item><see cref="VoiceGuard"/>: voice streams with a format that crashes Unity's audio.</item>
 /// <item><see cref="ArcadeGuard"/>: arcade game state from the master that would make the game simulate billions of frames.</item>
+/// <item><see cref="ZoneDataGuard"/>: fake zone and Monke Blocks data (crash on join).</item>
 /// <item>Remote-grab block and anti-kick (<c>Patches/ShieldPatches.cs</c>).</item>
 /// <item><see cref="CrashGuard"/>: the local player's position and speed watchdog.</item>
 /// </list>

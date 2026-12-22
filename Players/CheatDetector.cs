@@ -48,6 +48,13 @@ public static class CheatDetector
     private const float TeleportWindowSeconds = 30f;
     private const float TeleportLatchSeconds = 30f;
     private const int TeleportsToFlag = 2;
+
+    // ii Reborn's invisibility (Invisible, Stalker Rig, Invis on Touch) parks the rig exactly 64 m under the player. That
+    // is one jump, so it is flagged on its own: straight down, by that distance.
+    private const float VanishDrop = 64f;
+    private const float VanishDropSlack = 3f;
+    private const float VanishSideways = 3f;
+    private const float VanishLatchSeconds = 120f;
     private const float SpeedLimit = 25f;
     private const int SpeedPackets = 3;
     private const float SpeedLatchSeconds = 10f;
@@ -77,6 +84,7 @@ public static class CheatDetector
     /// <summary>Longest key shown in full in DETAILS (a guard against junk keys, not a display limit).</summary>
     private const int MaxKeyLength = 64;
 
+    private const string ReasonVanished = "Went invisible: dropped 64 m straight down";
     private const string ReasonPacketFlags = "Unused packet flag bits set";
     private const string ReasonCompetitiveBits = "Unused fps/turn bits set";
     private const string ReasonTurnValue = "Impossible turn setting sent";
@@ -120,6 +128,11 @@ public static class CheatDetector
             {
                 teleported = true;
                 RegisterTeleport(info, jump, now);
+                if (IsVanishDrop(newSyncPos - prevSyncPos))
+                {
+                    info.TeleportUntil = now + VanishLatchSeconds;
+                    info.SetFlag(Suspicion.Teleport, ReasonVanished);
+                }
             }
         }
 
@@ -259,6 +272,10 @@ public static class CheatDetector
         }
     }
 
+    /// <summary>One jump straight down by the distance menus hide a rig at.</summary>
+    private static bool IsVanishDrop(Vector3 move) =>
+        Mathf.Abs(move.y + VanishDrop) <= VanishDropSlack && move.x * move.x + move.z * move.z <= VanishSideways * VanishSideways;
+
     private static void RegisterTeleport(PlayerInfo info, float jump, float now)
     {
         var times = info.TeleportTimes;
@@ -276,7 +293,7 @@ public static class CheatDetector
         if (recent < TeleportsToFlag)
             return;
 
-        info.TeleportUntil = now + TeleportLatchSeconds;
+        info.TeleportUntil = Mathf.Max(info.TeleportUntil, now + TeleportLatchSeconds);
         info.SetFlag(Suspicion.Teleport, $"{recent} jumps in 30s, max {info.TeleportMaxJump:0}m");
     }
 
