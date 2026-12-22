@@ -36,7 +36,9 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
   - **Lobby**: the **QUEUE** (DEFAULT, MINIGAMES, or COMPETITIVE once you've beaten the obstacle course in City) and the **MODE** your next join asks for, from the modes the map offers (CASUAL, INFECTION and the rest, plus the game's **SUPER** switch where the map has one); **HOP** to another public room or **DISCONNECT**; and what the room you're in is playing. A new pick applies when you next join, so HOP lights up and the page says **HOP TO SWITCH** while your pick differs from the room.
   - **World**: time of day and weather, media controls (see [Media controls](#media-controls)), and a **CAMERA** row: **TAKE OUT** puts the [hand camera](#hand-camera) in front of you and **PUT AWAY** puts it away, with its state beside it (AWAY, its mode, or `REC 1:23` while it records).
   - **Settings**, including **JARVIS**, **JARVIS IN MIC**, **UI SOUNDS** and **FOLLOW VIEW** toggles, the menu size, the record button binding and a **REC** toggle.
-  - **Theme**: accent colour (12 presets plus a fine hue stepper in 15° steps) and text weight (normal / bold / heavy). Changes apply instantly and are saved.
+  - **Theme**: the look of the menu and the camera, how you hold the menu, accent colour (12 presets plus a fine hue stepper in 15° steps) and text weight (normal / bold / heavy). Changes apply instantly and are saved.
+    - **THEME**: **TWISTY** (the default) is the liquid glass look. **SAKURAA** is flat and dark, with blue buttons, purple selections, the pages as pink icons on a strip beside the menu, and the page's name along the bottom. It covers the menu, the player card and the hand camera; nametags and the laser only take its accent colour, and alerts stay glass. Each theme remembers its own accent, and **RESET** goes back to that theme's default.
+    - **MENU**: **FLOATING** (the default) hovers in front of you. **HANDHELD** puts the menu in your hand: **Y** holds it in the left hand, **B** in the right; press the same button again to put it away, or the other one to swap hands. It always turns to face you. Point at it with the other hand's laser, or press its buttons with that hand's fingertip. The hand holding the menu has no laser.
 - **Full text on hover**: when a name, mod property list, flag reason or any other menu text is cut off with "…", rest the laser on it (or the mouse, on the desktop mirror). The menu darkens and a card shows the whole text until you move away. The trigger still clicks the button underneath.
 - **Bold text** by default, for readability. Set the weight on the Theme page.
 - **Desktop window** (press **F2** with the game window focused) with six tabs:
@@ -61,7 +63,7 @@ Twisty only reads data unless you act. It sends no RPCs and no custom properties
 
 | Input | Action |
 |---|---|
-| **Y** or **B** | Opens the floating menu in front of you. Press again to put it away. If you've turned away from it, the press calls it back in front of you instead. |
+| **Y** or **B** | Opens the floating menu in front of you. Press again to put it away. If you've turned away from it, the press calls it back in front of you instead. With a **HANDHELD** menu (Theme page), **Y** holds it in the left hand and **B** in the right. |
 | Point either hand at the menu (or the camera) | The laser rests on the glass with a cursor and lights up the button under it. |
 | **Trigger** while pointing at the menu | Clicks the button under the cursor. You hear a soft click and feel a short vibration. On the player card, hold it and drag to spin the view. |
 | **LASER** button in the menu header | Turns player picking on or off (on by default). Pointing at the menu always works. |
@@ -268,8 +270,8 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **Nametags**: on/off, platform, FPS and flags shown, maximum distance, scale.
 - **Detection**: low-FPS threshold (default 72; also on the menu's Settings page in steps of 4), bannable-FPS threshold (default 60), how long FPS must stay low, and the mod-properties check. Configs from 1.0.0 that still have the old default of 45 move to 72 automatically.
 - **Environment**: forced time slot and forced weather. These are remembered between sessions.
-- **Tablet** (the floating menu): `Scale` (menu and camera size), `Haptics`, `UiSounds` (hover and click sounds, on by default) and `FollowView` (drifts back in front of you when you turn away, on by default).
-- **Theme**: `AccentColor` (`#RRGGBB`, default `#EB2B36`) and `TextWeight` (0 normal, 1 bold, 2 heavy; default 1).
+- **Tablet** (the floating menu): `Scale` (menu and camera size), `Haptics`, `UiSounds` (hover and click sounds, on by default), `FollowView` (drifts back in front of you when you turn away, on by default) and `Handheld` (held in a hand instead of floating, off by default).
+- **Theme**: `Style` (0 Twisty, 1 Sakuraa; default 0), `AccentColor` (`#RRGGBB`, default `#EB2B36`), `SakuraaAccent` (the same for the Sakuraa theme, default `#B45CD6`) and `TextWeight` (0 normal, 1 bold, 2 heavy; default 1).
 - **Desktop**: `ToggleKey` (default `F2`) and `MirrorToggleKey` (default `F3`).
 - **AI**: `Provider` (0 your endpoint, 1 Claude Code), `Url`, `ApiKey` (plain text) and `Model` for the endpoint, and `ClaudeModel` (`haiku` or `sonnet`, or any model name Claude Code accepts) and `ClaudePath` (empty = find it) for Claude Code.
 - **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, an optional separate `Url` and `ApiKey` for the speech APIs, `SpeechProvider`, `NvidiaVoice`, `NvidiaTtsUrl`, `NvidiaSttUrl`, `Language`, `Actions`, `WebSearch`, `SearchProvider` (auto, tavily, brave, searxng, wikipedia), `SearchKey` (plain text), `SearchUrl`, `Vision` and `VisionModel`.

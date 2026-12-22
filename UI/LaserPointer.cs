@@ -177,6 +177,7 @@ public sealed class LaserPointer : MonoBehaviour
 
     /// <summary>A fingertip this close to the open camera is poking its buttons, so that hand's beam steps aside.</summary>
     private const float CameraPokeMargin = 0.08f;
+    private const float MenuPokeMargin = 0.05f;
 
     // UI pointing, per hand (0 left, 1 right).
     private readonly bool[] _blocked = new bool[2];
@@ -199,17 +200,28 @@ public sealed class LaserPointer : MonoBehaviour
         return _ui.Point;
     }
 
+    /// <summary>The hand that last pointed at the UI is the left one.</summary>
+    internal bool PointingLeft => _uiHand == 0;
+
     private void Tick()
     {
         HandInput.Poll();
 
         // A hand holding the camera uses its trigger as the shutter, and a fingertip at it pokes its buttons.
+        // The same goes for a hand holding the menu, and for a fingertip at a handheld menu.
         HandCam.HandCamera? camera = HandCam.HandCamera.Instance;
+        TabletController? menu = TabletController.Instance;
+        bool heldMenu = menu != null && menu.InHand;
         for (int h = 0; h < 2; h++)
         {
             bool left = h == 0;
-            bool blocked = false;
-            if (camera != null && camera.IsOpen)
+            bool blocked = heldMenu && menu!.InLeftHand == left;
+            if (!blocked && heldMenu)
+            {
+                Vector3? tip = HandInput.FingerTip(left);
+                blocked = tip.HasValue && menu!.IsNear(tip.Value, MenuPokeMargin);
+            }
+            if (!blocked && camera != null && camera.IsOpen)
             {
                 Vector3? tip = HandInput.FingerTip(left);
                 blocked = camera.IsHeldBy(left) || (tip.HasValue && camera.IsNear(tip.Value, CameraPokeMargin));

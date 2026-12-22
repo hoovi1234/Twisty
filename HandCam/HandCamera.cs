@@ -116,7 +116,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     private GlassButton? _photo, _rec, _flip, _mic, _mute, _close, _smoothDown, _smoothUp, _fovDown, _fovUp;
     private readonly GlassButton?[] _modeButtons = new GlassButton?[4];
     private readonly GameObject?[] _handles = new GameObject?[2];
-    private readonly GlassTone[] _handleTone = { GlassTone.Raised, GlassTone.Raised };
+    private readonly GlassTone[] _handleTone = { GlassTone.Cell, GlassTone.Cell };
     private readonly ButtonPresser[] _pressers = { new(), new() };
 
     private Camera? _cam;
@@ -736,17 +736,17 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     {
         for (int side = 0; side < 2; side++)
         {
-            GlassTone tone = GlassTone.Raised;
+            GlassTone tone = GlassTone.Cell;
             for (int h = 0; h < 2; h++)
             {
                 if (_grab[h] && _grabSide[h] == side)
                     tone = GlassTone.Accent;
-                else if (tone == GlassTone.Raised && !_grab[h] && _near[h] == side)
+                else if (tone == GlassTone.Cell && !_grab[h] && _near[h] == side)
                     tone = GlassTone.Hover;
             }
             if (tone == _handleTone[side] || _handles[side] == null)
                 continue;
-            if (tone == GlassTone.Hover && _handleTone[side] == GlassTone.Raised)
+            if (tone == GlassTone.Hover && _handleTone[side] == GlassTone.Cell)
                 HandInput.Haptic(_near[0] == side, 0.05f, 0.01f);
             _handleTone[side] = tone;
             UIKit.SetPanelTone(_handles[side]!, tone);
@@ -1579,11 +1579,11 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             // A dark well with the grip set in it, and a few ridges across the grip where the fingers go.
             Transform well = UIKit.Panel(shell, "GripWell" + side, new Vector3(x, 0f, -0.001f),
                 new Vector2(GripW + 0.006f, GripH + 0.006f), GlassTone.Dark, (GripW + 0.006f) * 0.5f).transform;
-            GameObject grip = UIKit.Panel(well, "Grip" + side, new Vector3(0f, 0f, -0.0015f), new Vector2(GripW, GripH), GlassTone.Raised, GripW * 0.5f);
+            GameObject grip = UIKit.Panel(well, "Grip" + side, new Vector3(0f, 0f, -0.0015f), new Vector2(GripW, GripH), GlassTone.Cell, GripW * 0.5f);
             for (int i = 0; i < 4; i++)
                 UIKit.Panel(grip.transform, "Ridge" + i, new Vector3(0f, (i - 1.5f) * 0.012f, -0.0008f), new Vector2(GripW * 0.42f, 0.0026f), GlassTone.Dark, 0.0013f);
             _handles[side] = grip;
-            _handleTone[side] = GlassTone.Raised;
+            _handleTone[side] = GlassTone.Cell;
         }
 
         // Screen: a dark frame, the live picture, a flash, and the recording dot and time over the picture.

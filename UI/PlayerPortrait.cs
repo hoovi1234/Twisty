@@ -66,8 +66,9 @@ internal sealed class PlayerPortrait
     private readonly PortraitHologram _hologram;
     private readonly GlassButton _viewButton;
     private readonly GlassButton _rangeButton;
-    private readonly Vector3 _restPos;
-    private readonly Quaternion _restRot;
+    private float _side;            // -1: left of the menu, +1: right of it
+    private Vector3 _restPos;
+    private Quaternion _restRot;
 
     private Camera? _cam;
     private RenderTexture? _rt;
@@ -95,15 +96,12 @@ internal sealed class PlayerPortrait
     private int _visibleShown = -1;
     private int _modeShown = -1;
 
-    public PlayerPortrait(Transform parent, Vector3 restPos, Quaternion restRot)
+    public PlayerPortrait(Transform parent)
     {
-        _restPos = restPos;
-        _restRot = restRot;
         _root = new GameObject("Portrait");
         _rootT = _root.transform;
         _rootT.SetParent(parent, false);
-        _rootT.localPosition = restPos;
-        _rootT.localRotation = restRot;
+        SetSide(-1f, 0f);
 
         _halo = UIKit.Halo(_rootT, "Halo", Vector3.zero, new Vector2(CardW, CardH), CardRadius);
         _halo.Strength = 0.3f;
@@ -162,6 +160,20 @@ internal sealed class PlayerPortrait
         _root.SetActive(false);
     }
 
+    /// <summary>
+    /// Hangs the card off the menu's left (-1) or right (+1) edge, <paramref name="extra"/> metres further out (past the
+    /// side strip), turned a little toward you so the two wrap around your view.
+    /// </summary>
+    public void SetSide(float side, float extra)
+    {
+        const float gap = 0.014f;
+        _side = side;
+        _restPos = new Vector3(side * (TabletLayout.Width * 0.5f + extra + gap + CardW * 0.5f), 0f, -0.012f);
+        _restRot = Quaternion.Euler(0f, side * 20f, 0f);
+        _rootT.localPosition = _restPos;
+        _rootT.localRotation = _restRot;
+    }
+
     /// <summary>Who to show (null: slide the card away). Call every frame from the menu's LateUpdate.</summary>
     public void Update(PlayerInfo? info, float menuOpen)
     {
@@ -201,8 +213,8 @@ internal sealed class PlayerPortrait
 
         // Slides out from behind the menu's edge, swinging open like a door.
         float hidden = 1f - Mathf.Clamp01(show);
-        _rootT.localPosition = _restPos + new Vector3(CardW * 0.55f * hidden, 0f, 0.02f * hidden);
-        _rootT.localRotation = _restRot * Quaternion.Euler(0f, -70f * hidden, 0f);
+        _rootT.localPosition = _restPos + new Vector3(-_side * CardW * 0.55f * hidden, 0f, 0.02f * hidden);
+        _rootT.localRotation = _restRot * Quaternion.Euler(0f, _side * 70f * hidden, 0f);
         float s = Mathf.Max(0.001f, Mathf.Lerp(0.7f, 1f, show));
         _rootT.localScale = new Vector3(s, s, s);
         _halo.Fade = Mathf.Clamp01(show);

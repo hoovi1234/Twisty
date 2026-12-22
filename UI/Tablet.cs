@@ -18,6 +18,11 @@ namespace Twisty.UI;
 /// buttons light up under it, and the trigger clicks them. While you inspect a player, a card beside it shows their
 /// gorilla live (<see cref="PlayerPortrait"/>).
 /// <para>
+/// With <c>Tablet.Handheld</c> it is held instead: Y puts it in the left hand, B in the right, and the other hand points
+/// at it or presses its buttons with a fingertip. The Sakuraa style (<see cref="UiStyle"/>) rearranges it a little: see
+/// <see cref="TabletHeader"/> and <see cref="ApplyLayout"/>.
+/// </para>
+/// <para>
 /// Menu-local space: origin at the panel centre, +X right, +Y up, the visible face looks toward -Z (the player).
 /// All sizes are metres at menu scale 1; the menu is shown <see cref="FloatScale"/> times bigger, further away.
 /// </para>
@@ -30,6 +35,12 @@ public sealed class TabletController : MonoBehaviour
 
     /// <summary>True while the menu is shown (false as soon as a close starts).</summary>
     public bool IsOpen { get; private set; }
+
+    /// <summary>True while the menu is out and held in a hand (<see cref="InLeftHand"/>) rather than floating.</summary>
+    internal bool InHand => IsOpen && _handheld;
+
+    /// <summary>Which hand holds the menu; meaningful while <see cref="InHand"/>.</summary>
+    internal bool InLeftHand { get; private set; } = true;
 
     /// <summary>Currently displayed page.</summary>
     internal Page CurrentPage => _page;
@@ -47,6 +58,13 @@ public sealed class TabletController : MonoBehaviour
     private const float BobHeight = 0.0035f;
     private const float BobSpeed = 1.35f;
     private const float SwayDeg = 0.7f;
+    // Handheld, at scale 1: the hand sits at the menu's lower corner on its own side, so the menu reaches across your view.
+    private const float HoldLift = 0.10f;
+    private const float HoldSide = 0.11f;
+    private const float HoldToward = 0.04f;
+    private const float HoldPosRate = 25f;
+    private const float HoldRotRate = 18f;
+    private const float FingerPeekDepth = 0.025f;
 
     // ---- state --------------------------------------------------------------------------------------------
     private Page _page = Page.Players;
@@ -75,6 +93,12 @@ public sealed class TabletController : MonoBehaviour
     private bool _following;
     private Quaternion _rotSmooth = Quaternion.identity;
     private float _bobClock;
+
+    // held in a hand: its pose, smoothed in the player's turn frame, and the free hand's fingertip
+    private bool _handheld;
+    private Vector3 _holdPosL;
+    private Quaternion _holdRotL = Quaternion.identity;
+    private readonly ButtonPresser _presser = new();
 
     // open/close spring (0 closed .. 1 open, overshoots on the way in)
     private float _open, _openV;
@@ -115,6 +139,7 @@ public sealed class TabletController : MonoBehaviour
     {
         Instance = this;
         EnvironmentController.Changed += OnEnvironmentChanged;
+        GlassTheme.StyleChanged += OnStyleChanged;
     }
 
     private void OnDestroy()
@@ -124,6 +149,7 @@ public sealed class TabletController : MonoBehaviour
             if (Instance == this)
                 Instance = null;
             EnvironmentController.Changed -= OnEnvironmentChanged;
+            GlassTheme.StyleChanged -= OnStyleChanged;
             if (_subscribedTracker != null)
             {
                 _subscribedTracker.PlayersChanged -= OnPlayersChanged;
@@ -155,6 +181,7 @@ public sealed class TabletController : MonoBehaviour
         {
             HandInput.Poll();
             EnsureSubscriptions();
+            SyncHold();
 
             if (HandInput.YDown)
                 Summon(left: true);
@@ -237,9 +264,24 @@ public sealed class TabletController : MonoBehaviour
 
         if (IsOpen)
         {
-            // The laser's spot on the glass reveals cut-off text, like the mouse on the desktop mirror.
+            bool ready = Time.unscaledTime - _openedAt > OpenPressGrace;
+            Vector3? finger = _handheld ? HandInput.FingerTip(!InLeftHand) : null;
+            if (_handheld && _presser.Update(_rootT!, finger, ready) != null)
+            {
+                HandInput.Haptic(!InLeftHand, 0.25f, 0.04f);
+                UiSound.Click();
+                _halo?.Kick(0.3f);
+            }
+            // The laser's spot on the glass (or a fingertip at a held menu) reveals cut-off text, like the mouse on the
+            // desktop mirror.
             Vector3? point = LaserPointer.Instance != null && _rootT != null ? LaserPointer.Instance.UiPointOn(_rootT) : null;
-            if (_peek != null && Time.unscaledTime - _openedAt > OpenPressGrace && _peek.Update(point, 0.004f))
+            float depth = 0.004f;
+            if (point == null && finger != null)
+            {
+                point = finger;
+                depth = FingerPeekDepth;
+            }
+            if (_peek != null && ready && _peek.Update(point, depth))
                 UiSound.Hover();
             RefreshIfDue();
         }
@@ -286,14 +328,20 @@ public sealed class TabletController : MonoBehaviour
         EnsureMirrorCamera();
         float scale = Mathf.Max(0.01f, _faceT!.lossyScale.y);
         Vector3 forward = _faceT.forward;   // the face looks toward -forward, so the camera sits on that side
-        _mirrorCam!.transform.SetPositionAndRotation(_faceT.position - forward * (MirrorDistance * scale), _faceT.rotation);
-        _mirrorCam.orthographicSize = TabletLayout.Height * 0.5f * MirrorMargin * scale;
+        Vector3 center = _faceT.TransformPoint(new Vector3(MirrorCenterX, 0f, 0f));
+        _mirrorCam!.transform.SetPositionAndRotation(center - forward * (MirrorDistance * scale), _faceT.rotation);
+        _mirrorCam.orthographicSize = TabletLayout.Height * 0.5f * MirrorZoom * scale;
         _mirrorCam.nearClipPlane = (MirrorDistance - 0.05f) * scale;
         _mirrorCam.farClipPlane = (MirrorDistance + 0.05f) * scale;
         _mirrorCam.cullingMask = 1 << GlassTheme.Layer;
         if (!_mirrorCam.enabled)
             _mirrorCam.enabled = true;
     }
+
+    // Sakuraa's icon strip sits beside the face: the mirror pulls back, keeping its aspect, and centres on both.
+    private static float MirrorReach => GlassTheme.Flat ? TabletLayout.RailReach : 0f;
+    private static float MirrorZoom => MirrorMargin * (TabletLayout.Width + MirrorReach) / TabletLayout.Width;
+    private static float MirrorCenterX => MirrorReach * 0.5f;
 
     private void EnsureMirrorCamera()
     {
@@ -328,7 +376,7 @@ public sealed class TabletController : MonoBehaviour
         if (uv.HasValue && _faceT != null && _rootT != null && _root != null && _root.activeInHierarchy)
         {
             Vector2 p = uv.Value;
-            Vector3 local = new((p.x - 0.5f) * TabletLayout.Width * MirrorMargin, (p.y - 0.5f) * TabletLayout.Height * MirrorMargin, 0f);
+            Vector3 local = new(MirrorCenterX + (p.x - 0.5f) * TabletLayout.Width * MirrorZoom, (p.y - 0.5f) * TabletLayout.Height * MirrorZoom, 0f);
             Vector3 world = _faceT.TransformPoint(local);
             pointer = world;
             float best = float.MaxValue;
@@ -372,7 +420,10 @@ public sealed class TabletController : MonoBehaviour
 
     // ---- public API ---------------------------------------------------------------------------------------
 
-    /// <summary>Opens the menu in front of you. <paramref name="fromLeft"/> says which controller buzzes.</summary>
+    /// <summary>
+    /// Opens the menu in front of you, or in that hand when it is handheld. <paramref name="fromLeft"/> also says which
+    /// controller buzzes.
+    /// </summary>
     public void Open(bool fromLeft)
     {
         if (IsOpen && !_closing)
@@ -382,6 +433,13 @@ public sealed class TabletController : MonoBehaviour
         IsOpen = true;
         _closing = false;
         _openedAt = Time.unscaledTime;
+        if (_handheld)
+        {
+            InLeftHand = fromLeft;
+            _snapPlacement = true;
+            _presser.Reset();
+            PlaceCard();
+        }
         if (fromClosed)
         {
             _snapPlacement = true;
@@ -390,8 +448,7 @@ public sealed class TabletController : MonoBehaviour
         }
         _dirty = true;
         _peek?.Hide();
-        if (_surface != null)
-            _surface.ReadyAt = Time.unscaledTime + OpenPressGrace;
+        HoldClicks();
         if (_root != null && !_root.activeSelf)
             _root.SetActive(true);
         HandInput.Haptic(fromLeft, 0.15f, 0.03f);
@@ -405,6 +462,7 @@ public sealed class TabletController : MonoBehaviour
             return;
         IsOpen = false;
         _closing = _root != null && _root.activeSelf;
+        _presser.Reset();
         _peek?.Hide();
         UiSound.Close();
     }
@@ -433,13 +491,27 @@ public sealed class TabletController : MonoBehaviour
 
     /// <summary>
     /// Y or B: opens the menu; with it open, puts it away, unless you've turned away from it, which calls it back in
-    /// front of you instead.
+    /// front of you instead. Handheld, each button is its own hand's: it takes the menu, or puts it away if it has it.
     /// </summary>
     private void Summon(bool left)
     {
         if (!IsOpen)
         {
             Open(left);
+            return;
+        }
+        if (_handheld)
+        {
+            if (InLeftHand == left)
+            {
+                Close();
+                HandInput.Haptic(left, 0.1f, 0.02f);
+                return;
+            }
+            InLeftHand = left;
+            Rehold();
+            HandInput.Haptic(left, 0.15f, 0.03f);
+            UiSound.Open();
             return;
         }
         if (OutOfView())
@@ -451,6 +523,54 @@ public sealed class TabletController : MonoBehaviour
         }
         Close();
         HandInput.Haptic(left, 0.1f, 0.02f);
+    }
+
+    /// <summary>Follows <c>Tablet.Handheld</c>. Switched while the menu is out, it goes to the hand that isn't pointing.</summary>
+    private void SyncHold()
+    {
+        bool held = Settings.MenuHandheld != null && Settings.MenuHandheld.Value;
+        if (held == _handheld)
+            return;
+        _handheld = held;
+        if (held)
+            InLeftHand = LaserPointer.Instance == null || !LaserPointer.Instance.PointingLeft;
+        Rehold();
+        _dirty = true;
+    }
+
+    /// <summary>The menu changed hands, or went between a hand and the air: jump there, and don't click on arrival.</summary>
+    private void Rehold()
+    {
+        _snapPlacement = true;
+        _presser.Reset();
+        _peek?.Hide();
+        _openedAt = Time.unscaledTime;
+        HoldClicks();
+        PlaceCard();
+    }
+
+    /// <summary>Ignores laser clicks on the menu for a moment.</summary>
+    private void HoldClicks()
+    {
+        float at = Time.unscaledTime + OpenPressGrace;
+        if (_surface != null)
+            _surface.ReadyAt = at;
+        if (_header != null)
+            _header.RailSurface.ReadyAt = at;
+    }
+
+    /// <summary>
+    /// True while <paramref name="world"/> is within <paramref name="margin"/> metres (menu-local) of the shown menu, so
+    /// the laser can step aside for a fingertip.
+    /// </summary>
+    internal bool IsNear(Vector3 world, float margin)
+    {
+        if (!IsOpen || _rootT == null || _root == null || !_root.activeInHierarchy)
+            return false;
+        Vector3 p = _rootT.InverseTransformPoint(world);
+        return p.x >= -TabletLayout.Width * 0.5f - margin && p.x <= TabletLayout.Width * 0.5f + MirrorReach + margin
+            && Mathf.Abs(p.y) <= TabletLayout.Height * 0.5f + margin
+            && Mathf.Abs(p.z) <= margin;
     }
 
     /// <summary>True when the menu is well away from where you look.</summary>
@@ -499,6 +619,36 @@ public sealed class TabletController : MonoBehaviour
     private void OnPlayersChanged() => _dirty = true;
     private void OnSelectionChanged(PlayerInfo? _) => _dirty = true;
     private void OnEnvironmentChanged() => _dirty = true;
+
+    private void OnStyleChanged()
+    {
+        _dirty = true;
+        if (_built)
+            ApplyLayout();
+    }
+
+    /// <summary>
+    /// The parts of the layout that depend on the style: where the tabs are, how high the pages sit (Sakuraa has no tab
+    /// row above them, and the page's name below) and which side the player card is on.
+    /// </summary>
+    private void ApplyLayout()
+    {
+        bool flat = GlassTheme.Flat;
+        _header?.ApplyStyle(flat);
+        if (_pagesT != null)
+            _pagesT.localPosition = new Vector3(0f, flat ? TabletLayout.FlatPageLift : 0f, 0f);
+        PlaceCard();
+    }
+
+    /// <summary>
+    /// The player card goes left of the floating Twisty menu and right of Sakuraa's, past its icon strip; a held menu has
+    /// it on the side away from the hand.
+    /// </summary>
+    private void PlaceCard()
+    {
+        bool right = _handheld ? InLeftHand : GlassTheme.Flat;
+        _portrait?.SetSide(right ? 1f : -1f, right && GlassTheme.Flat ? TabletLayout.RailReach : 0f);
+    }
 
     private void OnLaserChanged(bool _)
     {
@@ -590,7 +740,7 @@ public sealed class TabletController : MonoBehaviour
         _surface.Size = size;
         _surface.Halo = _halo;
 
-        _header = new TabletHeader(this, background);
+        _header = new TabletHeader(this, background, _halo);
 
         var content = new GameObject("Pages").transform;
         content.SetParent(background, false);
@@ -601,10 +751,8 @@ public sealed class TabletController : MonoBehaviour
         _peek = new TextPeek(background);
         _peek.Rescan(_rootT);
 
-        // The portrait card hangs off the left edge, turned a little toward you, so the two wrap around your view.
-        const float gap = 0.014f;
-        var cardPos = new Vector3(-TabletLayout.Width * 0.5f - gap - PlayerPortrait.CardW * 0.5f, 0f, -0.012f);
-        _portrait = new PlayerPortrait(_bodyT, cardPos, Quaternion.Euler(0f, -20f, 0f));
+        _portrait = new PlayerPortrait(_bodyT);
+        ApplyLayout();
 
         _root.SetActive(IsOpen || _closing);
     }
@@ -660,6 +808,8 @@ public sealed class TabletController : MonoBehaviour
         Vector3 fpos = frame != null ? frame.position : Vector3.zero;
         Quaternion frot = frame != null ? frame.rotation : Quaternion.identity;
         Quaternion inv = Quaternion.Inverse(frot);
+        if (_handheld)
+            return PlaceInHand(dt, head, fpos, frot, inv);
 
         Vector3 headL = inv * (head.position - fpos);
         Vector3 fwdL = inv * head.forward;
@@ -680,6 +830,7 @@ public sealed class TabletController : MonoBehaviour
         float dist = FloatDistance * reach * (0.8f + 0.2f * userScale);
         float drop = FloatDrop * reach;
 
+        bool snap = _snapPlacement;
         bool follow = Settings.MenuFollow == null || Settings.MenuFollow.Value;
         if (_snapPlacement)
         {
@@ -723,9 +874,50 @@ public sealed class TabletController : MonoBehaviour
         Vector3 up = frot * Vector3.up;
         Quaternion want = look.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(look, up) : _rootT.rotation;
         want *= Quaternion.Euler(Mathf.Sin(_bobClock * 0.9f) * SwayDeg * 0.6f, 0f, Mathf.Sin(_bobClock * 0.7f + 1.3f) * SwayDeg);
-        _rotSmooth = !_root!.activeSelf || _open < 0.05f ? want : Quaternion.Slerp(_rotSmooth, want, 1f - Mathf.Exp(-14f * dt));
+        _rotSmooth = snap || !_root!.activeSelf || _open < 0.05f ? want : Quaternion.Slerp(_rotSmooth, want, 1f - Mathf.Exp(-14f * dt));
 
         _rootT.SetPositionAndRotation(pos, _rotSmooth);
+        _rootT.localScale = new Vector3(total, total, total);
+        return true;
+    }
+
+    /// <summary>
+    /// Holds the menu at the hand, facing your head whatever the wrist does, so it stays readable. Smoothed in the
+    /// player's turn frame, like the floating placement, so moving fast doesn't leave it behind.
+    /// </summary>
+    private bool PlaceInHand(float dt, Transform head, Vector3 fpos, Quaternion frot, Quaternion inv)
+    {
+        Transform? hand = HandInput.HandFollower(InLeftHand);
+        if (hand == null)
+            return false;
+        float playerScale = HandInput.PlayerScale;
+        float userScale = Settings.TabletScale != null ? Mathf.Clamp(Settings.TabletScale.Value, 0.8f, 2f) : 1f;
+        float total = Mathf.Max(userScale * playerScale, MinEffectiveScale);
+
+        Vector3 up = frot * Vector3.up;
+        Vector3 away = Vector3.ProjectOnPlane(hand.position - head.position, up);
+        if (away.sqrMagnitude < 1e-4f)
+            away = Vector3.ProjectOnPlane(head.forward, up);   // the hand is right under your head
+        away = away.sqrMagnitude > 1e-6f ? away.normalized : frot * Vector3.forward;
+        Vector3 across = Vector3.Cross(up, away) * (InLeftHand ? 1f : -1f);
+        Vector3 target = hand.position + up * (HoldLift * total) + across * (HoldSide * total) - away * (HoldToward * playerScale);
+        Vector3 look = target - head.position;
+        Quaternion want = look.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(look, up) : _rootT!.rotation;
+
+        Vector3 posL = inv * (target - fpos);
+        Quaternion rotL = inv * want;
+        if (_snapPlacement)
+        {
+            _holdPosL = posL;
+            _holdRotL = rotL;
+            _snapPlacement = false;
+        }
+        else
+        {
+            _holdPosL = Vector3.Lerp(_holdPosL, posL, 1f - Mathf.Exp(-HoldPosRate * dt));
+            _holdRotL = Quaternion.Slerp(_holdRotL, rotL, 1f - Mathf.Exp(-HoldRotRate * dt));
+        }
+        _rootT!.SetPositionAndRotation(fpos + frot * _holdPosL, frot * _holdRotL);
         _rootT.localScale = new Vector3(total, total, total);
         return true;
     }
@@ -850,7 +1042,11 @@ public sealed class TabletController : MonoBehaviour
     }
 }
 
-/// <summary>Header (wordmark, room info, LASER toggle) and the page tab row with its sliding indicator.</summary>
+/// <summary>
+/// Header (wordmark, room info, LASER toggle) and the page tabs: a row with a sliding indicator, or, in the Sakuraa
+/// style, a strip of pink icon tiles beside the menu and the page's name along its bottom edge. Both sets exist;
+/// <see cref="ApplyStyle"/> shows one.
+/// </summary>
 internal sealed class TabletHeader
 {
     private readonly TextMeshPro _room;
@@ -858,6 +1054,10 @@ internal sealed class TabletHeader
     private readonly GlassButton _laser;
     private readonly GlassButton[] _tabs;
     private readonly TextMeshPro _subtitle;
+    private readonly GameObject _tabRow;
+    private readonly GameObject _rail;
+    private readonly GlassButton[] _railTabs;
+    private readonly TextMeshPro _title;
     private readonly Transform _indicator;
     private readonly MeshRenderer _indicatorR;
     private readonly float _tabW;
@@ -872,6 +1072,10 @@ internal sealed class TabletHeader
     private bool _indPlaced;
     private int _activeTab;
     private Color _indColor = new(-1f, -1f, -1f, -1f);
+    private bool _flat;
+
+    /// <summary>The icon strip's own laser surface.</summary>
+    public LaserSurface RailSurface { get; }
 
     private static readonly string[] TabNames = { "PLAYERS", "INSPECT", "LOBBY", "WORLD", "SETTINGS", "THEME" };
 
@@ -881,7 +1085,7 @@ internal sealed class TabletHeader
 
     private const float IndicatorH = 0.0017f;
 
-    public TabletHeader(TabletController owner, Transform parent)
+    public TabletHeader(TabletController owner, Transform parent, GlassHalo halo)
     {
         var root = new GameObject("Header").transform;
         root.SetParent(parent, false);
@@ -911,6 +1115,9 @@ internal sealed class TabletHeader
             TextAlignmentOptions.Right, GlassTheme.TextDim, "");
 
         // Tabs.
+        _tabRow = new GameObject("TabRow");
+        Transform row = _tabRow.transform;
+        row.SetParent(root, false);
         _tabs = new GlassButton[TabNames.Length];
         float tabW = (TabletLayout.InnerWidth - TabletLayout.Gap * (TabNames.Length - 1)) / TabNames.Length;
         _tabW = tabW;
@@ -918,20 +1125,59 @@ internal sealed class TabletHeader
         {
             var page = (TabletController.Page)i;
             float cx = TabX(i);
-            _tabs[i] = TabletLayout.Fit(GlassButton.Create(root, "Tab" + TabNames[i], TabNames[i], new Vector3(cx, TabletLayout.TabsY, TabletLayout.ZButton),
+            _tabs[i] = TabletLayout.Fit(GlassButton.Create(row, "Tab" + TabNames[i], TabNames[i], new Vector3(cx, TabletLayout.TabsY, TabletLayout.ZButton),
                 new Vector2(tabW, TabletLayout.TabsH), () => owner.ShowPage(page), GlassTone.Raised, 0.52f));
         }
 
         // A glowing bar under the active tab that slides (and stretches) to the next one.
         var ind = new GameObject("TabIndicator");
         _indicator = ind.transform;
-        _indicator.SetParent(root, false);
+        _indicator.SetParent(row, false);
         _indicator.localPosition = new Vector3(TabX(0), TabletLayout.TabsY - TabletLayout.TabsH * 0.5f - 0.0036f, TabletLayout.ZContent);
         _indicator.localScale = new Vector3(tabW * 0.5f, IndicatorH, 1f);
         ind.AddComponent<MeshFilter>().sharedMesh = GlassTheme.Quad;
         _indicatorR = ind.AddComponent<MeshRenderer>();
         _indicatorR.sharedMaterial = GlassTheme.SolidWhite(1);
         GlassTheme.Configure(_indicatorR);
+
+        // Sakuraa: the icon strip and the page's name.
+        const float tile = 0.022f, tileGap = 0.0045f, railPad = 0.004f;
+        float railH = TabNames.Length * tile + (TabNames.Length - 1) * tileGap + 2f * railPad;
+        var railSize = new Vector2(TabletLayout.RailW, railH);
+        _rail = UIKit.Panel(root, "Rail", new Vector3(TabletLayout.RailX, 0f, 0f), railSize, GlassTone.Base, 0.010f);
+        RailSurface = _rail.AddComponent<LaserSurface>();
+        RailSurface.Size = railSize;
+        RailSurface.Halo = halo;
+        _railTabs = new GlassButton[TabNames.Length];
+        for (int i = 0; i < TabNames.Length; i++)
+        {
+            var page = (TabletController.Page)i;
+            float cy = railH * 0.5f - railPad - tile * 0.5f - i * (tile + tileGap);
+            _railTabs[i] = TabletLayout.Button(_rail.transform, "Icon" + TabNames[i], "", 0f, cy, tile, tile, () => owner.ShowPage(page), tone: GlassTone.Tile);
+            var icon = new GameObject("Icon");
+            Transform it = icon.transform;
+            it.SetParent(_railTabs[i].Content, false);
+            it.localPosition = new Vector3(0f, 0f, -UIKit.DotLift);
+            it.localScale = new Vector3(0.0145f, 0.0145f, 1f);
+            icon.AddComponent<MeshFilter>().sharedMesh = TabIcons.Get(page);
+            MeshRenderer ir = icon.AddComponent<MeshRenderer>();
+            ir.sharedMaterial = GlassTheme.SolidWhite(1);
+            GlassTheme.Configure(ir);
+            GlassTheme.TintDot(ir, GlassTheme.Text);
+        }
+        _title = TabletLayout.Text(root, "Title", L, TabletLayout.FlatTitleY, TabletLayout.InnerWidth, 0.020f, 1.25f,
+            TextAlignmentOptions.Center, GlassTheme.TitleColor);
+        _title.characterSpacing = 8f;
+        ApplyStyle(GlassTheme.Flat);
+    }
+
+    public void ApplyStyle(bool flat)
+    {
+        _flat = flat;
+        TabletLayout.SetActive(_tabRow, !flat);
+        TabletLayout.SetActive(_rail, flat);
+        TabletLayout.SetActive(_title.gameObject, flat);
+        _indPlaced = false;
     }
 
     private float TabX(int i) => TabletLayout.Left + _tabW * 0.5f + i * (_tabW + TabletLayout.Gap);
@@ -940,12 +1186,18 @@ internal sealed class TabletHeader
     {
         _activeTab = (int)page;
         for (int i = 0; i < _tabs.Length; i++)
+        {
             _tabs[i].Toggled = i == (int)page;
+            _railTabs[i].Toggled = i == (int)page;
+        }
+        _title.SetText(TabNames[Mathf.Clamp((int)page, 0, TabNames.Length - 1)]);
     }
 
-    /// <summary>Per frame while the menu shows: the indicator's spring and colour.</summary>
+    /// <summary>Per frame while the menu shows: the indicator's spring and colour (it is part of the tab row).</summary>
     public void Animate(float dt)
     {
+        if (_flat)
+            return;
         float target = TabX(_activeTab);
         if (!_indPlaced)
         {
@@ -971,6 +1223,9 @@ internal sealed class TabletHeader
 
     public void Refresh(bool force)
     {
+        if (_flat)
+            TabletLayout.SetColor(_title, GlassTheme.TitleColor);
+
         // Subtitle doubles as the recording indicator, and says when the camera's MUTE has you muted for others.
         Recording.Recorder? rec = Recording.Recorder.Instance;
         int recSecs = rec != null && rec.IsRecording ? (int)(Time.unscaledTime - rec.StartedAt) : Jarvis.VoiceTap.MuteOthers ? -3 : -1;

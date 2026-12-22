@@ -46,7 +46,7 @@ internal sealed class TextPeek
         UIKit.Panel(rootT, "Scrim", Vector3.zero, new Vector2(TabletLayout.Width, TabletLayout.Height), GlassTone.Scrim,
             TabletLayout.OuterRadius);
         _cardW = TabletLayout.InnerWidth - 0.016f;
-        _card = UIKit.Panel(rootT, "Card", new Vector3(0f, 0f, -0.001f), new Vector2(_cardW, 0.03f), GlassTone.Raised, 0.010f);
+        _card = UIKit.Panel(rootT, "Card", new Vector3(0f, 0f, -0.001f), new Vector2(_cardW, 0.03f), GlassTone.Cell, 0.010f);
         _text = UIKit.Label(_card.transform, "Text", Vector3.zero, new Vector2(_cardW - 2f * CardPad, 0.03f), CardFont,
             TextAlignmentOptions.Center, GlassTheme.Text);
         _text.textWrappingMode = TextWrappingModes.Normal;

@@ -125,11 +125,12 @@ public static class UIKit
         t.localPosition = new Vector3(localPos.x, localPos.y, localPos.z + 0.0008f);
         t.localRotation = Quaternion.identity;
         t.localScale = Vector3.one;
-        go.AddComponent<MeshFilter>().sharedMesh = GlassTheme.GlowMesh(panelSize, panelRadius, out _);
+        MeshFilter filter = go.AddComponent<MeshFilter>();
         MeshRenderer r = go.AddComponent<MeshRenderer>();
         GlassTheme.Configure(r);
         GlassHalo halo = go.AddComponent<GlassHalo>();
-        halo.Init(r, GlassTheme.CreateGlowMaterial(ComputeBand(parent)));
+        int band = ComputeBand(parent);
+        halo.Init(filter, r, GlassTheme.CreateGlowMaterial(band), band, panelSize, panelRadius);
         return halo;
     }
 
@@ -208,7 +209,8 @@ internal sealed class OverlayBand : MonoBehaviour
 
 /// <summary>
 /// The breathing glow behind a floating panel. Its colour is the accent unless <see cref="Override"/> is set (the
-/// camera turns it red while recording); <see cref="Kick"/> flares it for a moment (a click). Owns its material.
+/// camera turns it red while recording); <see cref="Kick"/> flares it for a moment (a click). Owns its material. The
+/// flat Sakuraa style has no resting accent glow, only the flares and an <see cref="Override"/>.
 /// </summary>
 internal sealed class GlassHalo : MonoBehaviour
 {
@@ -227,16 +229,32 @@ internal sealed class GlassHalo : MonoBehaviour
     /// <summary>Extra multiplier set by the owner each frame (e.g. the open animation).</summary>
     public float Fade = 1f;
 
+    private MeshFilter _filter = null!;
     private MeshRenderer _renderer = null!;
     private Material _mat = null!;
+    private int _band;
+    private Vector2 _size;
+    private float _radius;
     private float _flare;
     private Color _shown = new(-1f, -1f, -1f, -1f);
 
-    internal void Init(MeshRenderer r, Material m)
+    internal void Init(MeshFilter filter, MeshRenderer r, Material m, int band, Vector2 size, float radius)
     {
+        _filter = filter;
         _renderer = r;
         _mat = m;
+        _band = band;
+        _size = size;
+        _radius = radius;
         r.sharedMaterial = m;
+        Restyle();
+    }
+
+    /// <summary>Fits the glow to the panel's corners in the current style.</summary>
+    internal void Restyle()
+    {
+        if (_filter != null)
+            _filter.sharedMesh = GlassTheme.GlowMesh(_size, GlassTheme.StyleRadius(_radius, _band), out _);
     }
 
     /// <summary>Flares the glow by <paramref name="amount"/>, fading out over a quarter second.</summary>
@@ -249,7 +267,8 @@ internal sealed class GlassHalo : MonoBehaviour
             float dt = UiMotion.Dt;
             _flare = Mathf.Max(0f, _flare - dt * 4f);
             float breathe = 1f + Breathe * Mathf.Sin(Time.unscaledTime * Speed);
-            float i = Mathf.Clamp01((Strength * breathe + _flare) * Fade);
+            float rest = GlassTheme.FlatBand(_band) && Override.a <= 0f ? 0f : Strength * breathe;
+            float i = Mathf.Clamp01((rest + _flare) * Fade);
             Color c = Override.a > 0f ? Override : GlassTheme.Accent;
             var want = new Color(c.r, c.g, c.b, i);
             if (Mathf.Abs(want.a - _shown.a) > 0.002f || want.r != _shown.r || want.g != _shown.g || want.b != _shown.b)
@@ -297,6 +316,24 @@ internal sealed class GlassPanel : MonoBehaviour
         Renderer.sharedMaterial = GlassTheme.Panel(tone, depth, band);
         Size = new Vector2(-1f, -1f);
         SetSize(size, radius);
+        ShowIfDrawn();
+    }
+
+    /// <summary>Takes the current style's corners (its colours come with the shared material).</summary>
+    internal void Restyle()
+    {
+        if (Renderer == null)
+            return;   // not set up yet
+        Filter.sharedMesh = GlassTheme.NineSlice(Size, GlassTheme.StyleRadius(Radius, Band));
+        ShowIfDrawn();
+    }
+
+    /// <summary>A chip only exists in the flat style; don't draw an empty panel in the other.</summary>
+    private void ShowIfDrawn()
+    {
+        bool on = Tone != GlassTone.Chip || GlassTheme.FlatBand(Band);
+        if (Renderer.enabled != on)
+            Renderer.enabled = on;
     }
 
     internal void SetTone(GlassTone tone)
@@ -305,6 +342,7 @@ internal sealed class GlassPanel : MonoBehaviour
             return;
         Tone = tone;
         Renderer.sharedMaterial = GlassTheme.Panel(tone, Depth, Band);
+        ShowIfDrawn();
     }
 
     internal void SetSize(Vector2 size, float radius)
@@ -313,7 +351,7 @@ internal sealed class GlassPanel : MonoBehaviour
             return;
         Size = size;
         Radius = radius;
-        Filter.sharedMesh = GlassTheme.NineSlice(size, radius);
+        Filter.sharedMesh = GlassTheme.NineSlice(size, GlassTheme.StyleRadius(radius, Band));
     }
 }
 

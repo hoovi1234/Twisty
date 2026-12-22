@@ -48,11 +48,14 @@ public static class Settings
     public static ConfigEntry<bool> HapticsEnabled = null!;
     public static ConfigEntry<bool> UiSounds = null!;
     public static ConfigEntry<bool> MenuFollow = null!;
+    public static ConfigEntry<bool> MenuHandheld = null!;
     public static ConfigEntry<bool> InspectHologram = null!;
     public static ConfigEntry<int> InspectRange = null!;
 
     // Theme
+    public static ConfigEntry<int> ThemeStyle = null!;
     public static ConfigEntry<string> AccentColor = null!;
+    public static ConfigEntry<string> SakuraaAccent = null!;
     public static ConfigEntry<int> TextWeight = null!;
 
     // Desktop window
@@ -191,14 +194,22 @@ public static class Settings
             "Soft clicks when the laser hovers or presses a menu button, and a sound when the menu opens and closes. Only you hear them.");
         MenuFollow = cfg.Bind(TabletSection, "FollowView", true,
             "The floating menu drifts back in front of you when you turn away from it. Off: it stays where it opened until you press Y or B.");
+        MenuHandheld = cfg.Bind(TabletSection, "Handheld", false,
+            "Hold the menu in your hand instead of having it float in front of you: Y holds it in the left hand, B in the right. "
+            + "Point at it with the other hand's laser, or press its buttons with that hand's fingertip. The menu's THEME page switches it.");
         InspectHologram = cfg.Bind(TabletSection, "InspectHologram", true,
             "The card beside the Inspect page shows the player as a 3D hologram in the terrain around them. Off: a 2D live camera view. The card's VIEW button switches it.");
         InspectRange = cfg.Bind(TabletSection, "InspectRange", 1,
             new ConfigDescription("How much of the player's surroundings the Inspect card shows: 0 close, 1 4 m, 2 10 m, 3 20 m. The card's RANGE button changes it.",
                 new AcceptableValueRange<int>(0, 3)));
 
+        ThemeStyle = cfg.Bind(ThemeSection, "Style", 0,
+            new ConfigDescription("Look of the menu, the inspect card and the hand camera: 0 Twisty, 1 Sakuraa. The menu's THEME page switches it.",
+                new AcceptableValueRange<int>(0, 1)));
         AccentColor = cfg.Bind(ThemeSection, "AccentColor", "#EB2B36",
-            "Accent colour of the glass UI and laser, as #RRGGBB. The tablet's THEME page changes it.");
+            "Accent colour of the Twisty theme (glass UI and laser), as #RRGGBB. The menu's THEME page changes it.");
+        SakuraaAccent = cfg.Bind(ThemeSection, "SakuraaAccent", "#B45CD6",
+            "Accent colour of the Sakuraa theme (selected buttons, page titles and laser), as #RRGGBB. The menu's THEME page changes it.");
         TextWeight = cfg.Bind(ThemeSection, "TextWeight", 1,
             new ConfigDescription("UI text thickness: 0 = normal, 1 = bold, 2 = heavy.",
                 new AcceptableValueRange<int>(0, 2)));

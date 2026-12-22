@@ -9,9 +9,22 @@ using Object = UnityEngine.Object;
 
 namespace Twisty.UI;
 
-/// <summary>Glass tints. Each tone is one shared material per nesting depth (see <see cref="GlassTheme"/>).</summary>
-/// <summary>Panel tints. Scrim is plain translucent black, for dimming what lies behind an overlay.</summary>
-public enum GlassTone { Base, Raised, Accent, Pressed, Hover, Danger, Ok, Warn, Dark, Scrim }
+/// <summary>
+/// Panel tints; each is one shared material per band and nesting depth (see <see cref="GlassTheme"/>). Scrim is plain
+/// translucent black, for dimming what lies behind an overlay. The last three only differ under <see cref="UiStyle.Sakuraa"/>:
+/// Cell is a raised panel that isn't a button, Tile a page icon's button (both look like Raised under Twisty), and Chip a
+/// dark patch that keeps status-coloured text readable on a coloured button (not drawn under Twisty).
+/// </summary>
+public enum GlassTone { Base, Raised, Accent, Pressed, Hover, Danger, Ok, Warn, Dark, Scrim, Cell, Tile, Chip }
+
+/// <summary>Look of the menu, the inspect card and the hand camera (<c>Theme.Style</c>).</summary>
+public enum UiStyle
+{
+    /// <summary>Liquid glass in the accent colour.</summary>
+    Twisty = 0,
+    /// <summary>Flat, nearly square dark panels, blue buttons, purple selections, pink page icons, the page's name along the bottom.</summary>
+    Sakuraa = 1,
+}
 
 /// <summary>
 /// The "liquid glass" look (red by default, any accent via <see cref="ApplyAccent"/>): palette, shared materials, shared meshes and the UI font.
@@ -30,6 +43,11 @@ public enum GlassTone { Base, Raised, Accent, Pressed, Hover, Danger, Ok, Warn, 
 /// <b>Orientation.</b> All generated meshes lie in the local XY plane, face local -Z (normals -Z, clockwise winding
 /// seen from -Z) and are additionally rendered double-sided (cull off) as a safety net.
 /// </para>
+/// <para>
+/// <b>Styles.</b> <see cref="ApplyStyle"/> switches live between the glass and the flat Sakuraa look: the shared
+/// materials of the tablet and overlay bands swap texture and colours in place, and every panel takes its mesh with the
+/// style's corner radius. Band 0 (nametags, Jarvis's caption, alerts) stays glass and only takes the accent.
+/// </para>
 /// </summary>
 public static class GlassTheme
 {
@@ -37,6 +55,9 @@ public static class GlassTheme
 
     /// <summary>The default accent (the original red glass), #EB2B36.</summary>
     public static readonly Color DefaultAccent = new(235f / 255f, 43f / 255f, 54f / 255f, 1f);
+
+    /// <summary>Sakuraa's default accent (purple), #B45CD6.</summary>
+    private static readonly Color SakuraaDefaultAccent = new(180f / 255f, 92f / 255f, 214f / 255f, 1f);
     public static readonly Color Text = new(1f, 0.96f, 0.96f, 1f);
 
     /// <summary>Secondary text: white tinted a little toward the accent. Follows <see cref="ApplyAccent"/>.</summary>
@@ -93,7 +114,7 @@ public static class GlassTheme
     private static readonly int IdCull = Shader.PropertyToID("_Cull");
     private static readonly int IdGuiZTest = Shader.PropertyToID("unity_GUIZTestMode");
 
-    private const int ToneCount = 10;
+    private const int ToneCount = 13;
     private static readonly Material?[] s_panels = new Material?[BandCount * ToneCount * (MaxDepth + 1)];
     private static readonly Material?[] s_solidWhite = new Material?[BandCount];
     private static readonly Dictionary<int, Material> s_solids = new();
@@ -104,6 +125,7 @@ public static class GlassTheme
     private static ShaderKind s_shaderKind;
     private static bool s_shaderResolved;
     private static Texture2D? s_glassTex;
+    private static Texture2D? s_flatTex;
     private static Texture2D? s_glowTex;
     private static readonly Dictionary<(int w, int h, int r), Mesh> s_glowMeshes = new();
     private static Material? s_laser;
@@ -124,6 +146,7 @@ public static class GlassTheme
 
     // Theme state. s_accentN is the accent normalised so its brightest channel is 0.92 (the red default's value),
     // which keeps every tone equally bright whatever hue is picked.
+    private static UiStyle s_style = UiStyle.Twisty;
     private static Color s_accent = DefaultAccent;
     private static Color s_accentN = Normalise(DefaultAccent);
     private static Color s_textDim = DimFor(Normalise(DefaultAccent));
@@ -131,6 +154,9 @@ public static class GlassTheme
 
     /// <summary>Raised after <see cref="ApplyAccent"/> or <see cref="ApplyTextWeight"/> changed something.</summary>
     internal static event Action? ThemeChanged;
+
+    /// <summary>Raised after <see cref="ApplyStyle"/> switched the look, for layout that differs between styles.</summary>
+    internal static event Action? StyleChanged;
 
     // ------------------------------------------------------------------ public API
 
@@ -234,10 +260,10 @@ public static class GlassTheme
         if (m != null)
             return m;
 
-        Texture2D tex = EnsureGlassTexture();
+        Texture2D tex = PanelTexture(b);
         // Premultiplied: the baked texture already holds colour * coverage, plus additive highlights.
         m = CreateTransparent($"Twisty_Glass_{(GlassTone)t}_{d}_b{b}", BlendMode.One, BlendMode.OneMinusSrcAlpha,
-            QueueGlass + d + b * QueueBandStep, ToneTint((GlassTone)t), tex, false);
+            QueueGlass + d + b * QueueBandStep, ToneTint((GlassTone)t, b), tex, false);
         s_panels[index] = m;
         return m;
     }
@@ -369,6 +395,8 @@ public static class GlassTheme
         DestroySafe(s_quad);
         DestroySafe(s_circle);
         DestroySafe(s_glassTex);
+        DestroySafe(s_flatTex);
+        s_flatTex = null;
         DestroySafe(s_textMaterial);
         DestroySafe(s_tabletTextMaterial);
         s_tabletTextMaterial = null;
@@ -392,16 +420,94 @@ public static class GlassTheme
     /// <summary>Current text weight: 0 normal, 1 bold, 2 heavy.</summary>
     internal static int TextWeight => s_textWeight;
 
-    /// <summary>Reads the accent and text weight from the config. Creates nothing; safe before <see cref="TryInit"/>.</summary>
+    /// <summary>Current look (<see cref="ApplyStyle"/>).</summary>
+    internal static UiStyle Style => s_style;
+
+    /// <summary>True under the flat Sakuraa look.</summary>
+    internal static bool Flat => s_style == UiStyle.Sakuraa;
+
+    /// <summary>The current style's own default accent, for RESET.</summary>
+    internal static Color StyleAccent => Flat ? SakuraaDefaultAccent : DefaultAccent;
+
+    /// <summary>Page titles and tab marks: the accent, washed toward white.</summary>
+    internal static Color TitleColor => new(Mathf.Lerp(s_accentN.r, 1f, 0.45f), Mathf.Lerp(s_accentN.g, 1f, 0.45f), Mathf.Lerp(s_accentN.b, 1f, 0.45f), 1f);
+
+    /// <summary>Whether panels in a render-queue band take the current style's flat look (band 0 is always glass).</summary>
+    internal static bool FlatBand(int band) => Flat && band > 0;
+
+    /// <summary>
+    /// A panel's corner radius in the current style. Sakuraa squares buttons and small panels off and halves the big
+    /// bodies' corners; panels keep the radius they were made with, so switching back restores it.
+    /// </summary>
+    internal static float StyleRadius(float radius, int band)
+    {
+        if (!FlatBand(band))
+            return radius;
+        return radius < 0.013f ? Mathf.Min(radius, 0.0025f) : radius * 0.55f;
+    }
+
+    /// <summary>Each style keeps its own accent, so switching never loses the other's.</summary>
+    private static BepInEx.Configuration.ConfigEntry<string>? AccentSetting =>
+        Flat ? Twisty.Config.Settings.SakuraaAccent : Twisty.Config.Settings.AccentColor;
+
+    private static Color SavedAccent() => TryParseHex(AccentSetting?.Value, out Color parsed) ? parsed : StyleAccent;
+
+    /// <summary>Reads the style, accent and text weight from the config. Creates nothing; safe before <see cref="TryInit"/>.</summary>
     internal static void LoadThemeSettings()
     {
-        Color accent = DefaultAccent;
-        if (Twisty.Config.Settings.AccentColor != null && TryParseHex(Twisty.Config.Settings.AccentColor.Value, out Color parsed))
-            accent = parsed;
+        s_style = Twisty.Config.Settings.ThemeStyle != null && Twisty.Config.Settings.ThemeStyle.Value == (int)UiStyle.Sakuraa
+            ? UiStyle.Sakuraa
+            : UiStyle.Twisty;
         int weight = Twisty.Config.Settings.TextWeight != null ? Twisty.Config.Settings.TextWeight.Value : 1;
-        ApplyAccent(accent, save: false);
+        ApplyAccent(SavedAccent(), save: false);
         ApplyTextWeight(weight, save: false);
     }
+
+    /// <summary>
+    /// Switches the look, live, and takes that style's saved accent. Nothing is rebuilt: shared materials change in
+    /// place and panels swap to the style's meshes; <see cref="StyleChanged"/> lets the menu rearrange its tabs.
+    /// </summary>
+    internal static void ApplyStyle(UiStyle style)
+    {
+        if (style == s_style)
+            return;
+        s_style = style;
+        if (Twisty.Config.Settings.ThemeStyle != null)
+            Twisty.Config.Settings.ThemeStyle.Value = (int)style;
+
+        for (int i = 0; i < s_panels.Length; i++)
+        {
+            Material? m = s_panels[i];
+            if (m == null)
+                continue;
+            Texture2D tex = PanelTexture(BandOf(i));
+            if (m.HasProperty(IdBaseMap))
+                m.SetTexture(IdBaseMap, tex);
+            else if (!m.HasProperty(IdSrcBlend))
+                m.mainTexture = tex;
+        }
+        ApplyAccent(SavedAccent(), save: false);   // re-tints every panel material too
+
+        GlassPanel[] panels = Resources.FindObjectsOfTypeAll<GlassPanel>();
+        for (int i = 0; i < panels.Length; i++)
+            panels[i].Restyle();
+        GlassHalo[] halos = Resources.FindObjectsOfTypeAll<GlassHalo>();
+        for (int i = 0; i < halos.Length; i++)
+            halos[i].Restyle();
+
+        try
+        {
+            StyleChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            Twisty.Log.Once("GlassTheme.StyleChanged", ex);
+        }
+    }
+
+    // Layout of s_panels: band, then tone, then depth (see Panel).
+    private static int BandOf(int index) => index / ((MaxDepth + 1) * ToneCount);
+    private static GlassTone ToneOf(int index) => (GlassTone)(index / (MaxDepth + 1) % ToneCount);
 
     /// <summary>
     /// Re-tints every glass tone, the laser and the text outline to <paramref name="accent"/>, live: the shared
@@ -418,14 +524,14 @@ public static class GlassTheme
         s_accentN = Normalise(accent);
         s_textDim = DimFor(s_accentN);
 
-        if (save && Twisty.Config.Settings.AccentColor != null)
-            Twisty.Config.Settings.AccentColor.Value = ToHex(accent);
+        if (save && AccentSetting is { } setting)
+            setting.Value = ToHex(accent);
 
         for (int i = 0; i < s_panels.Length; i++)
         {
             Material? m = s_panels[i];
             if (m != null)
-                SetMaterialColor(m, ToneTint((GlassTone)(i / (MaxDepth + 1) % ToneCount)), true);
+                SetMaterialColor(m, ToneTint(ToneOf(i), BandOf(i)), true);
         }
         if (s_laser != null)
             SetMaterialColor(s_laser, LaserColor, false);
@@ -717,10 +823,10 @@ public static class GlassTheme
     // Alpha scales how much of the background is covered; keep tint.a * 0.9 (max texel alpha) <= 1.
     // The accent tones are the normalised accent washed toward white by w and scaled by k; with the default red
     // they reproduce the original hand-tuned values. Danger / Ok / Warn are status colours and stay fixed.
-    private static Color ToneTint(GlassTone tone) => tone switch
+    private static Color ToneTint(GlassTone tone, int band) => FlatBand(band) ? FlatTint(tone) : tone switch
     {
         GlassTone.Base => AccentMix(0.15f, 1.07f, 1.00f),
-        GlassTone.Raised => AccentMix(0.25f, 1.20f, 1.00f),
+        GlassTone.Raised or GlassTone.Cell or GlassTone.Tile => AccentMix(0.25f, 1.20f, 1.00f),
         GlassTone.Hover => AccentMix(0.38f, 1.39f, 1.00f),
         GlassTone.Pressed => AccentMix(0.55f, 1.66f, 1.08f),
         GlassTone.Accent => AccentMix(0.10f, 1.55f, 1.06f),
@@ -729,8 +835,37 @@ public static class GlassTheme
         GlassTone.Warn => new Color(1.25f, 0.80f, 0.25f, 1.00f),
         GlassTone.Dark => AccentMix(0.05f, 0.60f, 1.10f),
         GlassTone.Scrim => new Color(0f, 0f, 0f, 0.78f),
+        GlassTone.Chip => default,   // not drawn under Twisty (GlassPanel.Restyle)
         _ => AccentMix(0.15f, 1.07f, 1.00f),
     };
+
+    // Sakuraa: opaque, flat colours. Only the selected / pressed tones follow the accent; the blue buttons, pink icons
+    // and status colours are the theme's own.
+    private static Color FlatTint(GlassTone tone) => tone switch
+    {
+        GlassTone.Raised => new Color(0.373f, 0.435f, 0.839f, 1f),    // #5F6FD6
+        GlassTone.Hover => new Color(0.518f, 0.573f, 0.918f, 1f),     // #8492EA
+        GlassTone.Accent => FlatAccent(0f),
+        GlassTone.Pressed => FlatAccent(0.35f),
+        GlassTone.Danger => new Color(0.816f, 0.216f, 0.290f, 1f),    // #D0374A
+        GlassTone.Ok => new Color(0.165f, 0.557f, 0.353f, 1f),        // #2A8E5A
+        GlassTone.Warn => new Color(0.722f, 0.451f, 0.118f, 1f),      // #B8731E
+        GlassTone.Dark => new Color(0.071f, 0.039f, 0.055f, 1f),      // #120A0E
+        GlassTone.Cell => new Color(0.216f, 0.137f, 0.180f, 1f),      // #37232E
+        GlassTone.Tile => new Color(0.878f, 0.412f, 0.518f, 1f),      // #E06984
+        GlassTone.Chip => new Color(0.071f, 0.039f, 0.055f, 0.82f),
+        GlassTone.Scrim => new Color(0f, 0f, 0f, 0.78f),
+        _ => new Color(0.129f, 0.082f, 0.102f, 1f),                   // #21151A
+    };
+
+    /// <summary>The accent as a flat fill, held dark enough (yellow, lime) that the white labels on it stay readable.</summary>
+    private static Color FlatAccent(float towardWhite)
+    {
+        Color a = s_accentN;
+        float lum = 0.2126f * a.r + 0.7152f * a.g + 0.0722f * a.b;
+        float k = Mathf.Min(0.92f, 0.5f / Mathf.Max(lum, 0.01f));
+        return new Color(Mathf.Lerp(a.r * k, 1f, towardWhite), Mathf.Lerp(a.g * k, 1f, towardWhite), Mathf.Lerp(a.b * k, 1f, towardWhite), 1f);
+    }
 
     private static Color AccentMix(float towardWhite, float scale, float alpha)
     {
@@ -843,6 +978,47 @@ public static class GlassTheme
 
     // ------------------------------------------------------------------ glass texture
 
+    private static Texture2D PanelTexture(int band) => FlatBand(band) ? EnsureFlatTexture() : EnsureGlassTexture();
+
+    /// <summary>Sakuraa's panel: a plain white rounded rect with an antialiased edge, laid out like the glass one.</summary>
+    private static Texture2D EnsureFlatTexture()
+    {
+        if (s_flatTex != null)
+            return s_flatTex;
+        var tex = new Texture2D(TexSize, TexSize, TextureFormat.RGBA32, true, true)
+        {
+            name = "Twisty_FlatTex",
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Trilinear,
+            anisoLevel = 4,
+            hideFlags = HideFlags.HideAndDontSave,
+        };
+        var px = new Color32[TexSize * TexSize];
+        for (int y = 0; y < TexSize; y++)
+        {
+            for (int x = 0; x < TexSize; x++)
+            {
+                byte c = (byte)Mathf.RoundToInt(Mathf.Clamp01(0.5f - RoundedRectDistance(x + 0.5f, y + 0.5f)) * 255f);
+                px[y * TexSize + x] = new Color32(c, c, c, c);   // premultiplied
+            }
+        }
+        tex.SetPixels32(px);
+        tex.Apply(true, true);
+        s_flatTex = tex;
+        return tex;
+    }
+
+    /// <summary>Signed distance (px) from a texel to the panel textures' rounded-rect border; negative inside.</summary>
+    private static float RoundedRectDistance(float cx, float cy)
+    {
+        const float half = TexSize * 0.5f;
+        const float inner = half - CornerPx;
+        float qx = Mathf.Abs(cx - half) - inner;
+        float qy = Mathf.Abs(cy - half) - inner;
+        float ox = Mathf.Max(qx, 0f), oy = Mathf.Max(qy, 0f);
+        return Mathf.Sqrt(ox * ox + oy * oy) + Mathf.Min(Mathf.Max(qx, qy), 0f) - CornerPx;
+    }
+
     private static Texture2D EnsureGlassTexture()
     {
         if (s_glassTex != null)
@@ -868,8 +1044,6 @@ public static class GlassTheme
         };
 
         var px = new Color32[TexSize * TexSize];
-        const float half = TexSize * 0.5f;
-        const float inner = half - CornerPx;
 
         for (int y = 0; y < TexSize; y++)
         {
@@ -880,11 +1054,7 @@ public static class GlassTheme
                 float cx = x + 0.5f;
                 float u = cx / TexSize;
 
-                // Signed distance (px) to the rounded-rect border; < 0 inside.
-                float qx = Mathf.Abs(cx - half) - inner;
-                float qy = Mathf.Abs(cy - half) - inner;
-                float ox = Mathf.Max(qx, 0f), oy = Mathf.Max(qy, 0f);
-                float d = Mathf.Sqrt(ox * ox + oy * oy) + Mathf.Min(Mathf.Max(qx, qy), 0f) - CornerPx;
+                float d = RoundedRectDistance(cx, cy);
 
                 float cover = Mathf.Clamp01(0.5f - d);
                 if (cover <= 0f)
