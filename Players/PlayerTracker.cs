@@ -225,6 +225,7 @@ public sealed class PlayerTracker : MonoBehaviour
 
     private void Remove(PlayerInfo info)
     {
+        MovementCheck.LogSummary(info);
         _players.Remove(info);
         if (info.Rig != null && _byRig.TryGetValue(info.Rig, out var mapped) && ReferenceEquals(mapped, info))
             _byRig.Remove(info.Rig);

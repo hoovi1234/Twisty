@@ -62,7 +62,10 @@ public static class CheatDetector
     private const float SpeedLimit = 25f;
     private const int SpeedPackets = 3;
     private const float SpeedLatchSeconds = 10f;
+    // The game keeps hands within GTPlayer.maxArmLength of the head (LongArmsLimit).
     private const float LongArmsRatio = 1.45f;
+    private const float LongArmsFloor = 1.2f;
+    private const float LongArmsSlack = 0.2f;
     private const float LongArmsSeconds = 1.5f;
     private const float LongArmsRecoverSeconds = 3f;
 
@@ -158,6 +161,9 @@ public static class CheatDetector
             SampleSpeed(info, rig.LatestVelocity().magnitude, scale, now);
         else
             info.SpeedStreak = 0;
+
+        MovementCheck.OnPacket(info, in data, newSyncPos,
+            !movementWarm || teleported || packetGap < 0d || (packedFields & SpeedExemptMask) != 0, now);
     }
 
     private static void CheckPacketBits(PlayerInfo info, in InputStruct data, float now)
@@ -320,7 +326,7 @@ public static class CheatDetector
         if (info.SpeedStreak < SpeedPackets)
             return;
 
-        info.SpeedUntil = now + SpeedLatchSeconds;
+        info.SpeedUntil = Mathf.Max(info.SpeedUntil, now + SpeedLatchSeconds);
         int shown = Mathf.RoundToInt(speed / scale);
         if (!info.HasFlag(Suspicion.Speed) || shown > info.SpeedReasonValue)
         {
@@ -347,6 +353,7 @@ public static class CheatDetector
         ExpireLatch(info, Suspicion.NonVanillaPacket, info.NonVanillaUntil, now);
         ExpireTeleport(info, now);
         ExpireLatch(info, Suspicion.Speed, info.SpeedUntil, now);
+        ExpireLatch(info, Suspicion.Flying, info.FlyingUntil, now);
         ExpireLatch(info, Suspicion.FarTag, info.FarTagUntil, now);
         ExpireLatch(info, Suspicion.TagSpam, info.TagSpamUntil, now);
         ExpireLatch(info, Suspicion.NameSpam, info.NameSpamUntil, now);
@@ -602,6 +609,13 @@ public static class CheatDetector
         }
     }
 
+    /// <summary>The game's own arm limit plus a margin, never looser than <see cref="LongArmsRatio"/>.</summary>
+    private static float LongArmsLimit()
+    {
+        GorillaLocomotion.GTPlayer? player = GorillaLocomotion.GTPlayer.Instance;
+        return player != null ? Mathf.Clamp(player.maxArmLength + LongArmsSlack, LongArmsFloor, LongArmsRatio) : LongArmsRatio;
+    }
+
     private static void EvaluateLongArms(PlayerInfo info, float now, bool fresh)
     {
         var rig = info.Rig;
@@ -622,9 +636,11 @@ public static class CheatDetector
             (root.InverseTransformPoint(right.position) - h).magnitude);
         info.ReachNow = reach;
         info.ReachPeak.Add(reach, now);
+        info.ReachMax = Mathf.Max(info.ReachMax, reach);
+        float limit = LongArmsLimit();
 
         bool flagged = info.HasFlag(Suspicion.LongArms);
-        if (reach > LongArmsRatio)
+        if (reach > limit)
         {
             if (info.LongArmsStart < 0f)
                 info.LongArmsStart = now;
@@ -637,7 +653,7 @@ public static class CheatDetector
             if (!flagged || shown >= info.LongArmsReasonCm + 10)
             {
                 info.LongArmsReasonCm = shown;
-                info.SetFlag(Suspicion.LongArms, $"Reach {reach:0.00}m (>{LongArmsRatio:0.00})");
+                info.SetFlag(Suspicion.LongArms, $"Reach {reach:0.00}m (>{limit:0.00})");
             }
 
             return;

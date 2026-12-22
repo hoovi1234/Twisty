@@ -110,8 +110,9 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 | Low FPS | Suspicious | Reported FPS stays below the threshold (default 72) for the configured time (default 4 s). Lag switches and FPS limiters cause this, and so do weak or overheating headsets. |
 | FPS mismatch | Suspicious | For 5 s or more, the per-packet FPS and the averaged FPS statistic disagree by more than 60. This suggests one of the two values is faked. |
 | Teleport | Suspicious | At least 2 position jumps within 30 s that are longer than 6 m (scaled) and come without the game's teleport or portal marker, or a single jump 64 m straight down, which is where ii Reborn hides a player who goes invisible, or a position at the very bottom of what the game can send (-1024 m), where other menus hide one (these two stay on for 2 minutes). Severe packet loss can cause false positives. |
-| Speed | Suspicious | Synced velocity above 25 m/s (scaled) for 3 or more packets in a row. Ropes, hoverboards, moving surfaces, and being carried don't count. |
-| Long arms | Suspicious | A hand is more than 1.45× the normal reach from the head (scale-corrected) for 1.5 s or more. |
+| Speed | Suspicious | Jumps faster than the game allows: at least 5 of the last 8 within a minute, compared with the game mode's own jump limit for that player (taggers are faster); see [Movement checks](#movement-checks). Or synced velocity above 25 m/s (scaled) for 3 or more packets in a row. Ropes, hoverboards, moving surfaces, and being carried don't count. |
+| Flying | Suspicious | With nothing in reach, less than half of the fall gravity should cause, twice within 30 s: fly, low gravity and platform mods. Stays on for a minute. See [Movement checks](#movement-checks). |
+| Long arms | Suspicious | A hand is farther from the head than the game's own arm limit plus 20 cm (at least 1.2 m, at most 1.45 m, scale-corrected) for 1.5 s or more. |
 | Far tag | Suspicious | The master accepted a tag from more than about 6 m away, after allowing for latency. Checked from the tag broadcast every client receives. |
 | Tag spam | Suspicious | 4 tags within 1.5 s, the pattern of tag-aura and tag-all mods. Stays on for 30 s. |
 | Name spam | Suspicious | 3 name changes within 60 s, typical of mod-menu name changers. Stays on for 60 s. |
@@ -121,6 +122,16 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 | Mod properties | Info | The player's Photon custom properties contain keys the vanilla game never uses. These usually come from other (often harmless) mods; about 80 known mods are shown by name, for example `Grate` or `Monke Phone`. You can turn this check off (Cheat menu and Mod spoof still run). |
 | Odd name | Info | The raw nickname is longer than 12 characters or has characters that aren't letters or digits, which the vanilla name entry can't produce. |
 | No user ID | Info | The player has no PlayFab user ID in the room. |
+
+### Movement checks
+
+Twisty compares how players move with the game's own rules. A jump can't leave faster than the game mode's jump limit, and once nothing is within reach, only gravity moves a player, so they have to fall.
+
+Whether something is in reach is worked out from your copy of the map. So these checks only run on players in the same map area as you, at normal size, in Forest, City, Basement, Canyons, Mountains, Caves, Mines, Attic, Mall and Ranked, and not in modes with gadgets or their own movement (Super modes, Guardian, Prop Hunt, custom maps). Wind, water, gravity zones, ropes, climbables, gliders and surfaces that boost jumps are left out.
+
+Small boosts stay hidden: about 0.7 m/s over the limit looks the same as a player moving their head. So do long arms within the game's own arm limit.
+
+Every new flag is written to `BepInEx/LogOutput.log` with its reason, and so is a line per player who leaves with their fastest jump and longest reach. Useful when a flag looks wrong, or is missing.
 
 ### Quest cheaters
 

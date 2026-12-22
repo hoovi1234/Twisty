@@ -453,7 +453,7 @@ internal sealed class InspectPage : TabletPage
     {
         Suspicion.Attack, Suspicion.DestroyExploit, Suspicion.PropertyHack, Suspicion.SoundExploit, Suspicion.MenuEvent, Suspicion.CheatMenu, Suspicion.ModSpoof,
         Suspicion.BannableFps, Suspicion.ZeroFps, Suspicion.NonVanillaPacket, Suspicion.GameReport,
-        Suspicion.LowFps, Suspicion.FpsMismatch, Suspicion.Teleport, Suspicion.Speed, Suspicion.LongArms, Suspicion.FarTag,
+        Suspicion.LowFps, Suspicion.FpsMismatch, Suspicion.Teleport, Suspicion.Flying, Suspicion.Speed, Suspicion.LongArms, Suspicion.FarTag,
         Suspicion.RpcSpam, Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam, Suspicion.CosmeticMod,
         Suspicion.ModProperties, Suspicion.RareCosmetic, Suspicion.BadName, Suspicion.NoUserId,
     };

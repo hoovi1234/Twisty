@@ -178,7 +178,8 @@ internal sealed class PortraitHologram
         UnityEngine.Object.Destroy(_body);
         UnityEngine.Object.Destroy(_pointsMat);
         UnityEngine.Object.Destroy(_bodyMat);
-        MeshFilter? beam = _beamT.GetComponent<MeshFilter>();
+        // On quit Unity may already have destroyed the beam.
+        MeshFilter? beam = _beamT != null ? _beamT.GetComponent<MeshFilter>() : null;
         if (beam != null && beam.sharedMesh != null)
             UnityEngine.Object.Destroy(beam.sharedMesh);
         UnityEngine.Object.Destroy(_root);

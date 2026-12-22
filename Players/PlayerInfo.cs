@@ -34,6 +34,7 @@ public enum Suspicion
     PropertyHack = 1 << 23,
     SoundExploit = 1 << 24,
     RpcSpam = 1 << 25,
+    Flying = 1 << 26,
 }
 
 public enum Severity
@@ -98,10 +99,10 @@ public static class SuspicionInfo
         Suspicion.BannableFps, Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam,
         Suspicion.CosmeticMod, Suspicion.RareCosmetic, Suspicion.MenuEvent, Suspicion.DestroyExploit,
         Suspicion.CheatMenu, Suspicion.ModSpoof, Suspicion.Attack, Suspicion.PropertyHack,
-        Suspicion.SoundExploit, Suspicion.RpcSpam,
+        Suspicion.SoundExploit, Suspicion.RpcSpam, Suspicion.Flying,
     };
 
-    public const int Count = 26;
+    public const int Count = 27;
 
     public static Severity SeverityOf(Suspicion flag) => flag switch
     {
@@ -110,7 +111,7 @@ public static class SuspicionInfo
             or Suspicion.Attack or Suspicion.PropertyHack or Suspicion.SoundExploit => Severity.Likely,
         Suspicion.LowFps or Suspicion.FpsMismatch or Suspicion.Teleport or Suspicion.Speed
             or Suspicion.LongArms or Suspicion.FarTag or Suspicion.TagSpam or Suspicion.NameSpam
-            or Suspicion.ColorSpam or Suspicion.CosmeticMod or Suspicion.RpcSpam => Severity.Suspicious,
+            or Suspicion.ColorSpam or Suspicion.CosmeticMod or Suspicion.RpcSpam or Suspicion.Flying => Severity.Suspicious,
         Suspicion.ModProperties or Suspicion.BadName or Suspicion.NoUserId or Suspicion.RareCosmetic => Severity.Info,
         _ => Severity.Clean,
     };
@@ -152,6 +153,7 @@ public static class SuspicionInfo
         Suspicion.PropertyHack => "PROPERTY HACK",
         Suspicion.SoundExploit => "SOUND EXPLOIT",
         Suspicion.RpcSpam => "RPC SPAM",
+        Suspicion.Flying => "FLYING",
         _ => "",
     };
 
@@ -173,7 +175,8 @@ public static class SuspicionInfo
         Suspicion.LowFps => "Reported FPS has stayed below the low-FPS threshold. Lag switches and FPS limiters do this, and so do weak headsets.",
         Suspicion.FpsMismatch => "The per-packet FPS and the averaged FPS disagree for seconds at a time, so one of them is probably faked.",
         Suspicion.Teleport => "Several long position jumps without the game's teleport or portal marker, or hidden far below the map, which is how mod menus make a player invisible. Heavy packet loss can cause false positives.",
-        Suspicion.Speed => "Moving faster than normal movement allows for several packets in a row. Ropes, boards and being carried are ignored.",
+        Suspicion.Speed => "Most of their jumps leave faster than the game allows in this mode, or they move faster than normal movement can for several packets in a row. Ropes, boards and being carried are ignored.",
+        Suspicion.Flying => "Stayed up in the air, or fell far too slowly, with nothing in reach to hold on to. Fly, low gravity and platform mods do this. If their map differs from yours, a normal player could look like this.",
         Suspicion.LongArms => "A hand is far beyond normal reach from the head for over a second, adjusted for player size.",
         Suspicion.FarTag => "The master accepted a tag from much farther away than a hand can reach, even allowing for lag.",
         Suspicion.TagSpam => "Many tags in a very short time. Tag-aura and tag-all mods do this; a big pile-up rarely gets this many.",
@@ -251,6 +254,7 @@ public sealed class PlayerInfo
     public float LastLowFpsStart = -1f;
 
     private readonly string[] _reasons = new string[SuspicionInfo.Count];
+    private readonly float[] _nextFlagLog = new float[SuspicionInfo.Count];
 
     public PlayerInfo(VRRig rig, NetPlayer? player)
     {
@@ -284,7 +288,10 @@ public sealed class PlayerInfo
         _reasons[i] = reason;
         Flags |= flag;
         if (!wasSet)
+        {
             RecomputeSeverity();
+            LogFlag(i, flag, reason);
+        }
         Version++;
     }
 
@@ -299,6 +306,16 @@ public sealed class PlayerInfo
             _reasons[i] = "";
         RecomputeSeverity();
         Version++;
+    }
+
+    /// <summary>Writes a newly raised flag to the log, at most once a minute per flag.</summary>
+    private void LogFlag(int index, Suspicion flag, string reason)
+    {
+        float now = Time.realtimeSinceStartup;
+        if (now < _nextFlagLog[index])
+            return;
+        _nextFlagLog[index] = now + 60f;
+        Log.Info($"[Flag] {DisplayName}: {SuspicionInfo.Label(flag)}: {reason}");
     }
 
     public bool HasFlag(Suspicion flag) => (Flags & flag) != 0;
@@ -379,6 +396,25 @@ public sealed class PlayerInfo
     internal int SpeedStreak;
     internal float SpeedUntil = -1f;
     internal int SpeedReasonValue = -1;
+
+    // Movement compared with the game's rules (MovementCheck)
+    internal readonly FlightTracker Flight = new();
+    internal bool NearSurface;
+    internal Vector3 LastSurface;
+    internal float MoveExemptUntil = -1f;
+    internal float FastFallUntil = -1f;
+    internal float JumpLimitHeld;
+    internal float JumpLimitHeldUntil = -1f;
+    internal byte JumpHistory;
+    internal readonly float[] FastJumpTimes = { -999f, -999f, -999f, -999f, -999f };
+    internal int FastJumpHead;
+    internal float LastHover = -999f;
+    internal float FlyingUntil = -1f;
+    internal int JumpCount;
+    internal int HoverCount;
+    internal float JumpFastest;
+    internal float JumpFastestLimit;
+    internal float ReachMax;
 
     // Long arms
     internal float LongArmsStart = -1f;
