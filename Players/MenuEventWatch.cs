@@ -21,6 +21,8 @@ namespace Twisty.Players;
 /// player's properties (all four <c>Player.SetCustomProperties</c> callers use the local player); menus such as
 /// ii Reborn wipe or stuff other players' mod keys to fool mod checkers, and rewrite the game mode to kick players
 /// off a map trigger. The edited player is marked so their planted keys don't flag them.</item>
+/// <item><b>ME Universal</b> (MENU EVENT): a menu for rooted Quest headsets. Its events (codes 1 to 6) carry a table
+/// signed <c>me = "ME universal"</c>, and it can write a <c>meUniversal</c> property on the room.</item>
 /// </list>
 /// Nothing is sent. Events from players Twisty isn't tracking yet are held for a few seconds.
 /// </summary>
@@ -30,6 +32,8 @@ internal static class MenuEventWatch
     private const byte PunDestroy = 204, PunDestroyPlayer = 207;
     private const byte PropertiesChanged = EventCode.PropertiesChanged;   // 253
     private const string GameModeKey = "gameMode";
+    private const byte MeUniversalFirst = 1, MeUniversalLast = 6;
+    private const string MeUniversalKey = "me", MeUniversalMark = "ME universal", MeUniversalRoomKey = "meUniversal";
     private const float PendingSeconds = 15f;
 
     private static LoadBalancingClient? s_client;
@@ -80,6 +84,18 @@ internal static class MenuEventWatch
     private static void OnEvent(EventData e)
     {
         byte code = e.Code;
+        if (code is >= MeUniversalFirst and <= MeUniversalLast)
+        {
+            try
+            {
+                FlagMeUniversal(e.Sender, code, e.CustomData);
+            }
+            catch (Exception ex)
+            {
+                Log.Once("MenuEventWatch.MeUniversal", ex);
+            }
+            return;
+        }
         if (code != ConsoleCode && code != FriendCode && code != PatreonCode && code != PlatformCode && code != PunDestroy && code != PunDestroyPlayer
             && code != PropertiesChanged)
             return;
@@ -91,6 +107,18 @@ internal static class MenuEventWatch
         {
             Log.Once("MenuEventWatch.OnEvent", ex);
         }
+    }
+
+    /// <summary>Flags the sender and returns true when <paramref name="data"/> is signed by the Quest menu ME Universal.</summary>
+    internal static bool FlagMeUniversal(int sender, byte code, object? data)
+    {
+        if (data is not Hashtable table || !table.TryGetValue(MeUniversalKey, out object? mark)
+            || mark is not string text || !text.StartsWith(MeUniversalMark, StringComparison.OrdinalIgnoreCase))
+            return false;
+        Player? local = PhotonNetwork.LocalPlayer;
+        if (sender > 0 && (local == null || sender != local.ActorNumber))
+            Flag(sender, Suspicion.MenuEvent, code, "Quest menu event: ME Universal");
+        return true;
     }
 
     private static void Handle(EventData e, byte code)
@@ -158,6 +186,11 @@ internal static class MenuEventWatch
         string reason;
         if (target == 0)
         {
+            if (props.TryGetValue(MeUniversalRoomKey, out object? version) && version is string { Length: > 0 })
+            {
+                Flag(sender, Suspicion.MenuEvent, PropertiesChanged, "Quest menu room mark: ME Universal");
+                return;
+            }
             if (!props.ContainsKey(GameModeKey) || sender == room.MasterClientId)
                 return;
             reason = "Changed the room's game mode";

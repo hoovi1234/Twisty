@@ -118,6 +118,25 @@ internal static class ModCatalog
     /// </summary>
     internal const int SpoofThreshold = 8;
 
+    /// <summary>The name <see cref="HasFakeRankSet"/> stands for.</summary>
+    internal const string FakeRankMenu = "ME Universal (Quest)";
+
+    private static readonly string[] s_fakeRankKeys = { "level", "permissions", "privilege", "rank", "role" };
+
+    /// <summary>
+    /// The Quest menu ME Universal gives its player a fake admin rank with a fixed set of properties. Any one of these
+    /// keys could be some other mod's; all five together are that menu's (turning it off leaves them behind, zeroed).
+    /// </summary>
+    internal static bool HasFakeRankSet(List<string> keys)
+    {
+        foreach (string key in s_fakeRankKeys)
+        {
+            if (!keys.Contains(key))
+                return false;
+        }
+        return true;
+    }
+
     internal static bool TryName(string key, out string name) => s_names.TryGetValue(key, out name!);
 
     internal static bool IsCheatMenu(string key) => s_cheatMenus.Contains(key);

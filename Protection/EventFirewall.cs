@@ -12,8 +12,10 @@ namespace Twisty.Protection;
 /// ones mod menus use to lag, crash or wreck your game:
 /// <list type="bullet">
 /// <item><b>Floods</b>: more than <see cref="Shield.FloodLimit"/> events a second from one player. Lag guns send
-/// 400 or more. Movement updates (201, 206) and object spawns (202) don't count, and the first seconds in a room
-/// are exempt, when the server replays what was cached.</item>
+/// 400 or more. Movement updates (201, 206) don't count, and the first seconds in a room are exempt, when the server
+/// replays what was cached.</item>
+/// <item><b>Object floods</b>: more than <see cref="SpawnLimit"/> object spawns (202) a second from one player. A
+/// normal player spawns a handful when they join; "prefab storms" spawn and delete them without end.</item>
 /// <item><b>Broken events</b>: the game's room event (3) and signal event (186) with data the game can't read
 /// (the lag guns send nothing, or a lone NaN). The game's handlers would throw on every one.</item>
 /// <item><b>Rig deletes</b>: PUN Destroy (204) or DestroyPlayer (207) for another player's objects (ghost,
@@ -29,12 +31,15 @@ internal static class EventFirewall
     private const byte FirstServerCode = 220;
     private const float JoinGraceSeconds = 10f;
     private const float FloodBlockSeconds = 3f;
+    private const int SpawnLimit = 30;
 
     private const string WhyFlood = "Lag attack: flood of network events";
+    private const string WhySpawns = "Lag attack: flood of spawned objects";
     private const string WhyRoomEvent = "Lag/crash gun: broken room event";
     private const string WhySignal = "Lag/crash gun: broken signal event";
     private const string WhyDestroy = "Ghost gun: deleted a player's rig";
     private const string FlagFlood = "Flooded you with events";
+    private const string FlagSpawns = "Flooded you with spawned objects";
     private const string FlagBroken = "Sent a lag/crash gun event";
 
     /// <summary>Set once the patch is in place, so <see cref="MenuEventWatch"/> leaves destroy events to it.</summary>
@@ -44,7 +49,9 @@ internal static class EventFirewall
     {
         public int Second = -1;
         public int Count;
+        public int Spawns;
         public float BlockedUntil = -1f;
+        public float SpawnsBlockedUntil = -1f;
     }
 
     private static readonly Dictionary<int, Flood> s_flood = new();
@@ -81,11 +88,14 @@ internal static class EventFirewall
             return true;
 
         if (code == RoomEvent && !(e.CustomData is object[] { Length: >= 2 }))
-            return Drop(sender, code, WhyRoomEvent, FlagBroken);
+        {
+            // A Quest menu's own "I'm here" event uses the same code: drop it too, but call it what it is.
+            return !MenuEventWatch.FlagMeUniversal(sender, code, e.CustomData) && Drop(sender, code, WhyRoomEvent, FlagBroken);
+        }
         if (code == SignalEvent && !(e.CustomData is object[] { Length: >= 2 } sig && sig[0] is int && sig[1] is double))
             return Drop(sender, code, WhySignal, FlagBroken);
 
-        if (code is PunSerialize or PunSerializeReliable or PunInstantiate || now - s_joinedAt < JoinGraceSeconds)
+        if (code is PunSerialize or PunSerializeReliable || now - s_joinedAt < JoinGraceSeconds)
             return true;
         if (!s_flood.TryGetValue(sender, out Flood? flood))
         {
@@ -97,6 +107,13 @@ internal static class EventFirewall
         {
             flood.Second = second;
             flood.Count = 0;
+            flood.Spawns = 0;
+        }
+        if (code == PunInstantiate)
+        {
+            if (++flood.Spawns > SpawnLimit)
+                flood.SpawnsBlockedUntil = now + FloodBlockSeconds;
+            return now >= flood.SpawnsBlockedUntil || Drop(sender, code, WhySpawns, FlagSpawns);
         }
         flood.Count++;
         if (flood.Count > Shield.FloodLimit)

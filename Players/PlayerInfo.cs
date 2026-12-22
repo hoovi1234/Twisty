@@ -158,13 +158,13 @@ public static class SuspicionInfo
     /// <summary>Plain-language explanation of a flag, for the Inspect page's DETAILS view.</summary>
     public static string Describe(Suspicion flag) => flag switch
     {
-        Suspicion.MenuEvent => "Sent a network event that only mod menus use: the admin console, friend or Patreon system, or networked platforms of menus like Pixelyth and Seralyth. The normal game never sends these.",
+        Suspicion.MenuEvent => "Sent a network event that only mod menus use: the admin console, friend or Patreon system, or networked platforms of menus like Pixelyth and Seralyth, or the signed events of ME Universal, a menu for rooted Quest headsets. The normal game never sends these.",
         Suspicion.DestroyExploit => "Told the room to delete another player's rig or objects. The normal game never does this; menus use it to make players vanish (ghost, quarantine).",
         Suspicion.CheatMenu => "The player's properties carry the marker of a known cheat menu (for example Void, Genesis or Orbit). It can be faked, but no normal player has it.",
         Suspicion.PropertyHack => "Changed another player's properties, or the room's game mode without being the master. The normal game only ever changes your own. Menus do this to wipe or fake someone's mods for mod checkers, or to kick players off a map trigger.",
         Suspicion.SoundExploit => "Played a hand-tap sound at a volume the game never sends (it sends 0.33 at most). Menus send 999999 for sound spam and loud sounds; the game turns it down, so you only hear the spam.",
         Suspicion.ModSpoof => "The player claims to run a long list of mods at once. Menus do this with \"break mod checkers\" or a mod spoofer, to drown out tools like this one.",
-        Suspicion.Attack => "Tried to lag, crash, deafen or kick you: a flood of network events or fake voice frames, a broken event menus use as a lag or crash gun, fake arcade, zone or block data that freezes or breaks the game, or a guardian grab from far away. Twisty's shield ignored it.",
+        Suspicion.Attack => "Tried to lag, crash, deafen or kick you: a flood of network events, spawned objects or fake voice frames, a broken event menus use as a lag or crash gun, fake arcade, zone or block data that freezes or breaks the game, or a guardian grab from far away. Twisty's shield ignored it.",
         Suspicion.BannableFps => "Reported FPS has stayed at or below the bannable limit. A weak or overheating headset can also do this.",
         Suspicion.ZeroFps => "Packets keep arriving while reporting 0 FPS. The normal game cannot send this, so it points to a spoofed or broken client.",
         Suspicion.NonVanillaPacket => "The movement packet has bits set that the normal game never uses. Usually a mod menu. A game update could also cause it.",
@@ -172,7 +172,7 @@ public static class SuspicionInfo
         Suspicion.RpcSpam => "The game's own anti-cheat counted more than 50 network messages of one kind from this player in a moment (the reason names which). Menus spam sounds, doors and effects like this, but a lag spike can bunch up a normal player's messages too, so it is only Suspicious. The burst of ownership updates the master sends when you join is ignored.",
         Suspicion.LowFps => "Reported FPS has stayed below the low-FPS threshold. Lag switches and FPS limiters do this, and so do weak headsets.",
         Suspicion.FpsMismatch => "The per-packet FPS and the averaged FPS disagree for seconds at a time, so one of them is probably faked.",
-        Suspicion.Teleport => "Several long position jumps without the game's teleport or portal marker, or one 64 m straight down, which is where a mod menu hides a player who goes invisible. Heavy packet loss can cause false positives.",
+        Suspicion.Teleport => "Several long position jumps without the game's teleport or portal marker, or hidden far below the map, which is how mod menus make a player invisible. Heavy packet loss can cause false positives.",
         Suspicion.Speed => "Moving faster than normal movement allows for several packets in a row. Ropes, boards and being carried are ignored.",
         Suspicion.LongArms => "A hand is far beyond normal reach from the head for over a second, adjusted for player size.",
         Suspicion.FarTag => "The master accepted a tag from much farther away than a hand can reach, even allowing for lag.",

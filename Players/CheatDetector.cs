@@ -55,6 +55,10 @@ public static class CheatDetector
     private const float VanishDropSlack = 3f;
     private const float VanishSideways = 3f;
     private const float VanishLatchSeconds = 120f;
+
+    // Other menus (ii's Quest port among them) park it 99999 m down. Synced positions stop at -1024 m, so it shows up at
+    // exactly that depth, where no map reaches.
+    private const float HiddenDepth = -1023.5f;
     private const float SpeedLimit = 25f;
     private const int SpeedPackets = 3;
     private const float SpeedLatchSeconds = 10f;
@@ -84,6 +88,7 @@ public static class CheatDetector
     /// <summary>Longest key shown in full in DETAILS (a guard against junk keys, not a display limit).</summary>
     private const int MaxKeyLength = 64;
 
+    private const string ReasonHidden = "Invisible: hidden far below the map";
     private const string ReasonVanished = "Went invisible: dropped 64 m straight down";
     private const string ReasonPacketFlags = "Unused packet flag bits set";
     private const string ReasonCompetitiveBits = "Unused fps/turn bits set";
@@ -134,6 +139,12 @@ public static class CheatDetector
                     info.SetFlag(Suspicion.Teleport, ReasonVanished);
                 }
             }
+        }
+
+        if (movementWarm && newSyncPos.y <= HiddenDepth)
+        {
+            info.TeleportUntil = now + VanishLatchSeconds;
+            info.SetFlag(Suspicion.Teleport, ReasonHidden);
         }
 
         if (rig != null)
@@ -710,6 +721,8 @@ public static class CheatDetector
             if (cheat == null && ModCatalog.IsCheatMenu(key))
                 cheat = name;
         }
+        if (cheat == null && ModCatalog.HasFakeRankSet(s_unknownKeys))
+            cheat = ModCatalog.FakeRankMenu;
 
         info.PropMods = ListMods();
         info.Version++;
