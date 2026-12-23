@@ -11,13 +11,14 @@ namespace Twisty.UI;
 
 /// <summary>
 /// Panel tints; each is one shared material per band and nesting depth (see <see cref="GlassTheme"/>). Scrim is plain
-/// translucent black, for dimming what lies behind an overlay. The last three only differ outside <see cref="UiStyle.Twisty"/>:
+/// translucent black, for dimming what lies behind an overlay. The rest only differ outside <see cref="UiStyle.Twisty"/>:
 /// Cell is a raised panel that isn't a button, Tile a page icon's button (both look like Raised under Twisty), and Chip a
-/// dark patch that keeps status-coloured text readable on a coloured button (not drawn under Twisty).
+/// dark patch that keeps status-coloured text readable on a coloured button (not drawn under Twisty). The Sign tones are
+/// a nametag's body, in the colours of Accent, Danger and Warn: painted boards in Wood, where those are cube buttons.
 /// </summary>
-public enum GlassTone { Base, Raised, Accent, Pressed, Hover, Danger, Ok, Warn, Dark, Scrim, Cell, Tile, Chip }
+public enum GlassTone { Base, Raised, Accent, Pressed, Hover, Danger, Ok, Warn, Dark, Scrim, Cell, Tile, Chip, SignOn, SignDanger, SignWarn }
 
-/// <summary>Look of the menu, the inspect card and the hand camera (<c>Theme.Style</c>).</summary>
+/// <summary>Look of the menu, the inspect card, the hand camera and the nametags (<c>Theme.Style</c>).</summary>
 public enum UiStyle
 {
     /// <summary>Liquid glass in the accent colour.</summary>
@@ -47,9 +48,9 @@ public enum UiStyle
 /// </para>
 /// <para>
 /// <b>Styles.</b> <see cref="ApplyStyle"/> switches live between the glass, the flat Sakuraa look and Wood: the shared
-/// materials of the tablet and overlay bands swap texture and colours in place, and every panel takes its mesh for the
-/// style (<see cref="PanelMesh"/>: a nine-slice, or in Wood a board, a well or a cube from <see cref="WoodArt"/>).
-/// Band 0 (nametags, Jarvis's caption, alerts) stays glass and only takes the accent.
+/// materials of the tablet, overlay and nametag bands swap texture and colours in place, and every panel takes its mesh for
+/// the style (<see cref="PanelMesh"/>: a nine-slice, or in Wood a board, a well or a cube from <see cref="WoodArt"/>).
+/// Band 0 (Jarvis's caption, alerts) stays glass and only takes the accent.
 /// </para>
 /// </summary>
 public static class GlassTheme
@@ -84,16 +85,20 @@ public static class GlassTheme
 
     // ------------------------------------------------------------------ render queues
 
-    // Three bands: band 0 = nametags and the Jarvis caption (3000..3008), band 1 = tablet (3020..3028), band 2 =
-    // overlays on the tablet such as the text peek (3040..3048), so each draws over the one below (draw order is
-    // queue-only; nothing writes depth). The laser draws over all of them.
+    // Bands: band 0 = the Jarvis caption and alerts (3000..3008), band 1 = tablet (3020..3028), band 2 = overlays on the
+    // tablet such as the text peek (3040..3048), so each draws over the one below (draw order is queue-only; nothing
+    // writes depth, but for the opaque nametags). The laser draws over all of them. Nametags are a band of their own,
+    // because they follow the style, in band 0's queues.
     internal const int QueueGlass = 3000;     // + depth (+ band * QueueBandStep)
     internal const int MaxDepth = 4;
     internal const int QueueSolid = 3006;
     internal const int QueueText = 3008;
     internal const int QueueBandStep = 20;
-    internal const int BandCount = 3;
+    internal const int BandCount = 4;
+    internal const int TagBand = 3;
     internal const int QueueLaser = 3060;
+
+    private static int QueueOffset(int band) => band == TagBand ? 0 : Mathf.Clamp(band, 0, BandCount - 1) * QueueBandStep;
 
     // ------------------------------------------------------------------ texture layout (9-slice)
 
@@ -120,13 +125,13 @@ public static class GlassTheme
     private static readonly int IdCull = Shader.PropertyToID("_Cull");
     private static readonly int IdGuiZTest = Shader.PropertyToID("unity_GUIZTestMode");
 
-    private const int ToneCount = 13;
+    private const int ToneCount = 16;
     private static readonly Material?[] s_panels = new Material?[BandCount * ToneCount * (MaxDepth + 1)];
     private static readonly Material?[] s_solidWhite = new Material?[BandCount];
     private static readonly Dictionary<int, Material> s_solids = new();
     private static readonly MaterialPropertyBlock s_tint = new();
     private static readonly Dictionary<(int w, int h, int r), Mesh> s_nineSlices = new();
-    private static readonly Dictionary<(Build kind, int w, int h), Mesh> s_woodMeshes = new();
+    private static readonly Dictionary<(Build kind, bool tag, int w, int h), Mesh> s_woodMeshes = new();
 
     private static Shader? s_shader;
     private static ShaderKind s_shaderKind;
@@ -198,13 +203,13 @@ public static class GlassTheme
     /// it draws over that band's glass and under its text. The caller owns and destroys it.
     /// </summary>
     internal static Material CreateScreenMaterial(Texture texture, int band) =>
-        CreateTransparent("Twisty_Screen", BlendMode.One, BlendMode.Zero, QueueSolid + Mathf.Clamp(band, 0, BandCount - 1) * QueueBandStep,
+        CreateTransparent("Twisty_Screen", BlendMode.One, BlendMode.Zero, QueueSolid + QueueOffset(band),
             Color.white, texture, false);
 
     /// <summary>The text material for a render-queue band (see <see cref="UIKit.ComputeBand"/>).</summary>
     internal static Material? TextMaterialFor(int band) => band switch
     {
-        0 => s_textMaterial,
+        0 or TagBand => s_textMaterial,
         1 => s_tabletTextMaterial,
         _ => s_overlayTextMaterial,
     };
@@ -273,8 +278,8 @@ public static class GlassTheme
         Texture2D tex = PanelTexture((GlassTone)t, b);
         // Premultiplied: the baked texture already holds colour * coverage, plus additive highlights.
         m = CreateTransparent($"Twisty_Glass_{(GlassTone)t}_{d}_b{b}", BlendMode.One, BlendMode.OneMinusSrcAlpha,
-            QueueGlass + d + b * QueueBandStep, ToneTint((GlassTone)t, b), tex, false);
-        SetPanelCull(m, (GlassTone)t, b);
+            QueueGlass + d + QueueOffset(b), ToneTint((GlassTone)t, b), tex, false);
+        SetPanelState(m, (GlassTone)t, b);
         s_panels[index] = m;
         return m;
     }
@@ -290,7 +295,7 @@ public static class GlassTheme
         if (m != null)
             return m;
         m = CreateTransparent($"Twisty_SolidWhite_b{b}", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha,
-            QueueSolid + b * QueueBandStep, Color.white, null, false);
+            QueueSolid + QueueOffset(b), Color.white, null, false);
         s_solidWhite[b] = m;
         return m;
     }
@@ -462,19 +467,22 @@ public static class GlassTheme
         ? new Color(1f, 0.92f, 0.79f, 1f)
         : new Color(Mathf.Lerp(s_accentN.r, 1f, 0.45f), Mathf.Lerp(s_accentN.g, 1f, 0.45f), Mathf.Lerp(s_accentN.b, 1f, 0.45f), 1f);
 
-    /// <summary>Whether panels in a render-queue band take the current style's opaque look (band 0 is always glass).</summary>
+    /// <summary>Whether panels in a band take the current style's opaque look (band 0 is always glass).</summary>
     internal static bool FlatBand(int band) => Flat && band > 0;
 
     private static bool WoodBand(int band) => Wooden && band > 0;
 
     /// <summary>
     /// A panel's corner radius in the current style. Sakuraa squares buttons and small panels off and halves the big
-    /// bodies' corners; panels keep the radius they were made with, so switching back restores it.
+    /// bodies' corners; panels keep the radius they were made with, so switching back restores it. Nametags are pills in
+    /// glass, so theirs goes down to a sliver.
     /// </summary>
     internal static float StyleRadius(float radius, int band)
     {
         if (!FlatBand(band))
             return radius;
+        if (band == TagBand)
+            return radius * 0.16f;
         return radius < 0.013f ? Mathf.Min(radius, 0.0025f) : radius * 0.55f;
     }
 
@@ -543,7 +551,7 @@ public static class GlassTheme
                 m.SetTexture(IdBaseMap, tex);
             else if (!m.HasProperty(IdSrcBlend))
                 m.mainTexture = tex;
-            SetPanelCull(m, ToneOf(i), BandOf(i));
+            SetPanelState(m, ToneOf(i), BandOf(i));
         }
         ApplyAccent(SavedAccent(s_style), save: false);   // re-tints every panel material too
 
@@ -756,7 +764,7 @@ public static class GlassTheme
 
     private static Build KindOf(GlassTone tone) => tone switch
     {
-        GlassTone.Base => Build.Board,
+        GlassTone.Base or GlassTone.SignOn or GlassTone.SignDanger or GlassTone.SignWarn => Build.Board,
         GlassTone.Cell => Build.Cell,
         GlassTone.Dark => Build.Well,
         GlassTone.Scrim => Build.Shadow,
@@ -776,12 +784,15 @@ public static class GlassTheme
 
         float w = Mathf.Max(0.0005f, Mathf.Abs(size.x));
         float h = Mathf.Max(0.0005f, Mathf.Abs(size.y));
-        var key = (kind, Mathf.RoundToInt(w * 10000f), Mathf.RoundToInt(h * 10000f));
+        bool tag = band == TagBand;
+        var key = (kind, tag, Mathf.RoundToInt(w * 10000f), Mathf.RoundToInt(h * 10000f));
         if (s_woodMeshes.TryGetValue(key, out Mesh? cached) && cached != null)
             return cached;
 
         WoodArt.Shape shape = kind switch
         {
+            Build.Board when tag => WoodArt.Sign(w, h),
+            Build.Cube when tag => WoodArt.SignCube(w, h),
             Build.Board => WoodArt.Board(w, h, 0.0016f, 0.007f),
             Build.Cell => WoodArt.Board(w, h, 0.0009f, 0.003f),
             Build.Well => WoodArt.Well(w, h),
@@ -834,7 +845,7 @@ public static class GlassTheme
     internal static Material CreateGlowMaterial(int band)
     {
         Texture2D tex = EnsureGlowTexture();
-        int queue = QueueGlass + Mathf.Clamp(band, 0, BandCount - 1) * QueueBandStep - 1;
+        int queue = QueueGlass + QueueOffset(band) - 1;
         Shader? particles = Shader.Find("Universal Render Pipeline/Particles/Unlit");
         return particles != null
             ? CreateTransparent("Twisty_Glow", BlendMode.SrcAlpha, BlendMode.One, queue, Color.black, tex, true, particles)
@@ -848,7 +859,7 @@ public static class GlassTheme
     /// </summary>
     internal static Material CreateHologramMaterial(int band, bool vertexColors)
     {
-        int queue = QueueText + Mathf.Clamp(band, 0, BandCount - 1) * QueueBandStep + 1;
+        int queue = QueueText + QueueOffset(band) + 1;
         Shader? particles = vertexColors ? Shader.Find("Universal Render Pipeline/Particles/Unlit") : null;
         return particles != null
             ? CreateTransparent("Twisty_Hologram", BlendMode.SrcAlpha, BlendMode.One, queue, Color.white, null, true, particles)
@@ -939,10 +950,10 @@ public static class GlassTheme
         GlassTone.Raised or GlassTone.Cell or GlassTone.Tile => AccentMix(0.25f, 1.20f, 1.00f),
         GlassTone.Hover => AccentMix(0.38f, 1.39f, 1.00f),
         GlassTone.Pressed => AccentMix(0.55f, 1.66f, 1.08f),
-        GlassTone.Accent => AccentMix(0.10f, 1.55f, 1.06f),
-        GlassTone.Danger => new Color(1.30f, 0.10f, 0.14f, 1.08f),
+        GlassTone.Accent or GlassTone.SignOn => AccentMix(0.10f, 1.55f, 1.06f),
+        GlassTone.Danger or GlassTone.SignDanger => new Color(1.30f, 0.10f, 0.14f, 1.08f),
         GlassTone.Ok => new Color(0.40f, 1.15f, 0.62f, 1.00f),
-        GlassTone.Warn => new Color(1.25f, 0.80f, 0.25f, 1.00f),
+        GlassTone.Warn or GlassTone.SignWarn => new Color(1.25f, 0.80f, 0.25f, 1.00f),
         GlassTone.Dark => AccentMix(0.05f, 0.60f, 1.10f),
         GlassTone.Scrim => new Color(0f, 0f, 0f, 0.78f),
         GlassTone.Chip => default,   // not drawn under Twisty (GlassPanel.Restyle)
@@ -955,11 +966,11 @@ public static class GlassTheme
     {
         GlassTone.Raised => new Color(0.373f, 0.435f, 0.839f, 1f),    // #5F6FD6
         GlassTone.Hover => new Color(0.518f, 0.573f, 0.918f, 1f),     // #8492EA
-        GlassTone.Accent => FlatAccent(0f),
+        GlassTone.Accent or GlassTone.SignOn => FlatAccent(0f),
         GlassTone.Pressed => FlatAccent(0.35f),
-        GlassTone.Danger => new Color(0.816f, 0.216f, 0.290f, 1f),    // #D0374A
+        GlassTone.Danger or GlassTone.SignDanger => new Color(0.816f, 0.216f, 0.290f, 1f),    // #D0374A
         GlassTone.Ok => new Color(0.165f, 0.557f, 0.353f, 1f),        // #2A8E5A
-        GlassTone.Warn => new Color(0.722f, 0.451f, 0.118f, 1f),      // #B8731E
+        GlassTone.Warn or GlassTone.SignWarn => new Color(0.722f, 0.451f, 0.118f, 1f),      // #B8731E
         GlassTone.Dark => new Color(0.071f, 0.039f, 0.055f, 1f),      // #120A0E
         GlassTone.Cell => new Color(0.216f, 0.137f, 0.180f, 1f),      // #37232E
         GlassTone.Tile => new Color(0.878f, 0.412f, 0.518f, 1f),      // #E06984
@@ -970,7 +981,7 @@ public static class GlassTheme
 
     // Wood: the planks and the cube's light are in the textures, whose faces are about two thirds and three quarters bright,
     // so these run above 1. A cube is white until it is on, then the accent (full red by default). Danger and Warn buttons
-    // rest on a pale tint, so only a button that is on is ever solid red.
+    // rest on a pale tint, so only a button that is on is ever solid red. The Sign tones are paint on the planks.
     private static Color WoodTint(GlassTone tone) => tone switch
     {
         GlassTone.Raised or GlassTone.Tile => new Color(1.02f, 1.00f, 0.96f, 1f),
@@ -980,6 +991,9 @@ public static class GlassTheme
         GlassTone.Danger => new Color(1.08f, 0.76f, 0.72f, 1f),
         GlassTone.Ok => new Color(0.74f, 1.02f, 0.78f, 1f),
         GlassTone.Warn => new Color(1.09f, 0.92f, 0.58f, 1f),
+        GlassTone.SignOn => WoodAccent(0.03f),
+        GlassTone.SignDanger => new Color(0.86f, 0.17f, 0.14f, 1f),
+        GlassTone.SignWarn => new Color(0.98f, 0.60f, 0.14f, 1f),
         GlassTone.Cell => new Color(0.66f, 0.44f, 0.27f, 1f),
         GlassTone.Dark => new Color(0.36f, 0.225f, 0.135f, 1f),
         GlassTone.Chip => new Color(0.11f, 0.075f, 0.05f, 1f),
@@ -1128,11 +1142,16 @@ public static class GlassTheme
         };
     }
 
-    /// <summary>Wood's boxes hide their far sides (nothing writes depth); flat panels show from both sides.</summary>
-    private static void SetPanelCull(Material m, GlassTone tone, int band)
+    /// <summary>
+    /// Wood's boxes hide their far sides; flat panels show from both sides. An opaque nametag's body is the one panel that
+    /// writes depth: tags overlap, and the text and dot of a far one would otherwise show on the near one.
+    /// </summary>
+    private static void SetPanelState(Material m, GlassTone tone, int band)
     {
         if (m.HasProperty(IdCull))
             m.SetFloat(IdCull, (float)(WoodBand(band) && KindOf(tone) != Build.Plain ? CullMode.Back : CullMode.Off));
+        if (band == TagBand && m.HasProperty(IdZWrite))
+            m.SetFloat(IdZWrite, Flat && KindOf(tone) == Build.Board ? 1f : 0f);
     }
 
     /// <summary>The planks every board and well is cut from (<see cref="WoodArt.BakePlanks"/>); baked when Wood is first used.</summary>

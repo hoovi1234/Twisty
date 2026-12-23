@@ -10,7 +10,7 @@ namespace Twisty.UI;
 /// the game's cosmetics shop. Pure maths, no engine calls, so it can be drawn and checked outside the game (do that when
 /// changing it); <see cref="GlassTheme"/> turns the results into meshes and textures.
 /// <para>
-/// Nothing in the UI writes depth, so a box draws its own faces in order: back, sides, bevels, front. With back faces
+/// Nothing in the menu writes depth, so a box draws its own faces in order: back, sides, bevels, front. With back faces
 /// culled that is right from every side.
 /// </para>
 /// </summary>
@@ -244,6 +244,28 @@ internal static class WoodArt
             }
         }
         Faces(s, face, plankOf, h, p => Plank(p, w, h, cut));
+        return s;
+    }
+
+    /// <summary>A nametag's board: one plank for a line of text, two for two, cut from larger wood, as it is seen from further away.</summary>
+    public static Shape Sign(float w, float h)
+    {
+        float k = h / (PlankH * (h > 0.06f ? 2 : 1));
+        return Scaled(Board(w / k, h / k, 0.0030f / k, 0.013f / k), k);
+    }
+
+    /// <summary>The count on a nametag: a shop button to the <see cref="Sign"/>'s scale.</summary>
+    public static Shape SignCube(float w, float h) => Scaled(Cube(w / SignCubeScale, h / SignCubeScale), SignCubeScale);
+
+    private const float SignCubeScale = 2f;
+
+    /// <summary>How far a <see cref="SignCube"/> stands out of its board.</summary>
+    public const float SignCubeLift = CubeLift * SignCubeScale;
+
+    private static Shape Scaled(Shape s, float k)
+    {
+        for (int i = 0; i < s.Verts.Count; i++)
+            s.Verts[i] *= k;
         return s;
     }
 

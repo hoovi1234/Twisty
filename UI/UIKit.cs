@@ -170,7 +170,8 @@ public static class UIKit
 
     /// <summary>
     /// Render-queue band of everything under <paramref name="parent"/>: 2 under an <see cref="OverlayBand"/> marker,
-    /// 1 under a <see cref="TabletBand"/> marker, else 0. The nearest marker wins.
+    /// 1 under a <see cref="TabletBand"/> marker, <see cref="GlassTheme.TagBand"/> under a <see cref="NametagBand"/>, else 0.
+    /// The nearest marker wins.
     /// </summary>
     internal static int ComputeBand(Transform? parent)
     {
@@ -180,6 +181,8 @@ public static class UIKit
                 return 2;
             if (t.TryGetComponent(out TabletBand _))
                 return 1;
+            if (t.TryGetComponent(out NametagBand _))
+                return GlassTheme.TagBand;
         }
         return 0;
     }
@@ -199,6 +202,11 @@ public static class UIKit
 
 /// <summary>Marker on the tablet root: everything under it renders in the higher render-queue band.</summary>
 internal sealed class TabletBand : MonoBehaviour
+{
+}
+
+/// <summary>Marker on the nametags' container: they draw under the tablet, but follow the style as it does.</summary>
+internal sealed class NametagBand : MonoBehaviour
 {
 }
 

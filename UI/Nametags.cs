@@ -10,7 +10,8 @@ using UnityEngine;
 namespace Twisty.UI;
 
 /// <summary>
-/// Glass nametags above every remote player: colour swatch, NAME, "PLATFORM · 72 FPS" and a suspicion badge.
+/// Nametags above every remote player: colour swatch, NAME, "PLATFORM · 72 FPS" and a suspicion badge. They take the menu's
+/// style (<see cref="UiStyle"/>): glass pills, Sakuraa's flat dark cards, or wooden signs with the badge as a shop button.
 /// Tags are pooled, billboarded to the main camera every LateUpdate and rebuilt (text + layout) only when the
 /// player's <see cref="PlayerInfo.Version"/> or the nametag settings change, at most 5 times per second per tag.
 /// </summary>
@@ -18,7 +19,7 @@ public sealed class NametagManager : MonoBehaviour
 {
     public static NametagManager? Instance { get; private set; }
 
-    private const int MaskPlatform = 1, MaskFps = 2, MaskFlags = 4;
+    private const int MaskPlatform = 1, MaskFps = 2, MaskFlags = 4, MaskStyleShift = 4;
 
     private readonly Dictionary<PlayerInfo, Nametag> _tags = new(16);
     private readonly List<Nametag> _active = new(16);
@@ -103,6 +104,7 @@ public sealed class NametagManager : MonoBehaviour
         int mask = (Get(Settings.NametagShowPlatform, true) ? MaskPlatform : 0)
                  | (Get(Settings.NametagShowFps, true) ? MaskFps : 0)
                  | (Get(Settings.NametagShowFlags, true) ? MaskFlags : 0)
+                 | ((int)GlassTheme.Style << MaskStyleShift)
                  | (GlassTheme.FpsRedBelow << 8)     // threshold changes recolour the FPS text
                  | (GlassTheme.FpsAmberBelow << 18);
         float maxDist = Mathf.Max(1f, Get(Settings.NametagMaxDistance, 40f));
@@ -164,6 +166,7 @@ public sealed class NametagManager : MonoBehaviour
         if (_container == null)
         {
             var go = new GameObject("Twisty Nametags");
+            go.AddComponent<NametagBand>();
             _container = go.transform;
             _container.SetParent(transform, false);
             _container.localPosition = Vector3.zero;
@@ -223,6 +226,14 @@ public sealed class NametagManager : MonoBehaviour
         private const float MinTextWidth = 0.04f;
         private const float MaxTextWidth = 0.42f;
 
+        // The opaque styles: a dark patch behind the detail line, so its FPS colours read on any body, and what sits on the
+        // body stands further out, as the body writes depth.
+        private const float PatchHeight = 0.025f;
+        private const float PatchPad = 0.005f;
+        private const float PatchLift = 0.002f;
+        private const float FlatLift = 0.004f;
+        private const float RimWidth = 0.002f;
+
         // Placement.
         private const float HeadOffset = 0.42f;      // above rig.head.rigTarget, × rig.scaleFactor
         private const float NearDistance = 3f;       // natural size up to here
@@ -244,6 +255,8 @@ public sealed class NametagManager : MonoBehaviour
         private readonly Transform _rootT;
         private readonly GlassPanel _pill;
         private readonly GameObject _dot;
+        private readonly GameObject _dotRim;
+        private readonly GlassPanel _patch;
         private readonly TextMeshPro _name;
         private readonly TextMeshPro _detail;
         private readonly GameObject _badge;
@@ -257,7 +270,6 @@ public sealed class NametagManager : MonoBehaviour
         private int _mask = -1;
         private float _nextRefresh;
         private bool _highlighted;
-        private GlassTone _severityTone = GlassTone.Base;
         private Color _color = new(-1f, -1f, -1f, -1f);
         private string? _lastName;
         private int _badgeCount = -1;
@@ -265,10 +277,11 @@ public sealed class NametagManager : MonoBehaviour
         private string? _lastPlatform;
         private int _lastFps = int.MinValue;
         private int _lastFpsClass = -1;
-        private Severity _lastLevel = (Severity)(-1);
+        private Severity _level;
         private float _nameW = -1f;
         private float _detailW = -1f;
         private float _boxW = -1f;
+        private float _woodW;   // Wood: the sign's width, which only grows until something other than the FPS changes
 
         internal Nametag(Transform container)
         {
@@ -282,6 +295,9 @@ public sealed class NametagManager : MonoBehaviour
             Transform pillT = pillGo.transform;
 
             _dot = UIKit.Dot(pillT, "Swatch", Vector3.zero, DotSize, Color.white);
+            // A brown gorilla's dot would vanish on Wood.
+            _dotRim = UIKit.Dot(pillT, "SwatchRim", Vector3.zero, DotSize + 2f * RimWidth, new Color(0.13f, 0.10f, 0.08f, 1f));
+            _patch = UIKit.Panel(pillT, "Patch", Vector3.zero, new Vector2(0.1f, PatchHeight), GlassTone.Chip, PatchHeight * 0.5f).GetComponent<GlassPanel>();
 
             // Boxes are at least 0.024 m per unit of font size tall: Ellipsis/Truncate also clip vertically.
             Vector2 nameBox = new(TextBoxWidth, 0.05f);
@@ -320,7 +336,7 @@ public sealed class NametagManager : MonoBehaviour
             _lastPlatform = null;
             _lastFps = int.MinValue;
             _lastFpsClass = -1;
-            _lastLevel = (Severity)(-1);
+            _level = default;
             _nameW = -1f;
             _detailW = -1f;
             _color = new Color(-1f, -1f, -1f, -1f);
@@ -392,7 +408,7 @@ public sealed class NametagManager : MonoBehaviour
             if (highlighted != _highlighted)
             {
                 _highlighted = highlighted;
-                ApplyPillTone();
+                ApplyTones();
             }
 
             // Placement: billboard, grow with distance so far tags stay legible, keep the bottom above the head.
@@ -412,6 +428,8 @@ public sealed class NametagManager : MonoBehaviour
             // so every step below compares what is actually displayed and only touches TMP / layout on a real change.
             _version = info.Version;
             bool layoutDirty = mask != _mask;
+            if (layoutDirty)
+                _woodW = 0f;
             _mask = mask;
 
             bool showPlatform = (mask & MaskPlatform) != 0;
@@ -425,6 +443,7 @@ public sealed class NametagManager : MonoBehaviour
                 _lastName = displayName;
                 _name.text = displayName;
                 _nameW = -1f;
+                _woodW = 0f;
                 layoutDirty = true;
             }
 
@@ -477,6 +496,7 @@ public sealed class NametagManager : MonoBehaviour
             {
                 _badgeShown = badge;
                 _badge.SetActive(badge);
+                _woodW = 0f;
                 layoutDirty = true;
             }
             if (badge)
@@ -489,43 +509,29 @@ public sealed class NametagManager : MonoBehaviour
                 }
             }
 
-            if (info.Level != _lastLevel)
-            {
-                _lastLevel = info.Level;
-                _severityTone = info.Level switch
-                {
-                    Severity.Likely => GlassTone.Danger,
-                    Severity.Suspicious => GlassTone.Warn,
-                    _ => GlassTone.Base,
-                };
-                ApplyPillTone();
-                if (badge)
-                {
-                    _badgePanel.SetTone(info.Level switch
-                    {
-                        Severity.Likely => GlassTone.Danger,
-                        Severity.Suspicious => GlassTone.Warn,
-                        _ => GlassTone.Dark,
-                    });
-                }
-            }
-            else if (badge)
-            {
-                // Badge may have just been (re)shown with an unchanged level.
-                GlassTone want = info.Level switch
-                {
-                    Severity.Likely => GlassTone.Danger,
-                    Severity.Suspicious => GlassTone.Warn,
-                    _ => GlassTone.Dark,
-                };
-                _badgePanel.SetTone(want);   // no-op when unchanged
-            }
+            _level = info.Level;
+            ApplyTones();
 
             if (layoutDirty)
                 Layout(detail, badge, count);
         }
 
-        private void ApplyPillTone() => _pill.SetTone(_highlighted ? GlassTone.Accent : _severityTone);
+        /// <summary>Body and badge colours for the severity, the highlight and the style. Does nothing when they are already right.</summary>
+        private void ApplyTones()
+        {
+            (GlassTone body, GlassTone badge) = _level switch
+            {
+                Severity.Likely => (GlassTone.SignDanger, GlassTone.Danger),
+                Severity.Suspicious => (GlassTone.SignWarn, GlassTone.Warn),
+                _ => (GlassTone.Base, GlassTone.Dark),
+            };
+            // Sakuraa's flat colours: a badge in the body's own colour wouldn't show.
+            if (GlassTheme.Style == UiStyle.Sakuraa && !_highlighted)
+                badge = GlassTone.Dark;
+            _pill.SetTone(_highlighted ? GlassTone.SignOn : body);
+            _badgePanel.SetTone(badge);
+            _badgeText.color = GlassTheme.ButtonInk(badge, GlassTheme.TagBand, dim: false);
+        }
 
         private void Layout(bool detail, bool badge, int count)
         {
@@ -550,25 +556,47 @@ public sealed class NametagManager : MonoBehaviour
             float height = detail ? HeightTwoLines : HeightOneLine;
             float badgeW = count >= 10 ? 0.058f : 0.046f;
             float width = Pad + DotSize + Gap + textW + (badge ? Gap + badgeW : 0f) + Pad;
-            width = Mathf.Ceil(width / 0.005f) * 0.005f;   // quantize so 9-slice meshes are shared
+            width = Quantize(width, 0.005f);
+            bool flat = GlassTheme.Flat, wooden = GlassTheme.Wooden;
+            if (wooden)
+                width = _woodW = Mathf.Max(width, _woodW);   // a new width is a new board: don't recut it for every FPS digit
             _height = height;
 
             _pill.SetSize(new Vector2(width, height), height * 0.5f);
 
             float left = -width * 0.5f;
-            _dot.transform.localPosition = new Vector3(left + Pad + DotSize * 0.5f, 0f, -UIKit.DotLift);
+            float dotX = left + Pad + DotSize * 0.5f;
+            _dot.transform.localPosition = new Vector3(dotX, 0f, flat ? -FlatLift : -UIKit.DotLift);
+            _dotRim.transform.localPosition = new Vector3(dotX, 0f, -FlatLift + 0.0015f);
+            if (_dotRim.activeSelf != wooden)
+                _dotRim.SetActive(wooden);
 
             float textX = left + Pad + DotSize + Gap;
-            _name.rectTransform.localPosition = new Vector3(textX, detail ? NameY : 0f, -UIKit.LabelLift);
+            float textZ = flat ? -FlatLift : -UIKit.LabelLift;
+            _name.rectTransform.localPosition = new Vector3(textX, detail ? NameY : 0f, textZ);
             if (detail)
-                _detail.rectTransform.localPosition = new Vector3(textX, DetailY, -UIKit.LabelLift);
+                _detail.rectTransform.localPosition = new Vector3(textX, DetailY, textZ);
+
+            bool patch = detail && flat;
+            if (_patch.gameObject.activeSelf != patch)
+                _patch.gameObject.SetActive(patch);
+            if (patch)
+            {
+                float patchW = Quantize(Mathf.Min(detailW, textW) + 2f * PatchPad, 0.002f);
+                _patch.SetSize(new Vector2(patchW, PatchHeight), PatchHeight * 0.5f);
+                _patch.transform.localPosition = new Vector3(textX - PatchPad + patchW * 0.5f, DetailY, -PatchLift);
+            }
 
             if (badge)
             {
                 _badgePanel.SetSize(new Vector2(badgeW, BadgeHeight), BadgeHeight * 0.5f);
-                _badge.transform.localPosition = new Vector3(width * 0.5f - Pad * 0.6f - badgeW * 0.5f, 0f, -0.001f);
+                float badgeZ = wooden ? -WoodArt.SignCubeLift : flat ? -PatchLift : -0.001f;
+                _badge.transform.localPosition = new Vector3(width * 0.5f - Pad * (wooden ? 1f : 0.6f) - badgeW * 0.5f, 0f, badgeZ);
             }
         }
+
+        /// <summary>Up to a whole number of steps, so tags share meshes.</summary>
+        private static float Quantize(float width, float step) => Mathf.Ceil(width / step) * step;
 
         private static void SetBoxWidth(TextMeshPro t, float meters)
         {

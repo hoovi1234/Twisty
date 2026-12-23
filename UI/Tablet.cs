@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using GorillaLocomotion;
 using Twisty.Config;
 using Twisty.Environment;
@@ -65,7 +66,7 @@ public sealed class TabletController : MonoBehaviour
     private const float HoldPosRate = 25f;
     private const float HoldRotRate = 18f;
     private const float LockRotRate = 30f;           // hand lock: only enough smoothing to take the jitter out
-    private const float LockDelay = 0.4f;            // it goes on facing you this long after opening, while the hand comes up
+    private const float LockDelay = 0.4f;            // locked with no place saved yet: it faces you this long before taking one
     private const float FingerPeekDepth = 0.025f;
 
     // ---- state --------------------------------------------------------------------------------------------
@@ -100,7 +101,10 @@ public sealed class TabletController : MonoBehaviour
     private bool _handheld;
     private Vector3 _holdPosL;
     private Quaternion _holdRotL = Quaternion.identity;
-    // hand lock: the smoothed hand (same frame), and where the menu sits in it (position per unit of menu scale)
+    // hand lock: the smoothed hand (same frame), and where the menu sits in it (position per unit of menu scale). The place
+    // is taken once, when the lock is switched on, and saved; it is kept as in the left hand, and the right hand mirrors it.
+    private bool? _lockOn;   // the setting as last seen; null before the first look
+    private bool _lockKnown;
     private bool _handLocked;
     private float _lockAt;
     private Vector3 _handPosL, _lockPos;
@@ -535,6 +539,16 @@ public sealed class TabletController : MonoBehaviour
     /// <summary>Follows <c>Tablet.Handheld</c>. Switched while the menu is out, it goes to the hand that isn't pointing.</summary>
     private void SyncHold()
     {
+        bool locked = Settings.MenuHandLock != null && Settings.MenuHandLock.Value;
+        if (locked != _lockOn)
+        {
+            if (_lockOn == null)
+                _lockKnown = LoadLockPlace();
+            else if (locked)
+                _lockKnown = false;   // just switched on: take the menu's place in the hand as it is now
+            _lockOn = locked;
+        }
+
         bool held = Settings.MenuHandheld != null && Settings.MenuHandheld.Value;
         if (held == _handheld)
             return;
@@ -891,8 +905,8 @@ public sealed class TabletController : MonoBehaviour
     /// <summary>
     /// Holds the menu at the hand, facing your head whatever the wrist does, so it stays readable. Smoothed in the
     /// player's turn frame, like the floating placement, so moving fast doesn't leave it behind. With
-    /// <c>Tablet.HandLock</c> it only faces you at first (<see cref="LockDelay"/> after opening or changing hands), then
-    /// keeps its place in the hand, turning and swinging with it; switched on while the menu is out, it locks as it is.
+    /// <c>Tablet.HandLock</c> it keeps the place in the hand it had when that was switched on instead, turning and swinging
+    /// with it, however the hand is held when it opens.
     /// </summary>
     private bool PlaceInHand(float dt, Transform head, Vector3 fpos, Quaternion frot, Quaternion inv)
     {
@@ -919,40 +933,88 @@ public sealed class TabletController : MonoBehaviour
         Transform? turn = HandInput.Controller(InLeftHand);
         Vector3 handPosL = inv * (hand.position - fpos);
         Quaternion handRotL = inv * (turn != null ? turn : hand).rotation;
-        bool wantLock = Settings.MenuHandLock != null && Settings.MenuHandLock.Value;
-        if (_snapPlacement)
+        if (_lockOn == true && _lockKnown)
         {
-            _holdPosL = posL;
-            _holdRotL = rotL;
+            bool jump = _snapPlacement || !_handLocked;
+            _handPosL = jump ? handPosL : Vector3.Lerp(_handPosL, handPosL, 1f - Mathf.Exp(-HoldPosRate * dt));
+            _handRotL = jump ? handRotL : Quaternion.Slerp(_handRotL, handRotL, 1f - Mathf.Exp(-LockRotRate * dt));
             _snapPlacement = false;
-            _handLocked = false;
-            _lockAt = Time.unscaledTime + LockDelay;
-        }
-        else if (wantLock && _handLocked)
-        {
-            _handPosL = Vector3.Lerp(_handPosL, handPosL, 1f - Mathf.Exp(-HoldPosRate * dt));
-            _handRotL = Quaternion.Slerp(_handRotL, handRotL, 1f - Mathf.Exp(-LockRotRate * dt));
-            _holdPosL = _handPosL + _handRotL * (_lockPos * total);
-            _holdRotL = _handRotL * _lockRot;
+            _handLocked = true;
+            _holdPosL = _handPosL + _handRotL * ((InLeftHand ? _lockPos : Mirrored(_lockPos)) * total);
+            _holdRotL = _handRotL * (InLeftHand ? _lockRot : Mirrored(_lockRot));
         }
         else
         {
             _handLocked = false;
-            _holdPosL = Vector3.Lerp(_holdPosL, posL, 1f - Mathf.Exp(-HoldPosRate * dt));
-            _holdRotL = Quaternion.Slerp(_holdRotL, rotL, 1f - Mathf.Exp(-HoldRotRate * dt));
-            if (wantLock && Time.unscaledTime >= _lockAt)
+            if (_snapPlacement)
+            {
+                _holdPosL = posL;
+                _holdRotL = rotL;
+                _snapPlacement = false;
+                _lockAt = Time.unscaledTime + LockDelay;
+            }
+            else
+            {
+                _holdPosL = Vector3.Lerp(_holdPosL, posL, 1f - Mathf.Exp(-HoldPosRate * dt));
+                _holdRotL = Quaternion.Slerp(_holdRotL, rotL, 1f - Mathf.Exp(-HoldRotRate * dt));
+            }
+            if (_lockOn == true && Time.unscaledTime >= _lockAt)
             {
                 // From where it shows right now, so it doesn't jump.
                 _handLocked = true;
                 _handPosL = handPosL;
                 _handRotL = handRotL;
                 Quaternion toHand = Quaternion.Inverse(handRotL);
-                _lockPos = toHand * (_holdPosL - handPosL) / total;
-                _lockRot = toHand * _holdRotL;
+                Vector3 place = toHand * (_holdPosL - handPosL) / total;
+                Quaternion turned = toHand * _holdRotL;
+                _lockPos = InLeftHand ? place : Mirrored(place);
+                _lockRot = InLeftHand ? turned : Mirrored(turned);
+                _lockKnown = true;
+                SaveLockPlace();
             }
         }
         _rootT!.SetPositionAndRotation(fpos + frot * _holdPosL, frot * _holdRotL);
         _rootT.localScale = new Vector3(total, total, total);
+        return true;
+    }
+
+    /// <summary>The same place in the other hand: left and right swapped.</summary>
+    private static Vector3 Mirrored(Vector3 p) => new(-p.x, p.y, p.z);
+
+    private static Quaternion Mirrored(Quaternion q) => new(q.x, -q.y, -q.z, q.w);
+
+    private void SaveLockPlace()
+    {
+        if (Settings.MenuHandLockPlace == null)
+            return;
+        var parts = new string[7];
+        for (int i = 0; i < parts.Length; i++)
+            parts[i] = (i < 3 ? _lockPos[i] : _lockRot[i - 3]).ToString("0.#####", CultureInfo.InvariantCulture);
+        Settings.MenuHandLockPlace.Value = string.Join(" ", parts);
+    }
+
+    /// <summary>Reads the saved place in the hand; false when there is none, or it makes no sense.</summary>
+    private bool LoadLockPlace()
+    {
+        string[] parts = (Settings.MenuHandLockPlace?.Value ?? "").Trim().Split(' ');
+        if (parts.Length != 7)
+            return false;
+        Vector3 place = default;
+        Quaternion turned = default;
+        for (int i = 0; i < parts.Length; i++)
+        {
+            // Never more than a metre from the hand, and no NaN.
+            if (!float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out float v) || !(Mathf.Abs(v) <= 1.001f))
+                return false;
+            if (i < 3)
+                place[i] = v;
+            else
+                turned[i - 3] = v;
+        }
+        if (Quaternion.Dot(turned, turned) < 0.5f)
+            return false;
+        _lockPos = place;
+        _lockRot = Quaternion.Normalize(turned);
         return true;
     }
 

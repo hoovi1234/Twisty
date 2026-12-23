@@ -50,6 +50,7 @@ public static class Settings
     public static ConfigEntry<bool> MenuFollow = null!;
     public static ConfigEntry<bool> MenuHandheld = null!;
     public static ConfigEntry<bool> MenuHandLock = null!;
+    public static ConfigEntry<string> MenuHandLockPlace = null!;
     public static ConfigEntry<bool> InspectHologram = null!;
     public static ConfigEntry<int> InspectRange = null!;
 
@@ -200,8 +201,11 @@ public static class Settings
             "Hold the menu in your hand instead of having it float in front of you: Y holds it in the left hand, B in the right. "
             + "Point at it with the other hand's laser, or press its buttons with that hand's fingertip. The menu's THEME page switches it.");
         MenuHandLock = cfg.Bind(TabletSection, "HandLock", false,
-            "With Handheld: the menu is fixed to the hand holding it, so it turns when you turn that hand. It faces you when you open it. "
-            + "Off: it always turns to face you. The menu's THEME page switches it.");
+            "With Handheld: the menu is fixed to the hand holding it, so it turns when you turn that hand. It keeps the angle it had when you "
+            + "switched this on. Off: it always turns to face you. The menu's THEME page switches it.");
+        MenuHandLockPlace = cfg.Bind(TabletSection, "HandLockPlace", "",
+            "Where HandLock holds the menu in your hand: position and rotation, as held in the left hand (the right hand mirrors it). "
+            + "Written when you switch HAND LOCK on. Empty: taken once, the next time the menu opens.");
         InspectHologram = cfg.Bind(TabletSection, "InspectHologram", true,
             "The card beside the Inspect page shows the player as a 3D hologram in the terrain around them. Off: a 2D live camera view. The card's VIEW button switches it.");
         InspectRange = cfg.Bind(TabletSection, "InspectRange", 1,
@@ -209,7 +213,7 @@ public static class Settings
                 new AcceptableValueRange<int>(0, 3)));
 
         ThemeStyle = cfg.Bind(ThemeSection, "Style", 0,
-            new ConfigDescription("Look of the menu, the inspect card and the hand camera: 0 Twisty, 1 Sakuraa, 2 Wood. The menu's THEME page switches it.",
+            new ConfigDescription("Look of the menu, the inspect card, the hand camera and the nametags: 0 Twisty, 1 Sakuraa, 2 Wood. The menu's THEME page switches it.",
                 new AcceptableValueRange<int>(0, 2)));
         AccentColor = cfg.Bind(ThemeSection, "AccentColor", "#EB2B36",
             "Accent colour of the Twisty theme (glass UI and laser), as #RRGGBB. The menu's THEME page changes it.");
