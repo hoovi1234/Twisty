@@ -30,7 +30,7 @@ Name, platform and FPS over every player. The number counts their flags. A flag 
   </tr>
 </table>
 
-<sub>Pictures are drawn from the mod's own shapes and colours, not in-game screenshots.</sub>
+<sub>Pictures are drawn from the mod's own shapes and colours, not in-game screenshots. The stick cursor, each theme's own sounds and the menu's solid back are in the <a href="https://github.com/hoovi1234/Twisty/releases">pre-releases</a> for now.</sub>
 
 ## What's inside
 
@@ -58,6 +58,7 @@ Name, platform and FPS over every player. The number counts their flags. A flag 
 |---|---|
 | **Y** or **B** | Open the menu |
 | **Trigger** at the menu | Click |
+| **Stick** of the hand that opened it | Move a cursor on the menu; that hand's trigger clicks |
 | **Trigger** at a player | Inspect them |
 | **Left stick** click | Talk to Jarvis |
 | Hold **X** or **A** | Take out the camera |

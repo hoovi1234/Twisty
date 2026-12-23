@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Twisty.Input;
 using UnityEngine;
 
 namespace Twisty.UI;
@@ -39,6 +40,35 @@ internal sealed class LaserSurface : MonoBehaviour
     public Action? Released;
 
     public bool Ready => Time.unscaledTime >= ReadyAt;
+
+    /// <summary>Tells the owner where on the face a drag starts, is, and that it ended.</summary>
+    internal void Press(Vector2 local) => Tell(Pressed, local, "LaserSurface.Pressed");
+
+    internal void Drag(Vector2 local) => Tell(Dragged, local, "LaserSurface.Dragged");
+
+    internal void Release()
+    {
+        try
+        {
+            Released?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            Log.Once("LaserSurface.Released", ex);
+        }
+    }
+
+    private static void Tell(Action<Vector2>? handler, Vector2 local, string key)
+    {
+        try
+        {
+            handler?.Invoke(local);
+        }
+        catch (Exception ex)
+        {
+            Log.Once(key, ex);
+        }
+    }
 
     private void OnEnable()
     {
@@ -85,7 +115,7 @@ internal struct UiHit
     public float Distance;
 }
 
-/// <summary>Ray tests against every laser surface and the glass buttons on them.</summary>
+/// <summary>Ray tests against every laser surface and the glass buttons on them, and what a click does there.</summary>
 internal static class LaserUi
 {
     /// <summary>Max reach of the UI ray (world metres).</summary>
@@ -97,7 +127,8 @@ internal static class LaserUi
     /// <summary>A button this far behind the nearest face (world metres) is hidden by it.</summary>
     private const float Occlusion = 0.03f;
 
-    public static bool Raycast(Vector3 origin, Vector3 dir, out UiHit hit)
+    /// <summary>What a ray meets first; only on the surfaces under <paramref name="root"/>, when given.</summary>
+    public static bool Raycast(Vector3 origin, Vector3 dir, out UiHit hit, Transform? root = null)
     {
         hit = default;
         IReadOnlyList<LaserSurface> surfaces = LaserSurface.All;
@@ -110,7 +141,7 @@ internal static class LaserUi
             LaserSurface s = surfaces[i];
             if (s == null || !s.isActiveAndEnabled)
                 continue;
-            if (s.Raycast(origin, dir, MaxDistance, out float d, out _) && d < surfaceDist)
+            if (s.Raycast(origin, dir, MaxDistance, out float d, out _) && d < surfaceDist && (root == null || s.transform.IsChildOf(root)))
             {
                 surfaceDist = d;
                 surface = s;
@@ -131,7 +162,7 @@ internal static class LaserUi
             Vector2 half = b.Size * 0.5f;
             if (Mathf.Abs(local.x) > half.x + ButtonMargin || Mathf.Abs(local.y) > half.y + ButtonMargin)
                 continue;
-            if (d > surfaceDist + Occlusion)
+            if (d > surfaceDist + Occlusion || (root != null && !b.transform.IsChildOf(root)))
                 continue;
             float area = b.Size.x * b.Size.y;
             // Nearest wins; buttons nested at (almost) the same depth go to the smallest, the innermost.
@@ -162,5 +193,29 @@ internal static class LaserUi
             return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// The trigger went down on <paramref name="hit"/> (the caller checks that its surface is <see cref="LaserSurface.Ready"/>):
+    /// presses the button there. Away from any button, returns the surface if it takes a drag, which has then started.
+    /// </summary>
+    public static LaserSurface? Click(in UiHit hit, bool left)
+    {
+        LaserSurface? surface = hit.Surface;
+        if (hit.Button != null)
+        {
+            HandInput.Haptic(left, 0.25f, 0.04f);
+            UiSound.Click();
+            if (surface != null && surface.Halo != null)
+                surface.Halo.Kick(0.3f);
+            hit.Button.Press();
+            return null;
+        }
+        if (surface == null || surface.Pressed == null)
+            return null;
+        HandInput.Haptic(left, 0.12f, 0.02f);
+        Vector3 local = surface.transform.InverseTransformPoint(hit.Point);
+        surface.Press(new Vector2(local.x, local.y));
+        return surface;
     }
 }

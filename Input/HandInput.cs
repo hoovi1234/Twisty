@@ -97,6 +97,34 @@ public static class HandInput
         _ => "NONE",
     };
 
+    private const float StickRest = 0.2f;
+    private static bool s_leftStickTaken, s_rightStickTaken;
+    private static Vector2 s_leftStick, s_rightStick;
+
+    /// <summary>The thumbstick of a controller while the menu's cursor has it (see <see cref="TakeSticks"/>); zero otherwise.</summary>
+    internal static Vector2 Stick(bool left) => InSteamOverlay() ? Vector2.zero : left ? s_leftStick : s_rightStick;
+
+    /// <summary>
+    /// Runs right after the game has read the thumbsticks: keeps the one the menu's cursor wants, and leaves the game a
+    /// centred one. A stick only changes hands while it is centred, so opening or closing the menu while you turn neither
+    /// moves the cursor nor turns you.
+    /// </summary>
+    internal static void TakeSticks(ControllerInputPoller poller)
+    {
+        UI.TabletController? menu = UI.TabletController.Instance;
+        Take(ref poller.leftControllerPrimary2DAxis, ref s_leftStickTaken, ref s_leftStick, menu != null && menu.WantsStick(left: true));
+        Take(ref poller.rightControllerPrimary2DAxis, ref s_rightStickTaken, ref s_rightStick, menu != null && menu.WantsStick(left: false));
+    }
+
+    private static void Take(ref Vector2 axis, ref bool taken, ref Vector2 kept, bool want)
+    {
+        if (axis.sqrMagnitude < StickRest * StickRest)
+            taken = want;
+        kept = taken && want ? axis : Vector2.zero;
+        if (taken)
+            axis = Vector2.zero;
+    }
+
     private static bool s_steamVrInputFailed;
 
     /// <summary>

@@ -2071,8 +2071,9 @@ internal sealed class SettingsPage : TabletPage
     {
         const float L = TabletLayout.Left;
         const float G = TabletLayout.Gap;
-        const int cols = 5;
+        const int cols = 4;
         const float btnH = 0.022f;
+        const float toggleH = 0.0165f, toggleGap = 0.003f;
         float btnW = (TabletLayout.InnerWidth - G * (cols - 1)) / cols;
 
         _toggles = new[]
@@ -2087,25 +2088,26 @@ internal sealed class SettingsPage : TabletPage
             new Toggle("JARVIS IN MIC", () => Settings.JarvisSpeakInMic),
             new Toggle("UI SOUNDS", () => Settings.UiSounds),
             new Toggle("FOLLOW VIEW", () => Settings.MenuFollow),
+            new Toggle("STICK CURSOR", () => Settings.StickCursor),
         };
 
-        float top = TabletLayout.ContentTop - btnH * 0.5f;
+        const float top = TabletLayout.ContentTop - toggleH * 0.5f;
         for (int i = 0; i < _toggles.Length; i++)
         {
             int col = i % cols;
             int row = i / cols;
             float cx = L + btnW * 0.5f + col * (btnW + G);
-            float cy = top - row * (btnH + G);
+            float cy = top - row * (toggleH + toggleGap);
             Toggle toggle = _toggles[i];
-            toggle.Button = TabletLayout.Fit(TabletLayout.Button(RootT, "Toggle" + i, toggle.Label, cx, cy, btnW, btnH, () =>
+            toggle.Button = TabletLayout.Fit(TabletLayout.Button(RootT, "Toggle" + i, toggle.Label, cx, cy, btnW, toggleH, () =>
             {
                 ConfigEntryFlip(toggle);
                 Owner.RefreshNow(force: false);
-            }, 0.5f), 0.36f);
+            }, 0.5f), 0.34f);
         }
 
         // Steppers.
-        float capY = top - 2f * (btnH + G) - 0.004f;
+        const float capY = top - 2f * (toggleH + toggleGap) - toggleH * 0.5f - 0.0115f;
         float stepY = capY - 0.005f - btnH * 0.5f - 0.002f;
         float halfW = (TabletLayout.InnerWidth - 0.010f) * 0.5f;
         _fpsValue = Stepper(RootT, "LowFps", "LOW-FPS THRESHOLD", L, capY, stepY, halfW, btnH, () => StepFps(-1), () => StepFps(+1));
@@ -2339,6 +2341,7 @@ internal sealed class ThemePage : TabletPage
     private void PickStyle(UiStyle style)
     {
         GlassTheme.ApplyStyle(style);
+        UiSound.Open();   // each theme has its own sounds: this is what the new one's are like
         Owner.RefreshNow(force: true);
     }
 

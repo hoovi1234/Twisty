@@ -134,6 +134,23 @@ public static class UIKit
         return halo;
     }
 
+    /// <summary>
+    /// A solid back for the panel <paramref name="face"/>, <paramref name="size"/> metres, in the current style: from behind it
+    /// hides everything on the front, and from the front it isn't there. Returns its holder, which is turned round, so what
+    /// is put under it reads from behind (+X right, -Z toward whoever stands there).
+    /// </summary>
+    internal static Transform Back(Transform face, Vector2 size, float radius)
+    {
+        var go = new GameObject("Back");
+        Transform t = go.transform;
+        t.SetParent(face, false);
+        t.localRotation = Quaternion.Euler(0f, 180f, 0f);
+        go.AddComponent<BackBand>().Fit();
+        // Mirrored, so that Wood's uneven outline is the front's own, seen from the other side.
+        Panel(t, "Board", Vector3.zero, size, GlassTone.Base, radius).transform.localScale = new Vector3(-1f, 1f, 1f);
+        return t;
+    }
+
     // ------------------------------------------------------------------ internal helpers (usable by other UI code)
 
     /// <summary>Changes a panel's tone, keeping its draw depth. No-op if unchanged or not a glass panel.</summary>
@@ -170,7 +187,8 @@ public static class UIKit
 
     /// <summary>
     /// Render-queue band of everything under <paramref name="parent"/>: 2 under an <see cref="OverlayBand"/> marker,
-    /// 1 under a <see cref="TabletBand"/> marker, <see cref="GlassTheme.TagBand"/> under a <see cref="NametagBand"/>, else 0.
+    /// 1 under a <see cref="TabletBand"/> marker, <see cref="GlassTheme.TagBand"/> under a <see cref="NametagBand"/>,
+    /// <see cref="GlassTheme.BackBand"/> under a <see cref="BackBand"/>, else 0.
     /// The nearest marker wins.
     /// </summary>
     internal static int ComputeBand(Transform? parent)
@@ -183,6 +201,8 @@ public static class UIKit
                 return 1;
             if (t.TryGetComponent(out NametagBand _))
                 return GlassTheme.TagBand;
+            if (t.TryGetComponent(out BackBand _))
+                return GlassTheme.BackBand;
         }
         return 0;
     }
@@ -208,6 +228,12 @@ internal sealed class TabletBand : MonoBehaviour
 /// <summary>Marker on the nametags' container: they draw under the tablet, but follow the style as it does.</summary>
 internal sealed class NametagBand : MonoBehaviour
 {
+}
+
+/// <summary>Marker on the holder of a panel's solid back (<see cref="UIKit.Back"/>), which it keeps at the style's distance.</summary>
+internal sealed class BackBand : MonoBehaviour
+{
+    internal void Fit() => transform.localPosition = new Vector3(0f, 0f, GlassTheme.BackGap);
 }
 
 /// <summary>Marker on an overlay root: everything under it renders above the whole tablet (band 2).</summary>
@@ -334,6 +360,8 @@ internal sealed class GlassPanel : MonoBehaviour
             return;   // not set up yet
         Filter.sharedMesh = GlassTheme.PanelMesh(Tone, Size, Radius, Band);
         ShowIfDrawn();
+        if (Band == GlassTheme.BackBand && transform.parent != null && transform.parent.TryGetComponent(out BackBand back))
+            back.Fit();
     }
 
     /// <summary>A chip only exists in the opaque styles; don't draw an empty panel under Twisty.</summary>

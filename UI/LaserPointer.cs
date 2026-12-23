@@ -229,15 +229,64 @@ public sealed class LaserPointer : MonoBehaviour
             _blocked[h] = blocked;
         }
 
+        bool cursor = menu != null && menu.Cursor is { } c && (c.Busy || (c.Active && !TakesOver(menu, c)));
+        if (cursor)
+        {
+            // The thumbstick cursor has the menu: its hand shows no beam, and the other one's only picks players.
+            _blocked[menu!.CursorLeft ? 0 : 1] = true;
+            EndDrag();
+        }
         if (_dragSurface != null)
         {
             DragTick();
             return;
         }
-        if (!_aiming && UiTick())
+        if (!cursor && !_aiming && UiTick())
             return;
         EndUi();
         PlayerTick();
+    }
+
+    // ---- taking turns with the thumbstick cursor ----------------------------------------------------------
+
+    private const float TurnToTakeOver = 14f;    // degrees a hand turns after the stick was let go
+    private const float RestToTakeOver = 0.4f;   // seconds since the stick moved
+    private const float DwellToTakeOver = 0.25f; // seconds the other hand's beam rests on the UI
+    private readonly Vector3[] _cursorAim = new Vector3[2];   // each hand's aim when the stick last moved, in the turn frame
+    private readonly float[] _dwell = new float[2];
+
+    /// <summary>
+    /// Whether a hand takes the menu back from the thumbstick cursor, which then goes away until its stick is moved: the
+    /// cursor's own hand by turning well away from where it was, the other by coming to rest on the UI or by a trigger there.
+    /// </summary>
+    private bool TakesOver(TabletController menu, StickCursor cursor)
+    {
+        Transform? frame = TabletController.ReferenceFrame();
+        Quaternion inv = frame != null ? Quaternion.Inverse(frame.rotation) : Quaternion.identity;
+        for (int h = 0; h < 2; h++)
+        {
+            bool left = h == 0;
+            if (_blocked[h] || !TryGetRay(left, out Vector3 origin, out Vector3 dir))
+                continue;
+            Vector3 aim = inv * dir;
+            if (cursor.Idle <= 0f)
+            {
+                _cursorAim[h] = aim;
+                _dwell[h] = 0f;
+            }
+            bool turned = cursor.Idle > RestToTakeOver && Vector3.Angle(aim, _cursorAim[h]) > TurnToTakeOver;
+            if (left != menu.CursorLeft)
+            {
+                bool on = LaserUi.Raycast(origin, dir, out _);
+                _dwell[h] = on ? _dwell[h] + UiMotion.Dt : 0f;
+                turned = on && ((turned && _dwell[h] > DwellToTakeOver) || HandInput.TriggerDown(left));
+            }
+            if (!turned)
+                continue;
+            cursor.Hide();
+            return true;
+        }
+        return false;
     }
 
     // ---- pointing at the menu, the portrait card and the camera -------------------------------------------
@@ -290,31 +339,8 @@ public sealed class LaserPointer : MonoBehaviour
         if (surface != null && !surface.Ready)
             return;
         _clickFlash = 1f;
-        GlassButton? button = _ui.Button;
-        if (button != null)
-        {
-            HandInput.Haptic(left, 0.25f, 0.04f);
-            UiSound.Click();
-            if (surface != null && surface.Halo != null)
-                surface.Halo.Kick(0.3f);
-            button.Press();
-            return;
-        }
-        if (surface != null && surface.Pressed != null)
-        {
-            _dragSurface = surface;
-            _dragHand = _uiHand;
-            HandInput.Haptic(left, 0.12f, 0.02f);
-            Vector3 l = surface.transform.InverseTransformPoint(_ui.Point);
-            try
-            {
-                surface.Pressed(new Vector2(l.x, l.y));
-            }
-            catch (Exception ex)
-            {
-                Log.Once("LaserPointer.Pressed", ex);
-            }
-        }
+        _dragHand = _uiHand;
+        _dragSurface = LaserUi.Click(_ui, left);
     }
 
     /// <summary>Trigger held after pressing a draggable surface: follows the ray across its plane until let go.</summary>
@@ -337,14 +363,7 @@ public sealed class LaserPointer : MonoBehaviour
         _ui.Point = origin + dir * dist;
         _ui.Normal = -surface.transform.forward;
         _uiShown = true;
-        try
-        {
-            surface.Dragged?.Invoke(local);
-        }
-        catch (Exception ex)
-        {
-            Log.Once("LaserPointer.Dragged", ex);
-        }
+        surface.Drag(local);
         UpdateUiVisuals(origin, _ui.Point, _ui.Normal, true, HandInput.PlayerScale);
     }
 
@@ -352,16 +371,8 @@ public sealed class LaserPointer : MonoBehaviour
     {
         LaserSurface? surface = _dragSurface;
         _dragSurface = null;
-        if (surface == null)
-            return;
-        try
-        {
-            surface.Released?.Invoke();
-        }
-        catch (Exception ex)
-        {
-            Log.Once("LaserPointer.Released", ex);
-        }
+        if (surface != null)
+            surface.Release();
     }
 
     private void EndUi()

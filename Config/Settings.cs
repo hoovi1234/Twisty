@@ -47,6 +47,7 @@ public static class Settings
     public static ConfigEntry<float> TabletScale = null!;
     public static ConfigEntry<bool> HapticsEnabled = null!;
     public static ConfigEntry<bool> UiSounds = null!;
+    public static ConfigEntry<bool> StickCursor = null!;
     public static ConfigEntry<bool> MenuFollow = null!;
     public static ConfigEntry<bool> MenuHandheld = null!;
     public static ConfigEntry<bool> MenuHandLock = null!;
@@ -195,6 +196,9 @@ public static class Settings
             "Controller vibration feedback for menu clicks and laser selection.");
         UiSounds = cfg.Bind(TabletSection, "UiSounds", true,
             "Soft clicks when the laser hovers or presses a menu button, and a sound when the menu opens and closes. Only you hear them.");
+        StickCursor = cfg.Bind(TabletSection, "StickCursor", true,
+            "While the menu is out, the thumbstick of the controller you opened it with moves a cursor on it, and that controller's trigger "
+            + "clicks. That stick doesn't turn you meanwhile; the other one still does. Off: the sticks are left alone.");
         MenuFollow = cfg.Bind(TabletSection, "FollowView", true,
             "The floating menu drifts back in front of you when you turn away from it. Off: it stays where it opened until you press Y or B.");
         MenuHandheld = cfg.Bind(TabletSection, "Handheld", false,

@@ -203,8 +203,10 @@ internal static class WoodArt
     /// A raised board <paramref name="depth"/> metres thick, of rough-cut planks: each ends a little further in or out than
     /// the next, the ends are ragged, the top and bottom wander, and the worn edge is wider in some places than others.
     /// The outline stays within <see cref="Reach"/> of the rectangle, which is what the laser and the layout go by.
+    /// <paramref name="closed"/> false leaves out the side away from you, for the menu's back: from the front that side would
+    /// be drawn over the menu.
     /// </summary>
-    public static Shape Board(float w, float h, float bevel, float depth)
+    public static Shape Board(float w, float h, float bevel, float depth, bool closed = true)
     {
         bevel = Mathf.Min(bevel, 0.2f * Mathf.Min(w, h));
         float chamfer = bevel * 0.75f;
@@ -213,7 +215,7 @@ internal static class WoodArt
         Outline(w, h, bevel, out List<Vector2> rim, out List<Vector2> face, out List<int> plankOf);
 
         // Back, sides, worn edges, then the planks' faces.
-        for (int i = 0; i < rim.Count; i++)
+        for (int i = 0; closed && i < rim.Count; i++)
         {
             Vector2 a = rim[i], b = rim[(i + 1) % rim.Count];
             Tri(s, new(0f, 0f, depth), new(b.x, b.y, depth), new(a.x, a.y, depth), Strip(0f, cut, DarkRow), Strip(b.x, cut, DarkRow), Strip(a.x, cut, DarkRow));

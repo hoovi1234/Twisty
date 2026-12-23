@@ -43,6 +43,20 @@ public sealed class TabletController : MonoBehaviour
     /// <summary>Which hand holds the menu; meaningful while <see cref="InHand"/>.</summary>
     internal bool InLeftHand { get; private set; } = true;
 
+    /// <summary>The thumbstick cursor, once the menu is built.</summary>
+    internal StickCursor? Cursor { get; private set; }
+
+    /// <summary>The controller whose stick moves the cursor is the left one: the one holding the menu, or that called it up.</summary>
+    internal bool CursorLeft => _handheld ? InLeftHand : _calledLeft;
+
+    /// <summary>
+    /// The cursor can use this thumbstick: the menu is out and this controller has it. Not while that hand holds the
+    /// camera, whose shutter is the same trigger.
+    /// </summary>
+    internal bool WantsStick(bool left) =>
+        IsOpen && Cursor != null && left == CursorLeft && Settings.StickCursor.Value
+        && (HandCam.HandCamera.Instance == null || !HandCam.HandCamera.Instance.IsHeldBy(left));
+
     /// <summary>Currently displayed page.</summary>
     internal Page CurrentPage => _page;
 
@@ -99,6 +113,7 @@ public sealed class TabletController : MonoBehaviour
 
     // held in a hand: its pose, smoothed in the player's turn frame, and the free hand's fingertip
     private bool _handheld;
+    private bool _calledLeft = true;   // Y opened it or called it back, rather than B
     private Vector3 _holdPosL;
     private Quaternion _holdRotL = Quaternion.identity;
     // hand lock: the smoothed hand (same frame), and where the menu sits in it (position per unit of menu scale). The place
@@ -173,6 +188,7 @@ public sealed class TabletController : MonoBehaviour
                 _subscribedLaser = null;
             }
             _portrait?.Destroy();
+            Cursor?.Destroy();
             if (_root != null)
                 Destroy(_root);
             if (_mirrorCam != null)
@@ -282,10 +298,21 @@ public sealed class TabletController : MonoBehaviour
                 HandInput.Haptic(!InLeftHand, 0.25f, 0.04f);
                 UiSound.Click();
                 _halo?.Kick(0.3f);
+                Cursor?.Hide();
             }
-            // The laser's spot on the glass (or a fingertip at a held menu) reveals cut-off text, like the mouse on the
-            // desktop mirror.
-            Vector3? point = LaserPointer.Instance != null && _rootT != null ? LaserPointer.Instance.UiPointOn(_rootT) : null;
+            if (Cursor != null)
+            {
+                if (WantsStick(CursorLeft))
+                    Cursor.Update(CursorLeft, dt);
+                else
+                    Cursor.Hide();
+                if (!IsOpen)
+                    return;   // it clicked something that puts the menu away
+            }
+            // The cursor, or the laser's spot on the glass (or a fingertip at a held menu), reveals cut-off text, like the mouse
+            // on the desktop mirror.
+            Vector3? point = Cursor is { Active: true } ? Cursor.Point
+                : LaserPointer.Instance != null && _rootT != null ? LaserPointer.Instance.UiPointOn(_rootT) : null;
             float depth = 0.004f;
             if (point == null && finger != null)
             {
@@ -444,6 +471,7 @@ public sealed class TabletController : MonoBehaviour
         IsOpen = true;
         _closing = false;
         _openedAt = Time.unscaledTime;
+        _calledLeft = fromLeft;
         if (_handheld)
         {
             InLeftHand = fromLeft;
@@ -474,6 +502,7 @@ public sealed class TabletController : MonoBehaviour
         IsOpen = false;
         _closing = _root != null && _root.activeSelf;
         _presser.Reset();
+        Cursor?.Hide();
         _peek?.Hide();
         UiSound.Close();
     }
@@ -519,7 +548,7 @@ public sealed class TabletController : MonoBehaviour
                 HandInput.Haptic(left, 0.1f, 0.02f);
                 return;
             }
-            InLeftHand = left;
+            InLeftHand = _calledLeft = left;
             Rehold();
             HandInput.Haptic(left, 0.15f, 0.03f);
             UiSound.Open();
@@ -528,6 +557,9 @@ public sealed class TabletController : MonoBehaviour
         if (OutOfView())
         {
             _following = true;
+            if (_calledLeft != left)
+                Cursor?.Hide();
+            _calledLeft = left;
             HandInput.Haptic(left, 0.12f, 0.03f);
             UiSound.Open();
             return;
@@ -536,7 +568,10 @@ public sealed class TabletController : MonoBehaviour
         HandInput.Haptic(left, 0.1f, 0.02f);
     }
 
-    /// <summary>Follows <c>Tablet.Handheld</c>. Switched while the menu is out, it goes to the hand that isn't pointing.</summary>
+    /// <summary>
+    /// Follows <c>Tablet.Handheld</c>. Switched while the menu is out, it goes to the hand that isn't pointing, or, switched
+    /// with the thumbstick cursor, to that cursor's hand.
+    /// </summary>
     private void SyncHold()
     {
         bool locked = Settings.MenuHandLock != null && Settings.MenuHandLock.Value;
@@ -554,7 +589,9 @@ public sealed class TabletController : MonoBehaviour
             return;
         _handheld = held;
         if (held)
-            InLeftHand = LaserPointer.Instance == null || !LaserPointer.Instance.PointingLeft;
+            InLeftHand = Cursor is { Active: true } ? _calledLeft : LaserPointer.Instance == null || !LaserPointer.Instance.PointingLeft;
+        else
+            _calledLeft = InLeftHand;
         Rehold();
         _dirty = true;
     }
@@ -564,6 +601,7 @@ public sealed class TabletController : MonoBehaviour
     {
         _snapPlacement = true;
         _presser.Reset();
+        Cursor?.Hide();
         _peek?.Hide();
         _openedAt = Time.unscaledTime;
         HoldClicks();
@@ -722,6 +760,8 @@ public sealed class TabletController : MonoBehaviour
             Log.Once("Tablet.Build", ex);
             _portrait?.Destroy();
             _portrait = null;
+            Cursor?.Destroy();
+            Cursor = null;
             if (_root != null)
                 Destroy(_root);
             _root = null;
@@ -773,6 +813,12 @@ public sealed class TabletController : MonoBehaviour
         _peek.Rescan(_rootT);
 
         _portrait = new PlayerPortrait(_bodyT);
+        Cursor = new StickCursor(_rootT, background);
+
+        // The back, which you see by turning your hand with the menu locked to it.
+        Transform back = UIKit.Back(background, size, TabletLayout.OuterRadius);
+        TabletLayout.Text(back, "Link", TabletLayout.Left, TabletLayout.Bottom + 0.004f, TabletLayout.InnerWidth, 0.010f, 0.5f,
+            TextAlignmentOptions.Right, GlassTheme.Text, Constants.Link);
         ApplyLayout();
 
         _root.SetActive(IsOpen || _closing);
@@ -1025,7 +1071,8 @@ public sealed class TabletController : MonoBehaviour
         return true;
     }
 
-    private static Transform? ReferenceFrame()
+    /// <summary>What turns with the player: the frame the menu is placed in, and hands' movements are measured in.</summary>
+    internal static Transform? ReferenceFrame()
     {
         GTPlayer? player = GTPlayer.Instance;
         if (player == null)
@@ -1251,6 +1298,7 @@ internal sealed class TabletHeader
         RailSurface = _rail.AddComponent<LaserSurface>();
         RailSurface.Size = railSize;
         RailSurface.Halo = halo;
+        UIKit.Back(_rail.transform, railSize, 0.010f);
         _railTabs = new GlassButton[TabNames.Length];
         for (int i = 0; i < TabNames.Length; i++)
         {

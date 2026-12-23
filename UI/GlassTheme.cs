@@ -88,17 +88,36 @@ public static class GlassTheme
     // Bands: band 0 = the Jarvis caption and alerts (3000..3008), band 1 = tablet (3020..3028), band 2 = overlays on the
     // tablet such as the text peek (3040..3048), so each draws over the one below (draw order is queue-only; nothing
     // writes depth, but for the opaque nametags). The laser draws over all of them. Nametags are a band of their own,
-    // because they follow the style, in band 0's queues.
+    // because they follow the style, in band 0's queues. The menu's solid backs are a band as well (3050..3058): they are
+    // only drawn from behind, over everything on the front, and write depth so the laser's beam and cursor stay behind them.
     internal const int QueueGlass = 3000;     // + depth (+ band * QueueBandStep)
     internal const int MaxDepth = 4;
     internal const int QueueSolid = 3006;
     internal const int QueueText = 3008;
     internal const int QueueBandStep = 20;
-    internal const int BandCount = 4;
+    internal const int BandCount = 5;
     internal const int TagBand = 3;
+    internal const int BackBand = 4;
     internal const int QueueLaser = 3060;
+    private const int QueueBacks = 50;
 
-    private static int QueueOffset(int band) => band == TagBand ? 0 : Mathf.Clamp(band, 0, BandCount - 1) * QueueBandStep;
+    private static int QueueOffset(int band) => band switch
+    {
+        TagBand => 0,
+        BackBand => QueueBacks,
+        _ => Mathf.Clamp(band, 0, BandCount - 1) * QueueBandStep,
+    };
+
+    /// <summary>How thick Wood's boards are.</summary>
+    private const float BoardDepth = 0.007f;
+
+    /// <summary>
+    /// How far behind a panel's face its solid back lies. In Wood the back is a thin board against the front one, so the two
+    /// make up one with worn edges on both sides; the other styles are sheets, laid back to back.
+    /// </summary>
+    internal static float BackGap => Wooden ? BoardDepth + BackDepth : 0.002f;
+
+    private const float BackDepth = 0.0016f;
 
     // ------------------------------------------------------------------ texture layout (9-slice)
 
@@ -137,6 +156,7 @@ public static class GlassTheme
     private static ShaderKind s_shaderKind;
     private static bool s_shaderResolved;
     private static Texture2D? s_glassTex;
+    private static Texture2D? s_solidGlassTex;
     private static Texture2D? s_flatTex;
     private static Texture2D? s_plankTex;
     private static System.Threading.Tasks.Task<Color32[]>? s_plankBake;
@@ -151,6 +171,7 @@ public static class GlassTheme
     private static Material? s_textMaterial;
     private static Material? s_tabletTextMaterial;
     private static Material? s_overlayTextMaterial;
+    private static Material? s_backTextMaterial;
     private static bool s_ready;
     private static float s_firstTryTime = -1f;
     private static bool s_searchedAllFonts;
@@ -211,6 +232,7 @@ public static class GlassTheme
     {
         0 or TagBand => s_textMaterial,
         1 => s_tabletTextMaterial,
+        BackBand => s_backTextMaterial,
         _ => s_overlayTextMaterial,
     };
 
@@ -342,6 +364,13 @@ public static class GlassTheme
         }
     }
 
+    /// <summary>
+    /// A new flat colour for a pointer, drawn over the laser and every UI band; <paramref name="layer"/> stacks its parts.
+    /// The caller owns and destroys it.
+    /// </summary>
+    internal static Material CreatePointerMaterial(Color c, int layer) =>
+        CreateTransparent("Twisty_Pointer", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, QueueLaser + 3 + layer, c, null, false);
+
     /// <summary>Shared unit quad: 1×1, centred, in the XY plane, facing -Z, UV 0..1.</summary>
     public static Mesh Quad
     {
@@ -414,6 +443,8 @@ public static class GlassTheme
         DestroySafe(s_quad);
         DestroySafe(s_circle);
         DestroySafe(s_glassTex);
+        DestroySafe(s_solidGlassTex);
+        s_solidGlassTex = null;
         DestroySafe(s_flatTex);
         s_flatTex = null;
         DestroySafe(s_plankTex);
@@ -425,6 +456,8 @@ public static class GlassTheme
         s_tabletTextMaterial = null;
         DestroySafe(s_overlayTextMaterial);
         s_overlayTextMaterial = null;
+        DestroySafe(s_backTextMaterial);
+        s_backTextMaterial = null;
         s_laser = null;
         s_quad = null;
         s_circle = null;
@@ -611,6 +644,8 @@ public static class GlassTheme
             ApplyTextStyle(s_tabletTextMaterial);
         if (s_overlayTextMaterial != null)
             ApplyTextStyle(s_overlayTextMaterial);
+        if (s_backTextMaterial != null)
+            ApplyTextStyle(s_backTextMaterial);
 
         if (changed && s_ready)
         {
@@ -641,6 +676,8 @@ public static class GlassTheme
             ApplyTextStyle(s_tabletTextMaterial);
         if (s_overlayTextMaterial != null)
             ApplyTextStyle(s_overlayTextMaterial);
+        if (s_backTextMaterial != null)
+            ApplyTextStyle(s_backTextMaterial);
 
         // Thicker faces need more mesh padding; rebuild every label that uses our materials.
         ForEachLabel(t =>
@@ -723,7 +760,8 @@ public static class GlassTheme
             if (t == null)
                 continue;
             Material shared = t.fontSharedMaterial;
-            if (shared == null || (shared != s_textMaterial && shared != s_tabletTextMaterial && shared != s_overlayTextMaterial))
+            if (shared == null || (shared != s_textMaterial && shared != s_tabletTextMaterial && shared != s_overlayTextMaterial
+                && shared != s_backTextMaterial))
                 continue;
             try
             {
@@ -760,7 +798,7 @@ public static class GlassTheme
     }
 
     /// <summary>What a panel is made of in the Wood look.</summary>
-    private enum Build { Plain, Shadow, Board, Cell, Well, Cube }
+    private enum Build { Plain, Shadow, Board, Cell, Well, Cube, Back }
 
     private static Build KindOf(GlassTone tone) => tone switch
     {
@@ -781,6 +819,8 @@ public static class GlassTheme
         Build kind = WoodBand(band) ? KindOf(tone) : Build.Plain;
         if (kind == Build.Plain)
             return NineSlice(size, StyleRadius(radius, band));
+        if (kind == Build.Board && band == BackBand)
+            kind = Build.Back;
 
         float w = Mathf.Max(0.0005f, Mathf.Abs(size.x));
         float h = Mathf.Max(0.0005f, Mathf.Abs(size.y));
@@ -793,7 +833,8 @@ public static class GlassTheme
         {
             Build.Board when tag => WoodArt.Sign(w, h),
             Build.Cube when tag => WoodArt.SignCube(w, h),
-            Build.Board => WoodArt.Board(w, h, 0.0016f, 0.007f),
+            Build.Board => WoodArt.Board(w, h, 0.0016f, BoardDepth),
+            Build.Back => WoodArt.Board(w, h, 0.0016f, BackDepth, closed: false),
             Build.Cell => WoodArt.Board(w, h, 0.0009f, 0.003f),
             Build.Well => WoodArt.Well(w, h),
             Build.Shadow => WoodArt.Shadow(w, h),
@@ -1133,7 +1174,7 @@ public static class GlassTheme
     private static Texture2D PanelTexture(GlassTone tone, int band)
     {
         if (!FlatBand(band))
-            return EnsureGlassTexture();
+            return band == BackBand ? EnsureSolidGlassTexture() : EnsureGlassTexture();
         return (Wooden ? KindOf(tone) : Build.Plain) switch
         {
             Build.Plain or Build.Shadow => EnsureFlatTexture(),
@@ -1144,14 +1185,17 @@ public static class GlassTheme
 
     /// <summary>
     /// Wood's boxes hide their far sides; flat panels show from both sides. An opaque nametag's body is the one panel that
-    /// writes depth: tags overlap, and the text and dot of a far one would otherwise show on the near one.
+    /// writes depth: tags overlap, and the text and dot of a far one would otherwise show on the near one. The menu's solid
+    /// backs do too, and are only drawn from behind.
     /// </summary>
     private static void SetPanelState(Material m, GlassTone tone, int band)
     {
         if (m.HasProperty(IdCull))
-            m.SetFloat(IdCull, (float)(WoodBand(band) && KindOf(tone) != Build.Plain ? CullMode.Back : CullMode.Off));
+            m.SetFloat(IdCull, (float)(band == BackBand || (WoodBand(band) && KindOf(tone) != Build.Plain) ? CullMode.Back : CullMode.Off));
         if (band == TagBand && m.HasProperty(IdZWrite))
             m.SetFloat(IdZWrite, Flat && KindOf(tone) == Build.Board ? 1f : 0f);
+        if (band == BackBand && m.HasProperty(IdZWrite))
+            m.SetFloat(IdZWrite, 1f);
     }
 
     /// <summary>The planks every board and well is cut from (<see cref="WoodArt.BakePlanks"/>); baked when Wood is first used.</summary>
@@ -1246,20 +1290,30 @@ public static class GlassTheme
     {
         if (s_glassTex != null)
             return s_glassTex;
-        s_glassTex = BakeGlassTexture();
+        s_glassTex = BakeGlassTexture(solid: false);
         return s_glassTex;
+    }
+
+    /// <summary>The same glass with nothing showing through it, for the menu's back.</summary>
+    private static Texture2D EnsureSolidGlassTexture()
+    {
+        if (s_solidGlassTex != null)
+            return s_solidGlassTex;
+        s_solidGlassTex = BakeGlassTexture(solid: true);
+        return s_solidGlassTex;
     }
 
     /// <summary>
     /// Bakes the neutral premultiplied glass (RGB = light contributed, A = background coverage). One-time cost
     /// (~16k pixels); the CPU copy is released after upload. Corner cells are <see cref="CornerPx"/> px.
+    /// <paramref name="solid"/> covers the background completely, in a darker body.
     /// </summary>
-    private static Texture2D BakeGlassTexture()
+    private static Texture2D BakeGlassTexture(bool solid)
     {
         bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
         var tex = new Texture2D(TexSize, TexSize, TextureFormat.RGBA32, true, true)
         {
-            name = "Twisty_GlassTex",
+            name = solid ? "Twisty_SolidGlassTex" : "Twisty_GlassTex",
             wrapMode = TextureWrapMode.Clamp,
             filterMode = FilterMode.Trilinear,
             anisoLevel = 4,
@@ -1292,7 +1346,7 @@ public static class GlassTheme
 
                 // Body: translucent, slightly darker and denser towards the bottom.
                 float a = 0.58f + 0.14f * shade;
-                float l = a * (0.50f - 0.30f * shade);
+                float l = solid ? 0.105f - 0.045f * shade : a * (0.50f - 0.30f * shade);
 
                 // Soft inner edge glow (fake refraction of the bevel).
                 float glow = 1f - SmoothStep(0f, 11f, depth);
@@ -1305,7 +1359,7 @@ public static class GlassTheme
                 float edge = 0.62f + 0.07f * k * k;
                 float sheen = SmoothStep(edge - 0.05f, edge + 0.06f, v) * (0.55f + 0.45f * SmoothStep(edge, 0.97f, v));
                 sheen *= SmoothStep(1.5f, 6f, depth);
-                l += sheen * 0.30f;
+                l += sheen * (solid ? 0.05f : 0.30f);
                 a += sheen * 0.04f;
 
                 // Rim: thin bright line, strongest along the top edge.
@@ -1313,7 +1367,7 @@ public static class GlassTheme
                 l = Mathf.Lerp(l, 0.95f, rim * (0.30f + 0.70f * top));
                 a = Mathf.Lerp(a, 0.90f, rim * (0.45f + 0.45f * top));
 
-                a = Mathf.Min(a, 0.9f) * cover;
+                a = solid ? cover : Mathf.Min(a, 0.9f) * cover;
                 l = Mathf.Min(l, 1f) * cover;
                 if (!linear)
                     l = Mathf.LinearToGammaSpace(l);
@@ -1512,7 +1566,10 @@ public static class GlassTheme
 
         s_textMaterial = CloneTextMaterial(src, "Twisty_Text", QueueText);
         s_tabletTextMaterial = CloneTextMaterial(src, "Twisty_TabletText", QueueText + QueueBandStep);
-        s_overlayTextMaterial = CloneTextMaterial(src, "Twisty_OverlayText", QueueText + 2 * QueueBandStep);
+        s_overlayTextMaterial = CloneTextMaterial(src, "Twisty_OverlayText", QueueText + QueueOffset(2));
+        s_backTextMaterial = CloneTextMaterial(src, "Twisty_BackText", QueueText + QueueOffset(BackBand));
+        if (s_backTextMaterial.HasProperty(ShaderUtilities.ShaderTag_CullMode))
+            s_backTextMaterial.SetFloat(ShaderUtilities.ShaderTag_CullMode, (float)CullMode.Back);   // not mirrored through the front
     }
 
     private static Material CloneTextMaterial(Material src, string name, int queue)

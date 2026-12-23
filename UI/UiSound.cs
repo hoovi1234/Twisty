@@ -5,17 +5,19 @@ using UnityEngine;
 namespace Twisty.UI;
 
 /// <summary>
-/// Soft UI sounds for the floating menu and the laser: a glassy tick on hover, a click on press, a rising "bloop"
-/// when the menu opens and a falling one when it closes. All four are synthesised once (no assets) and played on one
-/// 2D <see cref="AudioSource"/>, quietly. Local only; <c>Tablet.UiSounds</c> turns them off.
+/// Soft UI sounds for the menu, its pointers and the hand camera: a tick on hover, a click on press, and one each for
+/// opening and closing, in the current style's own set (<see cref="SoundArt"/>). Each is synthesised the first time it is
+/// needed (no assets) and played on one 2D <see cref="AudioSource"/>, quietly. Local only; <c>Tablet.UiSounds</c> turns
+/// them off.
 /// </summary>
 internal static class UiSound
 {
-    private const int Rate = 44100;
+    private const int CueCount = 4;
+    private const int StyleCount = 3;
     private const float MinHoverGap = 0.045f;
 
+    private static readonly AudioClip?[] s_clips = new AudioClip?[StyleCount * CueCount];
     private static AudioSource? s_source;
-    private static AudioClip? s_hover, s_click, s_open, s_close;
     private static bool s_failed;
     private static float s_lastHover;
 
@@ -27,16 +29,16 @@ internal static class UiSound
         if (now - s_lastHover < MinHoverGap)
             return;
         s_lastHover = now;
-        Play(ref s_hover, 0, 0.18f);
+        Play(UiCue.Hover);
     }
 
-    public static void Click() => Play(ref s_click, 1, 0.45f);
+    public static void Click() => Play(UiCue.Click);
 
-    public static void Open() => Play(ref s_open, 2, 0.38f);
+    public static void Open() => Play(UiCue.Open);
 
-    public static void Close() => Play(ref s_close, 3, 0.3f);
+    public static void Close() => Play(UiCue.Close);
 
-    private static void Play(ref AudioClip? clip, int kind, float volume)
+    private static void Play(UiCue cue)
     {
         if (!On)
             return;
@@ -51,8 +53,11 @@ internal static class UiSound
                 s_source.spatialBlend = 0f;
                 s_source.priority = 64;
             }
-            clip ??= Make(kind);
-            s_source.PlayOneShot(clip, volume);
+            UiStyle style = GlassTheme.Style;
+            ref AudioClip? clip = ref s_clips[(int)style * CueCount + (int)cue];
+            if (clip == null)
+                clip = Clip("TwistyUi" + style + cue, SoundArt.Make(style, cue));
+            s_source.PlayOneShot(clip, SoundArt.Volume(style, cue));
         }
         catch (Exception ex)
         {
@@ -61,52 +66,10 @@ internal static class UiSound
         }
     }
 
-    private static AudioClip Make(int kind)
+    private static AudioClip Clip(string name, float[] samples)
     {
-        float seconds = kind switch { 0 => 0.035f, 1 => 0.07f, 2 => 0.2f, _ => 0.15f };
-        int n = Mathf.CeilToInt(Rate * seconds);
-        var samples = new float[n];
-        float phase = 0f, phase2 = 0f;
-        for (int i = 0; i < n; i++)
-        {
-            float t = i / (float)Rate;
-            float u = t / seconds;
-            float freq, env, s;
-            switch (kind)
-            {
-                case 0:   // hover: a tiny high glass tick
-                    freq = 2600f;
-                    env = Mathf.Min(1f, t * 2000f) * Mathf.Exp(-t * 140f);
-                    phase += freq / Rate;
-                    s = Mathf.Sin(phase * 2f * Mathf.PI) * env * 0.6f;
-                    break;
-                case 1:   // click: a short pitched tap with a soft body
-                    freq = Mathf.Lerp(1500f, 900f, Mathf.Sqrt(u));
-                    env = Mathf.Min(1f, t * 3000f) * Mathf.Exp(-t * 70f);
-                    phase += freq / Rate;
-                    phase2 += freq * 2.01f / Rate;
-                    s = (Mathf.Sin(phase * 2f * Mathf.PI) * 0.8f + Mathf.Sin(phase2 * 2f * Mathf.PI) * 0.2f) * env;
-                    break;
-                case 2:   // open: rising bubble
-                    freq = Mathf.Lerp(420f, 1180f, u * u * (3f - 2f * u));
-                    env = Mathf.Min(1f, t * 120f) * Mathf.Pow(1f - u, 1.6f);
-                    phase += freq / Rate;
-                    phase2 += freq * 1.5f / Rate;
-                    s = (Mathf.Sin(phase * 2f * Mathf.PI) * 0.75f + Mathf.Sin(phase2 * 2f * Mathf.PI) * 0.25f) * env;
-                    break;
-                default:  // close: falling bubble
-                    freq = Mathf.Lerp(980f, 380f, u);
-                    env = Mathf.Min(1f, t * 160f) * Mathf.Pow(1f - u, 2f);
-                    phase += freq / Rate;
-                    s = Mathf.Sin(phase * 2f * Mathf.PI) * env * 0.8f;
-                    break;
-            }
-            samples[i] = s;
-        }
-
         int read = 0;
-        string name = kind switch { 0 => "TwistyUiHover", 1 => "TwistyUiClick", 2 => "TwistyUiOpen", _ => "TwistyUiClose" };
-        return AudioClip.Create(name, n, 1, Rate, false, data =>
+        return AudioClip.Create(name, samples.Length, 1, SoundArt.Rate, false, data =>
         {
             for (int i = 0; i < data.Length; i++)
                 data[i] = read < samples.Length ? samples[read++] : 0f;

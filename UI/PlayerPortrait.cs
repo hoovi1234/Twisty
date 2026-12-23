@@ -112,6 +112,7 @@ internal sealed class PlayerPortrait
         _surface.Pressed = OnPressed;
         _surface.Dragged = OnDragged;
         _surface.Released = OnReleased;
+        UIKit.Back(_cardT, new Vector2(CardW, CardH), CardRadius);
 
         const float L = -CardW * 0.5f + Pad;
         float topY = CardH * 0.5f - Pad - 0.005f;
