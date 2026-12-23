@@ -210,7 +210,7 @@ internal sealed class OverlayBand : MonoBehaviour
 /// <summary>
 /// The breathing glow behind a floating panel. Its colour is the accent unless <see cref="Override"/> is set (the
 /// camera turns it red while recording); <see cref="Kick"/> flares it for a moment (a click). Owns its material. The
-/// flat Sakuraa style has no resting accent glow, only the flares and an <see cref="Override"/>.
+/// opaque styles (Sakuraa, Wood) have no resting accent glow, only the flares and an <see cref="Override"/>.
 /// </summary>
 internal sealed class GlassHalo : MonoBehaviour
 {
@@ -319,16 +319,16 @@ internal sealed class GlassPanel : MonoBehaviour
         ShowIfDrawn();
     }
 
-    /// <summary>Takes the current style's corners (its colours come with the shared material).</summary>
+    /// <summary>Takes the current style's shape (its colours come with the shared material).</summary>
     internal void Restyle()
     {
         if (Renderer == null)
             return;   // not set up yet
-        Filter.sharedMesh = GlassTheme.NineSlice(Size, GlassTheme.StyleRadius(Radius, Band));
+        Filter.sharedMesh = GlassTheme.PanelMesh(Tone, Size, Radius, Band);
         ShowIfDrawn();
     }
 
-    /// <summary>A chip only exists in the flat style; don't draw an empty panel in the other.</summary>
+    /// <summary>A chip only exists in the opaque styles; don't draw an empty panel under Twisty.</summary>
     private void ShowIfDrawn()
     {
         bool on = Tone != GlassTone.Chip || GlassTheme.FlatBand(Band);
@@ -342,6 +342,8 @@ internal sealed class GlassPanel : MonoBehaviour
             return;
         Tone = tone;
         Renderer.sharedMaterial = GlassTheme.Panel(tone, Depth, Band);
+        if (GlassTheme.Wooden)
+            Filter.sharedMesh = GlassTheme.PanelMesh(tone, Size, Radius, Band);   // a board, a well or a cube
         ShowIfDrawn();
     }
 
@@ -351,7 +353,7 @@ internal sealed class GlassPanel : MonoBehaviour
             return;
         Size = size;
         Radius = radius;
-        Filter.sharedMesh = GlassTheme.NineSlice(size, GlassTheme.StyleRadius(radius, Band));
+        Filter.sharedMesh = GlassTheme.PanelMesh(Tone, size, radius, Band);
     }
 }
 
@@ -362,7 +364,8 @@ internal sealed class GlassPanel : MonoBehaviour
 /// <para>
 /// Hierarchy: the root (this component, positioned by the caller) holds a child "Glass" visual which animates;
 /// the label lives under the visual. Parent extra content to <see cref="Content"/> so it moves with the button
-/// and so nested glass panels draw above the button glass.
+/// and so nested glass panels draw above the button glass, and hand its text and icons to <see cref="AddInk(TextMeshPro, bool)"/>
+/// so they stay readable on the button in every style (Wood's buttons are white until they are on).
 /// </para>
 /// </summary>
 public sealed class GlassButton : MonoBehaviour
@@ -374,6 +377,8 @@ public sealed class GlassButton : MonoBehaviour
     internal const float HitDepthBack = 0.03f;
 
     private const float PulseDuration = 0.12f;
+    /// <summary>Wood: a press shows red as long as it does on the game's own buttons.</summary>
+    private const float WoodPulseDuration = 0.25f;
     private const float HoverLift = -0.0032f;
     private const float PressSink = 0.0016f;
     private const float HoverScale = 1.045f;
@@ -415,6 +420,8 @@ public sealed class GlassButton : MonoBehaviour
     private float _sv;
     private float _delay;
     private bool _animating;
+    private float _rest;   // local z the visual comes back to (Wood's cubes stand out)
+    private List<Ink>? _ink;
     private LaserSurface? _surface;
     private bool _surfaceResolved;
 
@@ -432,7 +439,21 @@ public sealed class GlassButton : MonoBehaviour
         }
     }
     private string _label = string.Empty;
-    private Color _textColor;
+
+    /// <summary>Text or an icon a page put on the button.</summary>
+    private readonly struct Ink
+    {
+        public readonly TextMeshPro? Text;
+        public readonly Renderer? Icon;
+        public readonly bool Dim;
+
+        public Ink(TextMeshPro? text, Renderer? icon, bool dim)
+        {
+            Text = text;
+            Icon = icon;
+            Dim = dim;
+        }
+    }
 
     public bool Toggled
     {
@@ -460,8 +481,6 @@ public sealed class GlassButton : MonoBehaviour
                 _pulse = 0f;
                 _animating = true;
             }
-            if (Text != null)
-                Text.color = value ? _textColor : new Color(_textColor.r, _textColor.g, _textColor.b, _textColor.a * 0.45f);
             ApplyTone();
         }
     }
@@ -499,12 +518,37 @@ public sealed class GlassButton : MonoBehaviour
         button._panel = panel;
         button._baseTone = tone;
         button._label = label ?? string.Empty;
-        button._textColor = GlassTheme.Text;
         button.Text = text;
         button.Size = size;
         button.OnPress = onPress;
         button.ApplyTone();
+        button._z = button._rest;
+        vt.localPosition = new Vector3(0f, 0f, button._rest);
         return button;
+    }
+
+    /// <summary>
+    /// Keeps a label on the button (under <see cref="Content"/>) readable as the button changes; <paramref name="dim"/>
+    /// for secondary text. Not for status-coloured text, which goes on a <see cref="GlassTone.Chip"/>.
+    /// </summary>
+    internal void AddInk(TextMeshPro text, bool dim = false)
+    {
+        (_ink ??= new List<Ink>(2)).Add(new Ink(text, null, dim));
+        ApplyTone();
+    }
+
+    /// <summary>The same for an icon drawn with <see cref="GlassTheme.SolidWhite"/>.</summary>
+    internal void AddInk(Renderer icon)
+    {
+        (_ink ??= new List<Ink>(2)).Add(new Ink(null, icon, false));
+        ApplyTone();
+    }
+
+    /// <summary>Takes the current style's label colours and resting place.</summary>
+    internal void Restyle()
+    {
+        if (_panel != null)
+            ApplyTone();
     }
 
     /// <summary>Sets the label text; no-op when unchanged.</summary>
@@ -520,6 +564,7 @@ public sealed class GlassButton : MonoBehaviour
             Text = UIKit.Label(_visual, "Label", Vector3.zero,
                 new Vector2(Mathf.Max(0.005f, Size.x - 0.008f), Mathf.Max(0.005f, Size.y - 0.004f)),
                 0.9f, TextAlignmentOptions.Center, GlassTheme.Text, s);
+        ApplyTone();
     }
 
     /// <summary>Sets the resting tone (Toggled/hover/press states still override it).</summary>
@@ -576,7 +621,7 @@ public sealed class GlassButton : MonoBehaviour
         if (!_interactable)
             return;
 
-        _pulse = PulseDuration;
+        _pulse = GlassTheme.Wooden ? WoodPulseDuration : PulseDuration;
         _animating = true;
         _delay = 0f;
         _sv -= 2.2f;    // squish
@@ -604,7 +649,7 @@ public sealed class GlassButton : MonoBehaviour
             Vector3 p = transform.localPosition;
             _delay = PopStagger * (0.75f * Mathf.Clamp01((0.1f - p.y) / 0.2f) + 0.25f * Mathf.Clamp01((p.x + 0.15f) / 0.3f));
             _scale = PopScale;
-            _z = PopZ;
+            _z = _rest + PopZ;
             _sv = 0f;
             _zv = 0f;
             _animating = true;
@@ -619,7 +664,9 @@ public sealed class GlassButton : MonoBehaviour
         // Reset transient state so a re-shown page does not come back hovered / mid-pulse.
         _hover = false;
         _pulse = 0f;
-        _z = 0f;
+        if (_panel != null)
+            ApplyTone();
+        _z = _rest;
         _zv = 0f;
         _scale = 1f;
         _sv = 0f;
@@ -627,11 +674,9 @@ public sealed class GlassButton : MonoBehaviour
         _animating = false;
         if (_visual != null)
         {
-            _visual.localPosition = Vector3.zero;
+            _visual.localPosition = new Vector3(0f, 0f, _rest);
             _visual.localScale = Vector3.one;
         }
-        if (_panel != null)
-            ApplyTone();
     }
 
     private void Update()
@@ -658,7 +703,7 @@ public sealed class GlassButton : MonoBehaviour
             }
 
             bool hover = _hover && _interactable;
-            float targetZ = _pulse > 0f ? PressSink : hover ? HoverLift : 0f;
+            float targetZ = _rest + (_pulse > 0f ? PressSink : hover ? HoverLift : 0f);
             float targetS = _pulse > 0f ? PressScale : hover ? HoverScale : 1f;
             UiMotion.Spring(ref _z, ref _zv, targetZ, SpringOmega, SpringZeta, dt);
             UiMotion.Spring(ref _scale, ref _sv, targetS, SpringOmega, SpringZeta, dt);
@@ -700,5 +745,34 @@ public sealed class GlassButton : MonoBehaviour
             tone = _baseTone;
 
         _panel.SetTone(tone);
+
+        float rest = GlassTheme.ButtonRest(tone, _panel.Band);
+        if (rest != _rest)
+        {
+            _rest = rest;
+            _animating = true;
+        }
+
+        Color ink = GlassTheme.ButtonInk(tone, _panel.Band, dim: false);
+        if (Text != null)
+        {
+            Color c = ink;
+            if (!_interactable)
+                c.a *= 0.45f;
+            if (Text.color != c)
+                Text.color = c;
+        }
+        if (_ink == null)
+            return;
+        Color dimInk = GlassTheme.ButtonInk(tone, _panel.Band, dim: true);
+        for (int i = 0; i < _ink.Count; i++)
+        {
+            Ink item = _ink[i];
+            Color c = item.Dim ? dimInk : ink;
+            if (item.Text != null && item.Text.color != c)
+                item.Text.color = c;
+            if (item.Icon != null)
+                GlassTheme.TintDot(item.Icon, c);
+        }
     }
 }

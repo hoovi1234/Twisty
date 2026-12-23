@@ -1482,6 +1482,8 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             _shownMic = mic;
             _mic!.Toggled = mic == 1;
         }
+        // PHOTO is lit at rest; in Wood a lit button means it is on, so there it rests white like the others.
+        _photo!.SetTone(GlassTheme.Wooden ? GlassTone.Raised : GlassTone.Accent);
         int mute = VoiceTap.MuteOthers ? 1 : 0;
         if (mute != _shownMute)
         {

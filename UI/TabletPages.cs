@@ -43,7 +43,7 @@ internal static class TabletLayout
     /// <summary>Depth of buttons sitting on the background.</summary>
     public const float ZButton = -0.003f;
 
-    // Sakuraa: the tabs move to a strip of icons beside the menu, the pages move up into the tab row's place, and the
+    // Sakuraa and Wood: the tabs move to a strip of icons beside the menu, the pages move up into the tab row's place, and the
     // page's name goes along the bottom.
     public const float RailGap = 0.006f;
     public const float RailW = 0.030f;
@@ -309,6 +309,7 @@ internal sealed class PlayersPage : TabletPage
         private readonly GlassButton _button;
         private readonly GameObject _go;
         private readonly Renderer? _swatch;
+        private readonly GameObject _swatchRim;
         private readonly TextMeshPro _name;
         private readonly TextMeshPro _platform;
         private readonly TextMeshPro _fps;
@@ -342,6 +343,9 @@ internal sealed class PlayersPage : TabletPage
 
             var swatch = UIKit.Dot(t, "Swatch", new Vector3(l + inset + swatchD * 0.5f, 0f, TabletLayout.ZContent), swatchD, Color.white);
             _swatch = TabletLayout.DotRenderer(swatch);
+            // A white gorilla's dot would vanish on Wood's white button.
+            _swatchRim = UIKit.Dot(t, "SwatchRim", new Vector3(l + inset + swatchD * 0.5f, 0f, TabletLayout.ZContent + 0.0006f), swatchD + 0.0016f,
+                new Color(0.13f, 0.10f, 0.08f, 1f));
 
             float badgeX = r - inset - badgeD * 0.5f;
             _badge = UIKit.Dot(t, "Badge", new Vector3(badgeX, 0f, TabletLayout.ZContent), badgeD, GlassTheme.Good);
@@ -351,13 +355,15 @@ internal sealed class PlayersPage : TabletPage
             float nameLeft = l + inset + swatchD + 0.005f;
             float nameW = fpsLeft - 0.004f - nameLeft;
 
-            // Under Sakuraa the button is a solid colour; the frame rate's own colour needs a dark patch to read.
+            // Under Sakuraa and Wood the button is a solid colour; the frame rate's own colour needs a dark patch to read.
             float chipL = fpsLeft - 0.002f, chipR = r - 0.003f;
             UIKit.Panel(t, "Chip", new Vector3((chipL + chipR) * 0.5f, 0f, TabletLayout.ZContent * 0.5f), new Vector2(chipR - chipL, h - 0.006f), GlassTone.Chip, 0.004f);
 
             _name = TabletLayout.Text(t, "Name", nameLeft, h * 0.17f, nameW, h * 0.45f, 0.62f, TextAlignmentOptions.Left, GlassTheme.Text);
             _platform = TabletLayout.Text(t, "Platform", nameLeft, -h * 0.26f, nameW, h * 0.34f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim);
             _fps = TabletLayout.Text(t, "Fps", fpsLeft, 0f, fpsW, h * 0.8f, 0.8f, TextAlignmentOptions.Right, GlassTheme.TextDim);
+            _button.AddInk(_name);
+            _button.AddInk(_platform, dim: true);
 
             _go.SetActive(false);
         }
@@ -375,6 +381,7 @@ internal sealed class PlayersPage : TabletPage
             bool rebind = force || !ReferenceEquals(info, Bound);
             if (rebind)
             {
+                TabletLayout.SetActive(_swatchRim, GlassTheme.Wooden);
                 _nameShown = null;
                 _platformShown = null;
                 _fpsShown = int.MinValue;
@@ -1998,7 +2005,8 @@ internal sealed class LobbyPage : TabletPage
         {
             _shownDiffers = differs;
             _hint.SetText(differs == 1 ? "HOP TO SWITCH" : "");
-            _hop.SetTone(differs == 1 ? GlassTone.Accent : GlassTone.Raised);
+            // Lit while it has something to do; in Wood a solid accent button means "on", so amber there, like the hint.
+            _hop.SetTone(differs == 0 ? GlassTone.Raised : GlassTheme.Wooden ? GlassTone.Warn : GlassTone.Accent);
         }
     }
 }
@@ -2212,8 +2220,8 @@ internal sealed class SettingsPage : TabletPage
 // =============================================================================================================
 
 /// <summary>
-/// The look (Twisty or Sakuraa), floating or handheld menu, accent colour picker (preset swatches + fine hue steps) and
-/// text weight. Changes apply live and persist; each theme keeps its own accent.
+/// The look (<see cref="ThemeCarousel"/>), accent colour picker (preset swatches + fine hue steps), text weight, and
+/// floating or handheld menu. Changes apply live and persist; each theme keeps its own accent.
 /// </summary>
 internal sealed class ThemePage : TabletPage
 {
@@ -2224,21 +2232,18 @@ internal sealed class ThemePage : TabletPage
     };
     private static readonly string[] WeightNames = { "NORMAL", "BOLD", "HEAVY" };
 
-    private const int Columns = 6;
     private const float HueStep = 1f / 24f;   // 15 degrees
 
     private readonly GlassButton[] _swatches = new GlassButton[Presets.Length];
     private readonly Color[] _presetColors = new Color[Presets.Length];
     private readonly TextMeshPro _hueValue;
     private readonly TextMeshPro _weightValue;
-    private readonly TextMeshPro _current;
-    private readonly Renderer? _preview;
-    private readonly GlassButton[] _styles = new GlassButton[2];   // UiStyle order
+    private readonly ThemeCarousel _themes;
     private readonly GlassButton _floating;
     private readonly GlassButton _handheld;
+    private readonly GlassButton _handLock;
 
-    private int _shownStyle = -1;
-    private int _shownHeld = -1;
+    private int _shownHeld = -1;   // 0 floating, 1 handheld; +2 with hand lock on
     private string? _shownHex;
     private int _shownWeight = -1;
 
@@ -2248,59 +2253,47 @@ internal sealed class ThemePage : TabletPage
         const float R = TabletLayout.Right;
         const float G = TabletLayout.Gap;
 
-        // THEME and MENU: pick one of two each.
-        float halfW = (TabletLayout.InnerWidth - 0.010f) * 0.5f;
-        const float rightL = L + (TabletLayout.InnerWidth + 0.010f) * 0.5f;
-        const float pickH = 0.019f;
-        float pickW = (halfW - G) * 0.5f;
-        float pickCapY = TabletLayout.ContentTop - 0.004f;
-        float pickY = pickCapY - 0.0055f - pickH * 0.5f;
-        TabletLayout.Text(RootT, "ThemeCaption", L, pickCapY, halfW, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "THEME");
-        TabletLayout.Text(RootT, "MenuCaption", rightL, pickCapY, halfW, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "MENU");
-        _styles[0] = Pick("Twisty", "TWISTY", L, () => PickStyle(UiStyle.Twisty));
-        _styles[1] = Pick("Sakuraa", "SAKURAA", L + pickW + G, () => PickStyle(UiStyle.Sakuraa));
-        _floating = Pick("Floating", "FLOATING", rightL, () => PickHeld(false));
-        _handheld = Pick("Handheld", "HANDHELD", rightL + pickW + G, () => PickHeld(true));
+        // THEME: turn the carousel; the theme in the middle is the one in use.
+        _themes = ThemeCarousel.Create(RootT, TabletLayout.ContentTop, TabletLayout.InnerWidth, PickStyle);
 
-        GlassButton Pick(string name, string label, float left, Action onPress) =>
-            TabletLayout.Fit(TabletLayout.Button(RootT, name, label, left + pickW * 0.5f, pickY, pickW, pickH, onPress, 0.55f));
-
-        // ACCENT COLOUR: two rows of swatches.
-        float capY = pickY - pickH * 0.5f - 0.0065f;
-        TabletLayout.Text(RootT, "AccentCaption", L, capY, 0.12f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "ACCENT COLOUR");
-        const float swatchH = 0.0145f;
-        float swatchW = (TabletLayout.InnerWidth - G * (Columns - 1)) / Columns;
-        float rowTop = capY - 0.0055f - swatchH * 0.5f;
+        // ACCENT COLOUR: a row of swatches, its caption level with the carousel's dots.
+        float capY = TabletLayout.ContentTop - ThemeCarousel.Height;
+        TabletLayout.Text(RootT, "AccentCaption", L, capY, 0.10f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "ACCENT COLOUR");
+        const float swatchH = 0.0135f;
+        float swatchW = (TabletLayout.InnerWidth - G * (Presets.Length - 1)) / Presets.Length;
+        float swatchY = capY - 0.0055f - swatchH * 0.5f;
         for (int i = 0; i < Presets.Length; i++)
         {
             _ = GlassTheme.TryParseHex(Presets[i], out Color c);   // constant, always valid
             _presetColors[i] = c;
-            int col = i % Columns;
-            int row = i / Columns;
-            float cx = L + swatchW * 0.5f + col * (swatchW + G);
-            float cy = rowTop - row * (swatchH + G);
             Color pick = c;
-            GlassButton b = TabletLayout.Button(RootT, "Swatch" + i, "", cx, cy, swatchW, swatchH, () => PickColor(pick), tone: GlassTone.Cell);
-            UIKit.Dot(b.Content, "Colour", new Vector3(0f, 0f, TabletLayout.ZContent), 0.010f, c);
+            GlassButton b = TabletLayout.Button(RootT, "Swatch" + i, "", L + swatchW * 0.5f + i * (swatchW + G), swatchY, swatchW, swatchH,
+                () => PickColor(pick), tone: GlassTone.Cell);
+            UIKit.Dot(b.Content, "Colour", new Vector3(0f, 0f, TabletLayout.ZContent), 0.009f, c);
             _swatches[i] = b;
         }
 
         // HUE (fine adjust) and TEXT WEIGHT steppers.
         const float btnH = 0.015f;
-        float stepCapY = rowTop - swatchH - G - swatchH * 0.5f - 0.0065f;
+        float halfW = (TabletLayout.InnerWidth - 0.010f) * 0.5f;
+        const float rightL = L + (TabletLayout.InnerWidth + 0.010f) * 0.5f;
+        float stepCapY = swatchY - swatchH * 0.5f - 0.0065f;
         float stepY = stepCapY - 0.0055f - btnH * 0.5f;
         _hueValue = SettingsPage.Stepper(RootT, "Hue", "FINE HUE", L, stepCapY, stepY, halfW, btnH, () => StepHue(-1), () => StepHue(+1));
         _weightValue = SettingsPage.Stepper(RootT, "Weight", "TEXT WEIGHT", rightL, stepCapY, stepY, halfW, btnH,
             () => StepWeight(-1), () => StepWeight(+1));
 
-        // Footer: current colour + RESET.
-        const float footH = 0.014f;
+        // Footer: MENU floating or handheld, HAND LOCK (handheld only), and RESET.
+        const float footH = 0.014f, menuCapW = 0.030f, pickW = 0.058f, resetW = 0.056f;
         float footY = TabletLayout.ContentBottom + footH * 0.5f;
-        var preview = UIKit.Dot(RootT, "Preview", new Vector3(L + 0.006f, footY, TabletLayout.ZContent), 0.010f, GlassTheme.Accent);
-        _preview = TabletLayout.DotRenderer(preview);
-        _current = TabletLayout.Text(RootT, "Current", L + 0.014f, footY, 0.12f, footH, 0.6f, TextAlignmentOptions.Left, GlassTheme.Text);
-        const float resetW = 0.06f;
+        TabletLayout.Text(RootT, "MenuCaption", L, footY, menuCapW, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "MENU");
+        _floating = Pick("Floating", "FLOATING", L + menuCapW, () => PickHeld(false));
+        _handheld = Pick("Handheld", "HANDHELD", L + menuCapW + pickW + G, () => PickHeld(true));
+        _handLock = Pick("HandLock", "HAND LOCK", L + menuCapW + 2f * (pickW + G), ToggleHandLock);
         TabletLayout.Button(RootT, "Reset", "RESET", R - resetW * 0.5f, footY, resetW, footH, Reset, 0.55f);
+
+        GlassButton Pick(string name, string label, float left, Action onPress) =>
+            TabletLayout.Fit(TabletLayout.Button(RootT, name, label, left + pickW * 0.5f, footY, pickW, footH, onPress, 0.55f));
     }
 
     private void PickStyle(UiStyle style)
@@ -2313,6 +2306,13 @@ internal sealed class ThemePage : TabletPage
     private void PickHeld(bool held)
     {
         Settings.MenuHandheld.Value = held;
+        Owner.RefreshNow(force: false);
+    }
+
+    /// <summary>Fixes the held menu to the hand, or lets it face you again (<see cref="TabletController"/> watches this too).</summary>
+    private void ToggleHandLock()
+    {
+        Settings.MenuHandLock.Value = !Settings.MenuHandLock.Value;
         Owner.RefreshNow(force: false);
     }
 
@@ -2349,19 +2349,16 @@ internal sealed class ThemePage : TabletPage
 
     public override void Refresh(bool force)
     {
-        int style = (int)GlassTheme.Style;
-        if (force || style != _shownStyle)
-        {
-            _shownStyle = style;
-            for (int i = 0; i < _styles.Length; i++)
-                _styles[i].Toggled = i == style;
-        }
-        int held = Settings.MenuHandheld.Value ? 1 : 0;
+        _themes.Show(GlassTheme.Style);
+        bool inHand = Settings.MenuHandheld.Value, locked = Settings.MenuHandLock.Value;
+        int held = (inHand ? 1 : 0) + (locked ? 2 : 0);
         if (force || held != _shownHeld)
         {
             _shownHeld = held;
-            _floating.Toggled = held == 0;
-            _handheld.Toggled = held == 1;
+            _floating.Toggled = !inHand;
+            _handheld.Toggled = inHand;
+            _handLock.Toggled = locked;
+            _handLock.Interactable = inHand;
         }
 
         Color accent = GlassTheme.Accent;
@@ -2370,8 +2367,6 @@ internal sealed class ThemePage : TabletPage
         {
             _shownHex = hex;
             _hueValue.SetText(hex);
-            _current.SetText("CURRENT  " + hex);
-            TabletLayout.SetDotColor(_preview, accent);
             for (int i = 0; i < _swatches.Length; i++)
                 _swatches[i].Toggled = string.Equals(GlassTheme.ToHex(_presetColors[i]), hex, StringComparison.Ordinal);
         }

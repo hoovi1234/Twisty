@@ -11,7 +11,7 @@ namespace Twisty.UI;
 
 /// <summary>
 /// Panel tints; each is one shared material per band and nesting depth (see <see cref="GlassTheme"/>). Scrim is plain
-/// translucent black, for dimming what lies behind an overlay. The last three only differ under <see cref="UiStyle.Sakuraa"/>:
+/// translucent black, for dimming what lies behind an overlay. The last three only differ outside <see cref="UiStyle.Twisty"/>:
 /// Cell is a raised panel that isn't a button, Tile a page icon's button (both look like Raised under Twisty), and Chip a
 /// dark patch that keeps status-coloured text readable on a coloured button (not drawn under Twisty).
 /// </summary>
@@ -24,6 +24,8 @@ public enum UiStyle
     Twisty = 0,
     /// <summary>Flat, nearly square dark panels, blue buttons, purple selections, pink page icons, the page's name along the bottom.</summary>
     Sakuraa = 1,
+    /// <summary>Sakuraa's layout in wooden boards, with white cube buttons like the city's cosmetics shop that are red when on.</summary>
+    Wood = 2,
 }
 
 /// <summary>
@@ -44,9 +46,10 @@ public enum UiStyle
 /// seen from -Z) and are additionally rendered double-sided (cull off) as a safety net.
 /// </para>
 /// <para>
-/// <b>Styles.</b> <see cref="ApplyStyle"/> switches live between the glass and the flat Sakuraa look: the shared
-/// materials of the tablet and overlay bands swap texture and colours in place, and every panel takes its mesh with the
-/// style's corner radius. Band 0 (nametags, Jarvis's caption, alerts) stays glass and only takes the accent.
+/// <b>Styles.</b> <see cref="ApplyStyle"/> switches live between the glass, the flat Sakuraa look and Wood: the shared
+/// materials of the tablet and overlay bands swap texture and colours in place, and every panel takes its mesh for the
+/// style (<see cref="PanelMesh"/>: a nine-slice, or in Wood a board, a well or a cube from <see cref="WoodArt"/>).
+/// Band 0 (nametags, Jarvis's caption, alerts) stays glass and only takes the accent.
 /// </para>
 /// </summary>
 public static class GlassTheme
@@ -58,9 +61,12 @@ public static class GlassTheme
 
     /// <summary>Sakuraa's default accent (purple), #B45CD6.</summary>
     private static readonly Color SakuraaDefaultAccent = new(180f / 255f, 92f / 255f, 214f / 255f, 1f);
+
+    /// <summary>Wood's default accent, #FF1E1E: the full red of a pressed shop button.</summary>
+    private static readonly Color WoodDefaultAccent = new(1f, 30f / 255f, 30f / 255f, 1f);
     public static readonly Color Text = new(1f, 0.96f, 0.96f, 1f);
 
-    /// <summary>Secondary text: white tinted a little toward the accent. Follows <see cref="ApplyAccent"/>.</summary>
+    /// <summary>Secondary text: white tinted a little toward the accent (tan in Wood). Follows <see cref="ApplyAccent"/>.</summary>
     public static Color TextDim => s_textDim;
     public static readonly Color Good = new(0.42f, 1f, 0.58f, 1f);
     public static readonly Color Warn = new(1f, 0.78f, 0.28f, 1f);
@@ -120,12 +126,16 @@ public static class GlassTheme
     private static readonly Dictionary<int, Material> s_solids = new();
     private static readonly MaterialPropertyBlock s_tint = new();
     private static readonly Dictionary<(int w, int h, int r), Mesh> s_nineSlices = new();
+    private static readonly Dictionary<(Build kind, int w, int h), Mesh> s_woodMeshes = new();
 
     private static Shader? s_shader;
     private static ShaderKind s_shaderKind;
     private static bool s_shaderResolved;
     private static Texture2D? s_glassTex;
     private static Texture2D? s_flatTex;
+    private static Texture2D? s_plankTex;
+    private static System.Threading.Tasks.Task<Color32[]>? s_plankBake;
+    private static Texture2D? s_rampTex;
     private static Texture2D? s_glowTex;
     private static readonly Dictionary<(int w, int h, int r), Mesh> s_glowMeshes = new();
     private static Material? s_laser;
@@ -260,10 +270,11 @@ public static class GlassTheme
         if (m != null)
             return m;
 
-        Texture2D tex = PanelTexture(b);
+        Texture2D tex = PanelTexture((GlassTone)t, b);
         // Premultiplied: the baked texture already holds colour * coverage, plus additive highlights.
         m = CreateTransparent($"Twisty_Glass_{(GlassTone)t}_{d}_b{b}", BlendMode.One, BlendMode.OneMinusSrcAlpha,
             QueueGlass + d + b * QueueBandStep, ToneTint((GlassTone)t, b), tex, false);
+        SetPanelCull(m, (GlassTone)t, b);
         s_panels[index] = m;
         return m;
     }
@@ -385,6 +396,9 @@ public static class GlassTheme
         foreach (Mesh mesh in s_nineSlices.Values)
             DestroySafe(mesh);
         s_nineSlices.Clear();
+        foreach (Mesh mesh in s_woodMeshes.Values)
+            DestroySafe(mesh);
+        s_woodMeshes.Clear();
         foreach (Mesh mesh in s_glowMeshes.Values)
             DestroySafe(mesh);
         s_glowMeshes.Clear();
@@ -397,6 +411,10 @@ public static class GlassTheme
         DestroySafe(s_glassTex);
         DestroySafe(s_flatTex);
         s_flatTex = null;
+        DestroySafe(s_plankTex);
+        s_plankTex = null;
+        DestroySafe(s_rampTex);
+        s_rampTex = null;
         DestroySafe(s_textMaterial);
         DestroySafe(s_tabletTextMaterial);
         s_tabletTextMaterial = null;
@@ -423,17 +441,31 @@ public static class GlassTheme
     /// <summary>Current look (<see cref="ApplyStyle"/>).</summary>
     internal static UiStyle Style => s_style;
 
-    /// <summary>True under the flat Sakuraa look.</summary>
-    internal static bool Flat => s_style == UiStyle.Sakuraa;
+    /// <summary>True in the opaque looks (Sakuraa and Wood), which share a layout: icon strip beside the menu, page name below.</summary>
+    internal static bool Flat => s_style != UiStyle.Twisty;
+
+    /// <summary>True in the Wood look.</summary>
+    internal static bool Wooden => s_style == UiStyle.Wood;
 
     /// <summary>The current style's own default accent, for RESET.</summary>
-    internal static Color StyleAccent => Flat ? SakuraaDefaultAccent : DefaultAccent;
+    internal static Color StyleAccent => DefaultAccentOf(s_style);
 
-    /// <summary>Page titles and tab marks: the accent, washed toward white.</summary>
-    internal static Color TitleColor => new(Mathf.Lerp(s_accentN.r, 1f, 0.45f), Mathf.Lerp(s_accentN.g, 1f, 0.45f), Mathf.Lerp(s_accentN.b, 1f, 0.45f), 1f);
+    private static Color DefaultAccentOf(UiStyle style) => style switch
+    {
+        UiStyle.Sakuraa => SakuraaDefaultAccent,
+        UiStyle.Wood => WoodDefaultAccent,
+        _ => DefaultAccent,
+    };
 
-    /// <summary>Whether panels in a render-queue band take the current style's flat look (band 0 is always glass).</summary>
+    /// <summary>Page titles and tab marks: the accent, washed toward white (cream on wood).</summary>
+    internal static Color TitleColor => Wooden
+        ? new Color(1f, 0.92f, 0.79f, 1f)
+        : new Color(Mathf.Lerp(s_accentN.r, 1f, 0.45f), Mathf.Lerp(s_accentN.g, 1f, 0.45f), Mathf.Lerp(s_accentN.b, 1f, 0.45f), 1f);
+
+    /// <summary>Whether panels in a render-queue band take the current style's opaque look (band 0 is always glass).</summary>
     internal static bool FlatBand(int band) => Flat && band > 0;
+
+    private static bool WoodBand(int band) => Wooden && band > 0;
 
     /// <summary>
     /// A panel's corner radius in the current style. Sakuraa squares buttons and small panels off and halves the big
@@ -446,20 +478,46 @@ public static class GlassTheme
         return radius < 0.013f ? Mathf.Min(radius, 0.0025f) : radius * 0.55f;
     }
 
-    /// <summary>Each style keeps its own accent, so switching never loses the other's.</summary>
-    private static BepInEx.Configuration.ConfigEntry<string>? AccentSetting =>
-        Flat ? Twisty.Config.Settings.SakuraaAccent : Twisty.Config.Settings.AccentColor;
+    /// <summary>
+    /// Colour of text and icons on a button of <paramref name="tone"/>. Wood's cubes are white until they are on, so what
+    /// is on them is dark, and red on a danger button; everywhere else it is the usual text colour.
+    /// </summary>
+    internal static Color ButtonInk(GlassTone tone, int band, bool dim)
+    {
+        if (!WoodBand(band) || KindOf(tone) != Build.Cube || tone is GlassTone.Accent or GlassTone.Pressed)
+            return dim ? s_textDim : Text;
+        if (tone == GlassTone.Danger)
+            return dim ? new Color(0.55f, 0.20f, 0.18f, 1f) : new Color(0.56f, 0.03f, 0.05f, 1f);
+        return dim ? new Color(0.36f, 0.30f, 0.25f, 1f) : new Color(0.13f, 0.10f, 0.08f, 1f);
+    }
 
-    private static Color SavedAccent() => TryParseHex(AccentSetting?.Value, out Color parsed) ? parsed : StyleAccent;
+    /// <summary>How far (local z) a button of <paramref name="tone"/> rests from its place: Wood's cubes stand out of the board.</summary>
+    internal static float ButtonRest(GlassTone tone, int band) =>
+        WoodBand(band) && KindOf(tone) == Build.Cube ? -WoodArt.CubeLift : 0f;
+
+    /// <summary>Each style keeps its own accent, so switching never loses the others'.</summary>
+    private static BepInEx.Configuration.ConfigEntry<string>? AccentSettingOf(UiStyle style) => style switch
+    {
+        UiStyle.Sakuraa => Twisty.Config.Settings.SakuraaAccent,
+        UiStyle.Wood => Twisty.Config.Settings.WoodAccent,
+        _ => Twisty.Config.Settings.AccentColor,
+    };
+
+    /// <summary>The accent picked in a style, or its default.</summary>
+    internal static Color SavedAccent(UiStyle style) =>
+        TryParseHex(AccentSettingOf(style)?.Value, out Color parsed) ? parsed : DefaultAccentOf(style);
 
     /// <summary>Reads the style, accent and text weight from the config. Creates nothing; safe before <see cref="TryInit"/>.</summary>
     internal static void LoadThemeSettings()
     {
-        s_style = Twisty.Config.Settings.ThemeStyle != null && Twisty.Config.Settings.ThemeStyle.Value == (int)UiStyle.Sakuraa
-            ? UiStyle.Sakuraa
-            : UiStyle.Twisty;
+        s_style = Twisty.Config.Settings.ThemeStyle?.Value switch
+        {
+            (int)UiStyle.Sakuraa => UiStyle.Sakuraa,
+            (int)UiStyle.Wood => UiStyle.Wood,
+            _ => UiStyle.Twisty,
+        };
         int weight = Twisty.Config.Settings.TextWeight != null ? Twisty.Config.Settings.TextWeight.Value : 1;
-        ApplyAccent(SavedAccent(), save: false);
+        ApplyAccent(SavedAccent(s_style), save: false);
         ApplyTextWeight(weight, save: false);
     }
 
@@ -480,17 +538,21 @@ public static class GlassTheme
             Material? m = s_panels[i];
             if (m == null)
                 continue;
-            Texture2D tex = PanelTexture(BandOf(i));
+            Texture2D tex = PanelTexture(ToneOf(i), BandOf(i));
             if (m.HasProperty(IdBaseMap))
                 m.SetTexture(IdBaseMap, tex);
             else if (!m.HasProperty(IdSrcBlend))
                 m.mainTexture = tex;
+            SetPanelCull(m, ToneOf(i), BandOf(i));
         }
-        ApplyAccent(SavedAccent(), save: false);   // re-tints every panel material too
+        ApplyAccent(SavedAccent(s_style), save: false);   // re-tints every panel material too
 
         GlassPanel[] panels = Resources.FindObjectsOfTypeAll<GlassPanel>();
         for (int i = 0; i < panels.Length; i++)
             panels[i].Restyle();
+        GlassButton[] buttons = Resources.FindObjectsOfTypeAll<GlassButton>();
+        for (int i = 0; i < buttons.Length; i++)
+            buttons[i].Restyle();
         GlassHalo[] halos = Resources.FindObjectsOfTypeAll<GlassHalo>();
         for (int i = 0; i < halos.Length; i++)
             halos[i].Restyle();
@@ -518,13 +580,13 @@ public static class GlassTheme
     {
         accent.a = 1f;
         Color oldDim = s_textDim;
-        bool changed = !ApproxEqual(accent, s_accent);
 
+        s_textDim = Wooden ? new Color(0.90f, 0.80f, 0.66f, 0.92f) : DimFor(Normalise(accent));
+        bool changed = !ApproxEqual(accent, s_accent) || !ApproxEqual(oldDim, s_textDim);
         s_accent = accent;
         s_accentN = Normalise(accent);
-        s_textDim = DimFor(s_accentN);
 
-        if (save && AccentSetting is { } setting)
+        if (save && AccentSettingOf(s_style) is { } setting)
             setting.Value = ToHex(accent);
 
         for (int i = 0; i < s_panels.Length; i++)
@@ -689,6 +751,54 @@ public static class GlassTheme
         return Camera.main;
     }
 
+    /// <summary>What a panel is made of in the Wood look.</summary>
+    private enum Build { Plain, Shadow, Board, Cell, Well, Cube }
+
+    private static Build KindOf(GlassTone tone) => tone switch
+    {
+        GlassTone.Base => Build.Board,
+        GlassTone.Cell => Build.Cell,
+        GlassTone.Dark => Build.Well,
+        GlassTone.Scrim => Build.Shadow,
+        GlassTone.Chip => Build.Plain,
+        _ => Build.Cube,
+    };
+
+    /// <summary>
+    /// A panel's mesh in the current style, by size, corner radius (as it was made) and, in Wood, tone. Cached; shared,
+    /// never modify.
+    /// </summary>
+    internal static Mesh PanelMesh(GlassTone tone, Vector2 size, float radius, int band)
+    {
+        Build kind = WoodBand(band) ? KindOf(tone) : Build.Plain;
+        if (kind == Build.Plain)
+            return NineSlice(size, StyleRadius(radius, band));
+
+        float w = Mathf.Max(0.0005f, Mathf.Abs(size.x));
+        float h = Mathf.Max(0.0005f, Mathf.Abs(size.y));
+        var key = (kind, Mathf.RoundToInt(w * 10000f), Mathf.RoundToInt(h * 10000f));
+        if (s_woodMeshes.TryGetValue(key, out Mesh? cached) && cached != null)
+            return cached;
+
+        WoodArt.Shape shape = kind switch
+        {
+            Build.Board => WoodArt.Board(w, h, 0.0016f, 0.007f),
+            Build.Cell => WoodArt.Board(w, h, 0.0009f, 0.003f),
+            Build.Well => WoodArt.Well(w, h),
+            Build.Shadow => WoodArt.Shadow(w, h),
+            _ => WoodArt.Cube(w, h),
+        };
+        var mesh = new Mesh { name = "Twisty_Wood" + kind, hideFlags = HideFlags.HideAndDontSave };
+        mesh.SetVertices(shape.Verts);
+        mesh.SetUVs(0, shape.Uvs);
+        mesh.SetTriangles(shape.Tris, 0);
+        mesh.RecalculateNormals();
+        mesh.RecalculateBounds();
+        mesh.UploadMeshData(true);
+        s_woodMeshes[key] = mesh;
+        return mesh;
+    }
+
     /// <summary>
     /// 9-slice glass mesh for a panel of <paramref name="size"/> metres with corner <paramref name="radius"/>
     /// (clamped to half the shorter side). Cached by size/radius at 0.1 mm resolution; shared, never modify.
@@ -823,7 +933,7 @@ public static class GlassTheme
     // Alpha scales how much of the background is covered; keep tint.a * 0.9 (max texel alpha) <= 1.
     // The accent tones are the normalised accent washed toward white by w and scaled by k; with the default red
     // they reproduce the original hand-tuned values. Danger / Ok / Warn are status colours and stay fixed.
-    private static Color ToneTint(GlassTone tone, int band) => FlatBand(band) ? FlatTint(tone) : tone switch
+    private static Color ToneTint(GlassTone tone, int band) => WoodBand(band) ? WoodTint(tone) : FlatBand(band) ? FlatTint(tone) : tone switch
     {
         GlassTone.Base => AccentMix(0.15f, 1.07f, 1.00f),
         GlassTone.Raised or GlassTone.Cell or GlassTone.Tile => AccentMix(0.25f, 1.20f, 1.00f),
@@ -857,6 +967,34 @@ public static class GlassTheme
         GlassTone.Scrim => new Color(0f, 0f, 0f, 0.78f),
         _ => new Color(0.129f, 0.082f, 0.102f, 1f),                   // #21151A
     };
+
+    // Wood: the planks and the cube's light are in the textures, whose faces are about two thirds and three quarters bright,
+    // so these run above 1. A cube is white until it is on, then the accent (full red by default). Danger and Warn buttons
+    // rest on a pale tint, so only a button that is on is ever solid red.
+    private static Color WoodTint(GlassTone tone) => tone switch
+    {
+        GlassTone.Raised or GlassTone.Tile => new Color(1.02f, 1.00f, 0.96f, 1f),
+        GlassTone.Hover => new Color(1.16f, 1.15f, 1.12f, 1f),
+        GlassTone.Accent => WoodAccent(0f),
+        GlassTone.Pressed => WoodAccent(0.12f),
+        GlassTone.Danger => new Color(1.08f, 0.76f, 0.72f, 1f),
+        GlassTone.Ok => new Color(0.74f, 1.02f, 0.78f, 1f),
+        GlassTone.Warn => new Color(1.09f, 0.92f, 0.58f, 1f),
+        GlassTone.Cell => new Color(0.66f, 0.44f, 0.27f, 1f),
+        GlassTone.Dark => new Color(0.36f, 0.225f, 0.135f, 1f),
+        GlassTone.Chip => new Color(0.11f, 0.075f, 0.05f, 1f),
+        GlassTone.Scrim => new Color(0f, 0f, 0f, 0.78f),
+        _ => new Color(0.57f, 0.365f, 0.215f, 1f),
+    };
+
+    /// <summary>The accent at full strength, held back only where a light one would drown the white label on it.</summary>
+    private static Color WoodAccent(float towardWhite)
+    {
+        Color a = s_accentN;
+        float lum = 0.2126f * a.r + 0.7152f * a.g + 0.0722f * a.b;
+        float k = Mathf.Min(1.2f, 0.56f / Mathf.Max(lum, 0.01f));
+        return new Color(Mathf.Lerp(a.r * k, 1f, towardWhite), Mathf.Lerp(a.g * k, 1f, towardWhite), Mathf.Lerp(a.b * k, 1f, towardWhite), 1f);
+    }
 
     /// <summary>The accent as a flat fill, held dark enough (yellow, lime) that the white labels on it stay readable.</summary>
     private static Color FlatAccent(float towardWhite)
@@ -978,7 +1116,73 @@ public static class GlassTheme
 
     // ------------------------------------------------------------------ glass texture
 
-    private static Texture2D PanelTexture(int band) => FlatBand(band) ? EnsureFlatTexture() : EnsureGlassTexture();
+    private static Texture2D PanelTexture(GlassTone tone, int band)
+    {
+        if (!FlatBand(band))
+            return EnsureGlassTexture();
+        return (Wooden ? KindOf(tone) : Build.Plain) switch
+        {
+            Build.Plain or Build.Shadow => EnsureFlatTexture(),
+            Build.Cube => EnsureRampTexture(),
+            _ => EnsurePlankTexture(),
+        };
+    }
+
+    /// <summary>Wood's boxes hide their far sides (nothing writes depth); flat panels show from both sides.</summary>
+    private static void SetPanelCull(Material m, GlassTone tone, int band)
+    {
+        if (m.HasProperty(IdCull))
+            m.SetFloat(IdCull, (float)(WoodBand(band) && KindOf(tone) != Build.Plain ? CullMode.Back : CullMode.Off));
+    }
+
+    /// <summary>The planks every board and well is cut from (<see cref="WoodArt.BakePlanks"/>); baked when Wood is first used.</summary>
+    private static Texture2D EnsurePlankTexture()
+    {
+        if (s_plankTex != null)
+            return s_plankTex;
+        var tex = new Texture2D(WoodArt.TexW, WoodArt.TexH, TextureFormat.RGBA32, true, true)
+        {
+            name = "Twisty_PlankTex",
+            wrapModeU = TextureWrapMode.Repeat,
+            wrapModeV = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Trilinear,
+            anisoLevel = 4,
+            hideFlags = HideFlags.HideAndDontSave,
+        };
+        PrepareWood();
+        tex.SetPixels32(s_plankBake!.Result);   // waits only if Wood was picked before it was done
+        s_plankBake = null;
+        tex.Apply(true, true);
+        s_plankTex = tex;
+        return tex;
+    }
+
+    /// <summary>Starts baking the planks in the background, so the first switch to Wood doesn't stall a frame.</summary>
+    internal static void PrepareWood()
+    {
+        if (s_plankTex != null || s_plankBake != null)
+            return;
+        bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
+        s_plankBake = System.Threading.Tasks.Task.Run(() => WoodArt.BakePlanks(linear));
+    }
+
+    /// <summary>The greys a cube's faces are lit with (<see cref="WoodArt.BakeRamp"/>).</summary>
+    private static Texture2D EnsureRampTexture()
+    {
+        if (s_rampTex != null)
+            return s_rampTex;
+        var tex = new Texture2D(WoodArt.RampW, 1, TextureFormat.RGBA32, false, true)
+        {
+            name = "Twisty_RampTex",
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Bilinear,
+            hideFlags = HideFlags.HideAndDontSave,
+        };
+        tex.SetPixels32(WoodArt.BakeRamp(QualitySettings.activeColorSpace == ColorSpace.Linear));
+        tex.Apply(false, true);
+        s_rampTex = tex;
+        return tex;
+    }
 
     /// <summary>Sakuraa's panel: a plain white rounded rect with an antialiased edge, laid out like the glass one.</summary>
     private static Texture2D EnsureFlatTexture()
@@ -1316,7 +1520,9 @@ public static class GlassTheme
         {
             Color a = s_accentN;
             m.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.12f);
-            m.SetColor(ShaderUtilities.ID_OutlineColor, new Color(a.r * 0.17f, a.g * 0.17f, a.b * 0.17f, 0.85f));
+            m.SetColor(ShaderUtilities.ID_OutlineColor, Wooden
+                ? new Color(0.10f, 0.06f, 0.035f, 0.85f)
+                : new Color(a.r * 0.17f, a.g * 0.17f, a.b * 0.17f, 0.85f));
             m.EnableKeyword(ShaderUtilities.Keyword_Outline);
         }
         ShaderUtilities.UpdateShaderRatios(m);

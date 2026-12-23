@@ -19,7 +19,7 @@ namespace Twisty.UI;
 /// gorilla live (<see cref="PlayerPortrait"/>).
 /// <para>
 /// With <c>Tablet.Handheld</c> it is held instead: Y puts it in the left hand, B in the right, and the other hand points
-/// at it or presses its buttons with a fingertip. The Sakuraa style (<see cref="UiStyle"/>) rearranges it a little: see
+/// at it or presses its buttons with a fingertip. The Sakuraa and Wood styles (<see cref="UiStyle"/>) rearrange it a little: see
 /// <see cref="TabletHeader"/> and <see cref="ApplyLayout"/>.
 /// </para>
 /// <para>
@@ -64,6 +64,8 @@ public sealed class TabletController : MonoBehaviour
     private const float HoldToward = 0.04f;
     private const float HoldPosRate = 25f;
     private const float HoldRotRate = 18f;
+    private const float LockRotRate = 30f;           // hand lock: only enough smoothing to take the jitter out
+    private const float LockDelay = 0.4f;            // it goes on facing you this long after opening, while the hand comes up
     private const float FingerPeekDepth = 0.025f;
 
     // ---- state --------------------------------------------------------------------------------------------
@@ -98,6 +100,11 @@ public sealed class TabletController : MonoBehaviour
     private bool _handheld;
     private Vector3 _holdPosL;
     private Quaternion _holdRotL = Quaternion.identity;
+    // hand lock: the smoothed hand (same frame), and where the menu sits in it (position per unit of menu scale)
+    private bool _handLocked;
+    private float _lockAt;
+    private Vector3 _handPosL, _lockPos;
+    private Quaternion _handRotL = Quaternion.identity, _lockRot = Quaternion.identity;
     private readonly ButtonPresser _presser = new();
 
     // open/close spring (0 closed .. 1 open, overshoots on the way in)
@@ -338,7 +345,7 @@ public sealed class TabletController : MonoBehaviour
             _mirrorCam.enabled = true;
     }
 
-    // Sakuraa's icon strip sits beside the face: the mirror pulls back, keeping its aspect, and centres on both.
+    // The icon strip (Sakuraa, Wood) sits beside the face: the mirror pulls back, keeping its aspect, and centres on both.
     private static float MirrorReach => GlassTheme.Flat ? TabletLayout.RailReach : 0f;
     private static float MirrorZoom => MirrorMargin * (TabletLayout.Width + MirrorReach) / TabletLayout.Width;
     private static float MirrorCenterX => MirrorReach * 0.5f;
@@ -628,7 +635,7 @@ public sealed class TabletController : MonoBehaviour
     }
 
     /// <summary>
-    /// The parts of the layout that depend on the style: where the tabs are, how high the pages sit (Sakuraa has no tab
+    /// The parts of the layout that depend on the style: where the tabs are, how high the pages sit (Sakuraa and Wood have no tab
     /// row above them, and the page's name below) and which side the player card is on.
     /// </summary>
     private void ApplyLayout()
@@ -641,7 +648,7 @@ public sealed class TabletController : MonoBehaviour
     }
 
     /// <summary>
-    /// The player card goes left of the floating Twisty menu and right of Sakuraa's, past its icon strip; a held menu has
+    /// The player card goes left of the floating Twisty menu and right of Sakuraa's and Wood's, past the icon strip; a held menu has
     /// it on the side away from the hand.
     /// </summary>
     private void PlaceCard()
@@ -883,7 +890,9 @@ public sealed class TabletController : MonoBehaviour
 
     /// <summary>
     /// Holds the menu at the hand, facing your head whatever the wrist does, so it stays readable. Smoothed in the
-    /// player's turn frame, like the floating placement, so moving fast doesn't leave it behind.
+    /// player's turn frame, like the floating placement, so moving fast doesn't leave it behind. With
+    /// <c>Tablet.HandLock</c> it only faces you at first (<see cref="LockDelay"/> after opening or changing hands), then
+    /// keeps its place in the hand, turning and swinging with it; switched on while the menu is out, it locks as it is.
     /// </summary>
     private bool PlaceInHand(float dt, Transform head, Vector3 fpos, Quaternion frot, Quaternion inv)
     {
@@ -906,16 +915,41 @@ public sealed class TabletController : MonoBehaviour
 
         Vector3 posL = inv * (target - fpos);
         Quaternion rotL = inv * want;
+        // The controller's rotation, as the hand camera's grips use.
+        Transform? turn = HandInput.Controller(InLeftHand);
+        Vector3 handPosL = inv * (hand.position - fpos);
+        Quaternion handRotL = inv * (turn != null ? turn : hand).rotation;
+        bool wantLock = Settings.MenuHandLock != null && Settings.MenuHandLock.Value;
         if (_snapPlacement)
         {
             _holdPosL = posL;
             _holdRotL = rotL;
             _snapPlacement = false;
+            _handLocked = false;
+            _lockAt = Time.unscaledTime + LockDelay;
+        }
+        else if (wantLock && _handLocked)
+        {
+            _handPosL = Vector3.Lerp(_handPosL, handPosL, 1f - Mathf.Exp(-HoldPosRate * dt));
+            _handRotL = Quaternion.Slerp(_handRotL, handRotL, 1f - Mathf.Exp(-LockRotRate * dt));
+            _holdPosL = _handPosL + _handRotL * (_lockPos * total);
+            _holdRotL = _handRotL * _lockRot;
         }
         else
         {
+            _handLocked = false;
             _holdPosL = Vector3.Lerp(_holdPosL, posL, 1f - Mathf.Exp(-HoldPosRate * dt));
             _holdRotL = Quaternion.Slerp(_holdRotL, rotL, 1f - Mathf.Exp(-HoldRotRate * dt));
+            if (wantLock && Time.unscaledTime >= _lockAt)
+            {
+                // From where it shows right now, so it doesn't jump.
+                _handLocked = true;
+                _handPosL = handPosL;
+                _handRotL = handRotL;
+                Quaternion toHand = Quaternion.Inverse(handRotL);
+                _lockPos = toHand * (_holdPosL - handPosL) / total;
+                _lockRot = toHand * _holdRotL;
+            }
         }
         _rootT!.SetPositionAndRotation(fpos + frot * _holdPosL, frot * _holdRotL);
         _rootT.localScale = new Vector3(total, total, total);
@@ -1044,7 +1078,7 @@ public sealed class TabletController : MonoBehaviour
 
 /// <summary>
 /// Header (wordmark, room info, LASER toggle) and the page tabs: a row with a sliding indicator, or, in the Sakuraa
-/// style, a strip of pink icon tiles beside the menu and the page's name along its bottom edge. Both sets exist;
+/// and Wood styles, a strip of icon tiles beside the menu and the page's name along its bottom edge. Both sets exist;
 /// <see cref="ApplyStyle"/> shows one.
 /// </summary>
 internal sealed class TabletHeader
@@ -1140,7 +1174,7 @@ internal sealed class TabletHeader
         _indicatorR.sharedMaterial = GlassTheme.SolidWhite(1);
         GlassTheme.Configure(_indicatorR);
 
-        // Sakuraa: the icon strip and the page's name.
+        // Sakuraa and Wood: the icon strip and the page's name.
         const float tile = 0.022f, tileGap = 0.0045f, railPad = 0.004f;
         float railH = TabNames.Length * tile + (TabNames.Length - 1) * tileGap + 2f * railPad;
         var railSize = new Vector2(TabletLayout.RailW, railH);
@@ -1163,7 +1197,7 @@ internal sealed class TabletHeader
             MeshRenderer ir = icon.AddComponent<MeshRenderer>();
             ir.sharedMaterial = GlassTheme.SolidWhite(1);
             GlassTheme.Configure(ir);
-            GlassTheme.TintDot(ir, GlassTheme.Text);
+            _railTabs[i].AddInk(ir);
         }
         _title = TabletLayout.Text(root, "Title", L, TabletLayout.FlatTitleY, TabletLayout.InnerWidth, 0.020f, 1.25f,
             TextAlignmentOptions.Center, GlassTheme.TitleColor);
