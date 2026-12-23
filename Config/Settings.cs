@@ -201,8 +201,8 @@ public static class Settings
             + "clicks. That stick doesn't turn you meanwhile; the other one still does. Off: the sticks are left alone.");
         MenuFollow = cfg.Bind(TabletSection, "FollowView", true,
             "The floating menu drifts back in front of you when you turn away from it. Off: it stays where it opened until you press Y or B.");
-        MenuHandheld = cfg.Bind(TabletSection, "Handheld", false,
-            "Hold the menu in your hand instead of having it float in front of you: Y holds it in the left hand, B in the right. "
+        MenuHandheld = cfg.Bind(TabletSection, "Handheld", true,
+            "Hold the menu in your hand (off: it floats in front of you): Y holds it in the left hand, B in the right. "
             + "Point at it with the other hand's laser, or press its buttons with that hand's fingertip. The menu's THEME page switches it.");
         MenuHandLock = cfg.Bind(TabletSection, "HandLock", false,
             "With Handheld: the menu is fixed to the hand holding it, so it turns when you turn that hand. It keeps the angle it had when you "
@@ -216,14 +216,14 @@ public static class Settings
             new ConfigDescription("How much of the player's surroundings the Inspect card shows: 0 close, 1 4 m, 2 10 m, 3 20 m. The card's RANGE button changes it.",
                 new AcceptableValueRange<int>(0, 3)));
 
-        ThemeStyle = cfg.Bind(ThemeSection, "Style", 0,
+        ThemeStyle = cfg.Bind(ThemeSection, "Style", 2,
             new ConfigDescription("Look of the menu, the inspect card, the hand camera and the nametags: 0 Twisty, 1 Sakuraa, 2 Wood. The menu's THEME page switches it.",
                 new AcceptableValueRange<int>(0, 2)));
         AccentColor = cfg.Bind(ThemeSection, "AccentColor", "#EB2B36",
             "Accent colour of the Twisty theme (glass UI and laser), as #RRGGBB. The menu's THEME page changes it.");
         SakuraaAccent = cfg.Bind(ThemeSection, "SakuraaAccent", "#B45CD6",
             "Accent colour of the Sakuraa theme (selected buttons, page titles and laser), as #RRGGBB. The menu's THEME page changes it.");
-        WoodAccent = cfg.Bind(ThemeSection, "WoodAccent", "#FF1E1E",
+        WoodAccent = cfg.Bind(ThemeSection, "WoodAccent", "#EB2B36",
             "Accent colour of the Wood theme (buttons that are on, and the laser), as #RRGGBB. The menu's THEME page changes it.");
         TextWeight = cfg.Bind(ThemeSection, "TextWeight", 1,
             new ConfigDescription("UI text thickness: 0 = normal, 1 = bold, 2 = heavy.",

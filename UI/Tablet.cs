@@ -815,10 +815,11 @@ public sealed class TabletController : MonoBehaviour
         _portrait = new PlayerPortrait(_bodyT);
         Cursor = new StickCursor(_rootT, background);
 
-        // The back, which you see by turning your hand with the menu locked to it.
+        // The back, which you see by turning your hand with the menu locked to it. The link is at the top: the hand holding
+        // the menu covers a bottom corner.
         Transform back = UIKit.Back(background, size, TabletLayout.OuterRadius);
-        TabletLayout.Text(back, "Link", TabletLayout.Left, TabletLayout.Bottom + 0.004f, TabletLayout.InnerWidth, 0.010f, 0.5f,
-            TextAlignmentOptions.Right, GlassTheme.Text, Constants.Link);
+        TabletLayout.Text(back, "Link", TabletLayout.Left, TabletLayout.Top - 0.004f, TabletLayout.InnerWidth, 0.014f, 0.8f,
+            TextAlignmentOptions.Left, GlassTheme.Text, Constants.Link);
         ApplyLayout();
 
         _root.SetActive(IsOpen || _closing);

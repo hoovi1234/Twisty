@@ -57,14 +57,12 @@ public static class GlassTheme
 {
     // ------------------------------------------------------------------ palette (sRGB)
 
-    /// <summary>The default accent (the original red glass), #EB2B36.</summary>
+    /// <summary>The default accent of Wood and Twisty (red), #EB2B36.</summary>
     public static readonly Color DefaultAccent = new(235f / 255f, 43f / 255f, 54f / 255f, 1f);
 
     /// <summary>Sakuraa's default accent (purple), #B45CD6.</summary>
     private static readonly Color SakuraaDefaultAccent = new(180f / 255f, 92f / 255f, 214f / 255f, 1f);
 
-    /// <summary>Wood's default accent, #FF1E1E: the full red of a pressed shop button.</summary>
-    private static readonly Color WoodDefaultAccent = new(1f, 30f / 255f, 30f / 255f, 1f);
     public static readonly Color Text = new(1f, 0.96f, 0.96f, 1f);
 
     /// <summary>Secondary text: white tinted a little toward the accent (tan in Wood). Follows <see cref="ApplyAccent"/>.</summary>
@@ -491,7 +489,6 @@ public static class GlassTheme
     private static Color DefaultAccentOf(UiStyle style) => style switch
     {
         UiStyle.Sakuraa => SakuraaDefaultAccent,
-        UiStyle.Wood => WoodDefaultAccent,
         _ => DefaultAccent,
     };
 

@@ -30,7 +30,7 @@ Name, platform and FPS over every player. The number counts their flags. A flag 
   </tr>
 </table>
 
-<sub>Pictures are drawn from the mod's own shapes and colours, not in-game screenshots. The stick cursor, each theme's own sounds and the menu's solid back are in the <a href="https://github.com/hoovi1234/Twisty/releases">pre-releases</a> for now.</sub>
+<sub>Pictures are drawn from the mod's own shapes and colours, not in-game screenshots. The stick cursor, each theme's own sounds, the menu's solid back and WOOD as the default are in the <a href="https://github.com/hoovi1234/Twisty/releases">pre-releases</a> for now.</sub>
 
 ## What's inside
 
@@ -48,7 +48,7 @@ Name, platform and FPS over every player. The number counts their flags. A flag 
   <tr>
     <td align="center" valign="top"><a href="docs/GUIDE.md#features"><img src="docs/images/icon-lobby.webp" alt="" width="72"></a><br><b>Lobby</b><br>Hop, join by code, pick queue and mode</td>
     <td align="center" valign="top"><a href="docs/GUIDE.md#features"><img src="docs/images/icon-world.webp" alt="" width="72"></a><br><b>World</b><br>Time, weather, music and demo bots, just for you</td>
-    <td align="center" valign="top"><a href="docs/GUIDE.md#features"><img src="docs/images/icon-theme.webp" alt="" width="72"></a><br><b>Your way</b><br>Floating or in your hand, in any accent colour</td>
+    <td align="center" valign="top"><a href="docs/GUIDE.md#features"><img src="docs/images/icon-theme.webp" alt="" width="72"></a><br><b>Your way</b><br>In your hand or floating, in any accent colour</td>
   </tr>
 </table>
 
