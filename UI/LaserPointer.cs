@@ -605,7 +605,7 @@ public sealed class LaserPointer : MonoBehaviour
         PlayerTracker? tracker = PlayerTracker.Instance;
         if (tracker == null)
             return null;
-        IReadOnlyList<PlayerInfo> players = tracker.Players;
+        IReadOnlyList<PlayerInfo> players = tracker.Shown;
         if (players == null || players.Count == 0)
             return null;
 
@@ -619,33 +619,17 @@ public sealed class LaserPointer : MonoBehaviour
         for (int i = 0; i < players.Count; i++)
         {
             PlayerInfo info = players[i];
-            if (info == null)
-                continue;
-            VRRig rig = info.Rig;
-            if (rig == null || rig.isOfflineVRRig || !rig.gameObject.activeInHierarchy)
+            if (info == null || !PlayerBody.TryGet(info, out PlayerBody body))
                 continue;
 
-            float sf = rig.scaleFactor;
-            if (!(sf > 0.01f))
-                sf = 1f;
+            float sf = body.Scale;
             bool sticky = ReferenceEquals(info, Hovered);
             float tolerance = sticky ? StickyDeg : LockDeg;
 
             for (int part = 0; part < 2; part++)
             {
-                Vector3 center;
-                float radius;
-                if (part == 0)
-                {
-                    if (!TryHeadPosition(rig, out center))
-                        continue;
-                    radius = HeadRadius * sf;
-                }
-                else
-                {
-                    center = BodyPosition(rig);
-                    radius = BodyRadius * sf;
-                }
+                Vector3 center = part == 0 ? body.Head : body.Middle;
+                float radius = (part == 0 ? HeadRadius : BodyRadius) * sf;
 
                 Vector3 oc = center - origin;
                 float distSq = oc.sqrMagnitude;

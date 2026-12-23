@@ -112,10 +112,10 @@ public sealed class NametagManager : MonoBehaviour
         PlayerInfo? selected = tracker.Selected;
         float now = Time.unscaledTime;
 
-        // Mark: bind a tag to every tracked remote player.
+        // Mark: bind a tag to every tracked remote player (and demonstration bot).
         _frame++;
         int built = 0;
-        IReadOnlyList<PlayerInfo> players = tracker.Players;
+        IReadOnlyList<PlayerInfo> players = tracker.Shown;
         for (int i = 0; i < players.Count; i++)
         {
             PlayerInfo info = players[i];
@@ -362,27 +362,22 @@ public sealed class NametagManager : MonoBehaviour
         internal void Tick(Vector3 camPos, float maxDist, float userScale, int mask, bool highlighted, float now, StringBuilder sb)
         {
             PlayerInfo? info = Info;
-            VRRig? rig = info?.Rig;
-            if (info == null || rig == null || rig.isOfflineVRRig || !rig.gameObject.activeInHierarchy)
+            if (info == null || !PlayerBody.TryGet(info, out PlayerBody body))
             {
                 SetVisible(false);
                 return;
             }
 
             // Respect the game's own hiding (invisibility, hidden player meshes).
-            GameObject? anchor = rig.nameTagAnchor;
+            GameObject? anchor = info.Bot == null ? info.Rig.nameTagAnchor : null;
             if (anchor != null && !anchor.activeInHierarchy)
             {
                 SetVisible(false);
                 return;
             }
 
-            float sf = rig.scaleFactor;
-            if (!(sf > 0.01f) || sf > 50f)
-                sf = 1f;
-
-            Transform? head = rig.head != null ? rig.head.rigTarget : null;
-            Vector3 pos = head != null ? head.position : rig.transform.position;
+            float sf = body.Scale;
+            Vector3 pos = body.Head;
             pos.y += HeadOffset * sf;
 
             Vector3 toTag = pos - camPos;

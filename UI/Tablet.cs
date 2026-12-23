@@ -801,6 +801,13 @@ public sealed class TabletController : MonoBehaviour
         return page;
     }
 
+    /// <summary>A page added labels after it was built: the hover-to-read lookup needs to know them.</summary>
+    internal void PageGrew()
+    {
+        if (_rootT != null)
+            _peek?.Rescan(_rootT);
+    }
+
     private void ApplyPageVisibility()
     {
         EnsurePage((int)_page);

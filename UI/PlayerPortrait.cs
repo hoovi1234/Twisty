@@ -326,10 +326,9 @@ internal sealed class PlayerPortrait
         }
 
         int tenths = -1;
-        VRRig? rig = info.Rig;
         Transform? head = HandInput.Head;
-        if (rig != null && head != null && rig.gameObject.activeInHierarchy)
-            tenths = Mathf.Min(Mathf.RoundToInt((rig.transform.position - head.position).magnitude * 10f), 99999);
+        if (head != null && PlayerBody.TryGet(info, out PlayerBody body))
+            tenths = Mathf.Min(Mathf.RoundToInt((body.Root - head.position).magnitude * 10f), 99999);
         if (tenths != _tenthsShown)
         {
             _tenthsShown = tenths;
@@ -346,8 +345,7 @@ internal sealed class PlayerPortrait
 
     private void Film(PlayerInfo info, float dt)
     {
-        VRRig? rig = info.Rig;
-        bool visible = rig != null && !rig.isOfflineVRRig && rig.gameObject.activeInHierarchy;
+        bool visible = PlayerBody.TryGet(info, out PlayerBody gorilla);
         int v = visible ? 1 : 0;
         if (v != _visibleShown)
         {
@@ -382,7 +380,7 @@ internal sealed class PlayerPortrait
         float range = RangeMetres[RangeIndex];
         if (holo)
         {
-            Hologram3D(rig!, range > 0f ? range : HoloCloseRange);
+            Hologram3D(info, gorilla, range > 0f ? range : HoloCloseRange);
             return;
         }
 
@@ -397,14 +395,10 @@ internal sealed class PlayerPortrait
         if (!EnsureCamera())
             return;
 
-        float sf = rig!.scaleFactor;
-        if (!(sf > 0.01f) || float.IsNaN(sf))
-            sf = 1f;
-        Vector3 body = LaserPointer.BodyPosition(rig);
-        Vector3 head = LaserPointer.TryHeadPosition(rig, out Vector3 hp) ? hp : body + Vector3.up * 0.35f * sf;
-        Vector3 center = Vector3.Lerp(body, head, 0.4f);
+        float sf = gorilla.Scale;
+        Vector3 center = Vector3.Lerp(gorilla.Middle, gorilla.Head, 0.4f);
         Vector3 up = Vector3.up;
-        Vector3 fwd = Vector3.ProjectOnPlane(rig.transform.forward, up);
+        Vector3 fwd = Vector3.ProjectOnPlane(gorilla.Forward, up);
         if (fwd.sqrMagnitude < 1e-4f)
             fwd = Vector3.forward;
         fwd.Normalize();
@@ -443,23 +437,18 @@ internal sealed class PlayerPortrait
     }
 
     /// <summary>The 3D view: the same orbit as the camera's, so dragging and the drift work the same way.</summary>
-    private void Hologram3D(VRRig rig, float range)
+    private void Hologram3D(PlayerInfo info, in PlayerBody gorilla, float range)
     {
         if (_cam != null && _cam.enabled)
             _cam.enabled = false;
-        float sf = rig.scaleFactor;
-        if (!(sf > 0.01f) || float.IsNaN(sf))
-            sf = 1f;
-        Vector3 body = LaserPointer.BodyPosition(rig);
-        Vector3 head = LaserPointer.TryHeadPosition(rig, out Vector3 hp) ? hp : body + Vector3.up * 0.35f * sf;
-        Vector3 fwd = Vector3.ProjectOnPlane(rig.transform.forward, Vector3.up);
+        Vector3 fwd = Vector3.ProjectOnPlane(gorilla.Forward, Vector3.up);
         if (fwd.sqrMagnitude < 1e-4f)
             fwd = Vector3.forward;
         fwd.Normalize();
         Vector3 toViewer = Quaternion.AngleAxis(_yawSmooth, Vector3.up) * fwd;
         try
         {
-            _hologram.Update(rig, body, head, toViewer, range, sf);
+            _hologram.Update(info, gorilla.Middle, gorilla.Head, toViewer, range, gorilla.Scale);
         }
         catch (Exception ex)
         {

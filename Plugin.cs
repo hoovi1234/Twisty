@@ -44,6 +44,7 @@ public class Plugin : BaseUnityPlugin
 
         // Order matters: the tracker must exist before the components that read it.
         AddComponentSafe<PlayerTracker>(_root);
+        AddComponentSafe<Bots.BotManager>(_root);
         AddComponentSafe<NametagManager>(_root);
         AddComponentSafe<TabletController>(_root);
         AddComponentSafe<LaserPointer>(_root);

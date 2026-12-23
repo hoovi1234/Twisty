@@ -269,7 +269,7 @@ internal sealed class PlayersPage : TabletPage
     public override void Refresh(bool force)
     {
         PlayerTracker? tracker = PlayerTracker.Instance;
-        IReadOnlyList<PlayerInfo>? players = tracker?.Players;
+        IReadOnlyList<PlayerInfo>? players = tracker?.Shown;
         int count = players != null ? Mathf.Min(players.Count, MaxRows) : 0;
         PlayerInfo? selected = tracker?.Selected;
 
@@ -1155,7 +1155,11 @@ internal sealed class InspectPage : TabletPage
 
         int held = 0;
         VRRig rig = info.Rig;
-        if (data && rig != null)
+        if (info.Bot != null)
+        {
+            held = info.Bot.Held;
+        }
+        else if (data && rig != null)
         {
             held = Flexed(rig.leftMiddle, 0) | Flexed(rig.leftIndex, 1) | Flexed(rig.leftThumb, 2)
                 | Flexed(rig.rightMiddle, 3) | Flexed(rig.rightIndex, 4) | Flexed(rig.rightThumb, 5);
@@ -1541,10 +1545,16 @@ internal sealed class InspectPage : TabletPage
 
 /// <summary>
 /// Client-side time of day and weather overrides, media controls, and the hand camera (take out / put away). One row
-/// each, captioned on the left, above a status strip of what the game shows now. (Hop and disconnect are on the LOBBY page.)
+/// each, captioned on the left, above a status strip of what the game shows now and the way to the BOTS view
+/// (<see cref="BotsView"/>), which takes the page's place. (Hop and disconnect are on the LOBBY page.)
 /// </summary>
 internal sealed class WorldPage : TabletPage
 {
+    private readonly Transform _main;      // everything but the BOTS view
+    private readonly GlassButton _botsButton;
+    private BotsView? _bots;                // built the first time it is opened
+    private bool _botsOpen;
+    private int _shownBots = -1;
     private readonly TextMeshPro _timeValue;
     private readonly GlassButton _forceTime;
     private readonly GlassButton _clear;
@@ -1569,6 +1579,9 @@ internal sealed class WorldPage : TabletPage
 
     public WorldPage(TabletController owner, Transform parent) : base(owner, parent, "WorldPage")
     {
+        _main = new GameObject("Main").transform;
+        _main.SetParent(RootT, false);
+
         const float L = TabletLayout.Left;
         const float R = TabletLayout.Right;
         const float G = TabletLayout.Gap;
@@ -1586,61 +1599,76 @@ internal sealed class WorldPage : TabletPage
 
         // TIME OF DAY
         Caption("TimeCaption", rowY, "TIME");
-        TabletLayout.Button(RootT, "Prev", "<", groupLeft + arrowW * 0.5f, rowY, arrowW, rowH, () => StepTime(-1), 0.9f);
-        TabletLayout.Button(RootT, "Next", ">", groupRight - arrowW * 0.5f, rowY, arrowW, rowH, () => StepTime(+1), 0.9f);
+        TabletLayout.Button(_main, "Prev", "<", groupLeft + arrowW * 0.5f, rowY, arrowW, rowH, () => StepTime(-1), 0.9f);
+        TabletLayout.Button(_main, "Next", ">", groupRight - arrowW * 0.5f, rowY, arrowW, rowH, () => StepTime(+1), 0.9f);
         float valueLeft = groupLeft + arrowW + G;
         float valueW = groupRight - arrowW - G - valueLeft;
         _timeValue = ValueBox("TimeValue", valueLeft, rowY, valueW, rowH, 0.75f);
-        _forceTime = TabletLayout.Button(RootT, "ForceTime", "FORCE TIME", toggleX, rowY, toggleW, rowH, ToggleForceTime, 0.6f);
+        _forceTime = TabletLayout.Button(_main, "ForceTime", "FORCE TIME", toggleX, rowY, toggleW, rowH, ToggleForceTime, 0.6f);
 
         // WEATHER
         rowY -= rowStep;
         Caption("WeatherCaption", rowY, "WEATHER");
-        _clear = TabletLayout.Button(RootT, "Clear", "CLEAR", groupLeft + segW * 0.5f, rowY, segW, rowH, () => SetRain(false), 0.65f);
-        _rain = TabletLayout.Button(RootT, "Rain", "RAIN", groupRight - segW * 0.5f, rowY, segW, rowH, () => SetRain(true), 0.65f);
-        _forceWeather = TabletLayout.Button(RootT, "ForceWeather", "FORCE WEATHER", toggleX, rowY, toggleW, rowH, ToggleForceWeather, 0.6f);
+        _clear = TabletLayout.Button(_main, "Clear", "CLEAR", groupLeft + segW * 0.5f, rowY, segW, rowH, () => SetRain(false), 0.65f);
+        _rain = TabletLayout.Button(_main, "Rain", "RAIN", groupRight - segW * 0.5f, rowY, segW, rowH, () => SetRain(true), 0.65f);
+        _forceWeather = TabletLayout.Button(_main, "ForceWeather", "FORCE WEATHER", toggleX, rowY, toggleW, rowH, ToggleForceWeather, 0.6f);
 
         // MEDIA: previous / play-pause / next for the desktop's media player, then what is playing.
         rowY -= rowStep;
         Caption("MediaCaption", rowY, "MEDIA");
         const float playW = 0.050f;
-        _prev = TabletLayout.Button(RootT, "MediaPrev", "<<", groupLeft + arrowW * 0.5f, rowY, arrowW, rowH,
+        _prev = TabletLayout.Button(_main, "MediaPrev", "<<", groupLeft + arrowW * 0.5f, rowY, arrowW, rowH,
             () => SendMedia(MediaCommand.Previous), 0.7f);
         float playX = groupLeft + arrowW + G + playW * 0.5f;
-        _playPause = TabletLayout.Button(RootT, "MediaPlay", "PLAY", playX, rowY, playW, rowH,
+        _playPause = TabletLayout.Button(_main, "MediaPlay", "PLAY", playX, rowY, playW, rowH,
             () => SendMedia(MediaCommand.PlayPause), 0.55f);
         float nextX = playX + playW * 0.5f + G + arrowW * 0.5f;
-        _next = TabletLayout.Button(RootT, "MediaNext", ">>", nextX, rowY, arrowW, rowH, () => SendMedia(MediaCommand.Next), 0.7f);
+        _next = TabletLayout.Button(_main, "MediaNext", ">>", nextX, rowY, arrowW, rowH, () => SendMedia(MediaCommand.Next), 0.7f);
         float lineLeft = nextX + arrowW * 0.5f + G;
         _mediaLine = ValueBox("MediaLine", lineLeft, rowY, R - lineLeft, rowH, 0.55f, TextAlignmentOptions.Left);
 
         // CAMERA: takes the hand camera out in front of you or puts it away (a recording goes on), and its state.
         rowY -= rowStep;
         Caption("CameraCaption", rowY, "CAMERA");
-        _camera = TabletLayout.Button(RootT, "Camera", "TAKE OUT", groupLeft + (groupRight - groupLeft) * 0.5f, rowY,
+        _camera = TabletLayout.Button(_main, "Camera", "TAKE OUT", groupLeft + (groupRight - groupLeft) * 0.5f, rowY,
             groupRight - groupLeft, rowH, ToggleCamera, 0.65f);
         _cameraState = ValueBox("CameraState", R - toggleW, rowY, toggleW, rowH, 0.6f);
 
-        // Status strip: what the game is showing right now.
+        // Status strip: what the game is showing right now. Beside it, the demonstration bots.
         rowY -= rowStep;
-        var strip = UIKit.Panel(RootT, "Status", new Vector3(0f, rowY, TabletLayout.ZContent),
-            new Vector2(TabletLayout.InnerWidth, rowH), GlassTone.Dark, 0.008f);
+        float stripW = groupRight - L;
+        var strip = UIKit.Panel(_main, "Status", new Vector3(L + stripW * 0.5f, rowY, TabletLayout.ZContent),
+            new Vector2(stripW, rowH), GlassTone.Dark, 0.008f);
         Transform s = strip.transform;
-        float half = TabletLayout.InnerWidth * 0.5f;
-        TabletLayout.Text(s, "NowCaption", -half + 0.008f, 0f, 0.028f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "NOW");
-        _nowTime = TabletLayout.Text(s, "NowTime", -half + 0.038f, 0f, 0.095f, rowH, 0.65f, TextAlignmentOptions.Left, GlassTheme.Text);
-        TabletLayout.Text(s, "SkyCaption", 0.004f, 0f, 0.028f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "SKY");
-        _nowWeather = TabletLayout.Text(s, "NowWeather", 0.034f, 0f, half - 0.042f, rowH, 0.65f, TextAlignmentOptions.Left, GlassTheme.Text);
+        float edge = stripW * 0.5f - 0.006f;
+        TabletLayout.Text(s, "NowCaption", -edge, 0f, 0.020f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "NOW");
+        _nowTime = TabletLayout.Text(s, "NowTime", -edge + 0.022f, 0f, 0.068f, rowH, 0.55f, TextAlignmentOptions.Left, GlassTheme.Text);
+        TabletLayout.Text(s, "SkyCaption", 0.010f, 0f, 0.020f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "SKY");
+        _nowWeather = TabletLayout.Text(s, "NowWeather", 0.032f, 0f, edge - 0.032f, rowH, 0.55f, TextAlignmentOptions.Left, GlassTheme.Text);
+        _botsButton = TabletLayout.Button(_main, "Bots", "BOTS", toggleX, rowY, toggleW, rowH, () => ShowBots(true), 0.6f);
+    }
+
+    private void ShowBots(bool open)
+    {
+        _botsOpen = open;
+        if (open && _bots == null)
+        {
+            _bots = new BotsView(Owner, RootT, () => ShowBots(false));
+            Owner.PageGrew();
+        }
+        TabletLayout.SetActive(_main.gameObject, !open);
+        _bots?.SetVisible(open);
+        Owner.RefreshNow(force: true);
     }
 
     private void Caption(string name, float y, string text) =>
-        TabletLayout.Text(RootT, name, TabletLayout.Left, y, 0.038f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, text);
+        TabletLayout.Text(_main, name, TabletLayout.Left, y, 0.038f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, text);
 
     /// <summary>A dark read-only box starting at <paramref name="left"/>, with one line of text.</summary>
     private TextMeshPro ValueBox(string name, float left, float y, float w, float h, float font,
         TextAlignmentOptions align = TextAlignmentOptions.Center)
     {
-        var panel = UIKit.Panel(RootT, name, new Vector3(left + w * 0.5f, y, TabletLayout.ZContent), new Vector2(w, h), GlassTone.Dark, 0.008f);
+        var panel = UIKit.Panel(_main, name, new Vector3(left + w * 0.5f, y, TabletLayout.ZContent), new Vector2(w, h), GlassTone.Dark, 0.008f);
         return TabletLayout.Text(panel.transform, "Label", -w * 0.5f + 0.004f, 0f, w - 0.008f, h, font, align, GlassTheme.Text);
     }
 
@@ -1689,6 +1717,18 @@ internal sealed class WorldPage : TabletPage
 
     public override void Refresh(bool force)
     {
+        if (_botsOpen)
+        {
+            _bots!.Refresh(force);
+            return;
+        }
+        int bots = Bots.BotManager.Instance != null ? Bots.BotManager.Instance.Bots.Count : 0;
+        if (force || bots != _shownBots)
+        {
+            _shownBots = bots;
+            _botsButton.SetLabel(bots == 0 ? "BOTS" : "BOTS (" + bots.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")");
+        }
+
         int index = EnvironmentController.TimeIndex;
         if (force || index != _shownIndex)
         {
@@ -1722,7 +1762,7 @@ internal sealed class WorldPage : TabletPage
                 _shownAvailable = avail;
                 _shownNowTime = null;
                 _shownNowWeather = null;
-                _nowTime.SetText("Not available here");
+                _nowTime.SetText("Unavailable");
                 TabletLayout.SetColor(_nowTime, GlassTheme.TextDim);
                 _nowWeather.SetText("--");
             }

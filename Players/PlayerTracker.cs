@@ -19,6 +19,8 @@ public sealed class PlayerTracker : MonoBehaviour
     public static PlayerTracker? Instance { get; private set; }
 
     private readonly List<PlayerInfo> _players = new(20);
+    private readonly List<PlayerInfo> _bots = new(Bots.BotManager.Max);
+    private readonly List<PlayerInfo> _shown = new(26);
     private readonly Dictionary<VRRig, PlayerInfo> _byRig = new(20);
     private readonly Dictionary<string, string> _pendingReports = new(StringComparer.Ordinal);
 
@@ -35,6 +37,12 @@ public sealed class PlayerTracker : MonoBehaviour
 
     /// <summary>Remote players only, in join order. Iterate with a for loop (foreach over the interface allocates).</summary>
     public IReadOnlyList<PlayerInfo> Players => _players;
+
+    /// <summary>
+    /// The players and after them the demonstration bots, for what shows or picks them on this screen (nametags, laser,
+    /// player lists). Anything that judges, records or sends the room uses <see cref="Players"/>.
+    /// </summary>
+    public IReadOnlyList<PlayerInfo> Shown => _shown;
 
     public PlayerInfo? Selected
     {
@@ -216,7 +224,7 @@ public sealed class PlayerTracker : MonoBehaviour
 
         _players.Add(info);
         _byRig[rig] = info;
-        _membershipDirty = true;
+        MembershipChanged();
 
         CheapUpdate(info);
         ApplyPendingReport(info);
@@ -231,10 +239,35 @@ public sealed class PlayerTracker : MonoBehaviour
             _byRig.Remove(info.Rig);
 
         PlatformDetector.Forget(info.UserId);
-        _membershipDirty = true;
+        MembershipChanged();
 
         if (ReferenceEquals(_selected, info))
             Selected = null;
+    }
+
+    internal void AddBot(PlayerInfo info)
+    {
+        if (_bots.Contains(info))
+            return;
+        _bots.Add(info);
+        MembershipChanged();
+    }
+
+    internal void RemoveBot(PlayerInfo info)
+    {
+        if (!_bots.Remove(info))
+            return;
+        MembershipChanged();
+        if (ReferenceEquals(_selected, info))
+            Selected = null;
+    }
+
+    private void MembershipChanged()
+    {
+        _membershipDirty = true;
+        _shown.Clear();
+        _shown.AddRange(_players);
+        _shown.AddRange(_bots);
     }
 
     private void RemoveAll()

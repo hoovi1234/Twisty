@@ -312,7 +312,7 @@ public sealed class DesktopMenu : MonoBehaviour
     private void DrawPlayers()
     {
         PlayerTracker? tracker = PlayerTracker.Instance;
-        IReadOnlyList<PlayerInfo> players = tracker != null ? tracker.Players : Array.Empty<PlayerInfo>();
+        IReadOnlyList<PlayerInfo> players = tracker != null ? tracker.Shown : Array.Empty<PlayerInfo>();
         if (players.Count == 0)
         {
             GUILayout.Label("No other players.");

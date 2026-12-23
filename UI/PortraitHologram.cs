@@ -1,4 +1,5 @@
 using System;
+using Twisty.Players;
 using UnityEngine;
 
 namespace Twisty.UI;
@@ -137,7 +138,7 @@ internal sealed class PortraitHologram
     /// head, <paramref name="toViewer"/> the horizontal direction that should face you (the same orbit the 2D camera
     /// uses), and <paramref name="range"/> the floor's radius in world metres.
     /// </summary>
-    public void Update(VRRig rig, Vector3 center, Vector3 head, Vector3 toViewer, float range, float scale)
+    public void Update(PlayerInfo info, Vector3 center, Vector3 head, Vector3 toViewer, float range, float scale)
     {
         if (!(range > 0.1f))
             range = 2.5f;
@@ -158,7 +159,7 @@ internal sealed class PortraitHologram
         if (_hasMesh)
             _terrainT.localPosition = _meshOrigin - center;
 
-        Body(rig, center);
+        Body(info, center);
 
         // A beam over the player, so they're easy to find when the range makes the gorilla tiny.
         bool beam = range >= 6f;
@@ -200,15 +201,13 @@ internal sealed class PortraitHologram
 
     // ------------------------------------------------------------------ the gorilla
 
-    private void Body(VRRig rig, Vector3 center)
+    private void Body(PlayerInfo info, Vector3 center)
     {
         float now = Time.unscaledTime;
         SkinnedMeshRenderer? skin = null;
         try
         {
-            skin = rig.bodyRenderer != null ? rig.bodyRenderer.ActiveBody : null;
-            if (skin == null)
-                skin = rig.mainSkin;
+            skin = PlayerBody.Skin(info);
         }
         catch (Exception ex)
         {

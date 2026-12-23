@@ -37,7 +37,7 @@ A client-side player checker for Gorilla Tag (BepInEx 5). It shows nametags abov
     - **LIVE**: the player's in-game speed and hand reach, now and the 10-second peak (scaled to normal player size), and the buttons they're holding: grip, trigger and thumb on each hand. These come from their finger poses, which the game syncs, so a thumb resting on a button or the stick also counts.
     - **ME**: your own FPS (now and 10-second minimum), ping, speed (now and 10-second peak), and every button you're holding (X, Y, A, B, grips, triggers and stick clicks).
   - **Lobby**: the **QUEUE** (DEFAULT, MINIGAMES, or COMPETITIVE once you've beaten the obstacle course in City) and the **MODE** your next join asks for, from the modes the map offers (CASUAL, INFECTION and the rest, plus the game's **SUPER** switch where the map has one); **HOP** to another public room or **DISCONNECT**; and what the room you're in is playing. A new pick applies when you next join, so HOP lights up and the page says **HOP TO SWITCH** while your pick differs from the room.
-  - **World**: time of day and weather, media controls (see [Media controls](#media-controls)), and a **CAMERA** row: **TAKE OUT** puts the [hand camera](CAMERA.md) in front of you and **PUT AWAY** puts it away, with its state beside it (AWAY, its mode, or `REC 1:23` while it records).
+  - **World**: time of day and weather, media controls (see [Media controls](#media-controls)), and a **CAMERA** row: **TAKE OUT** puts the [hand camera](CAMERA.md) in front of you and **PUT AWAY** puts it away, with its state beside it (AWAY, its mode, or `REC 1:23` while it records). **BOTS** opens the [demo bots](#demo-bots).
   - **Settings**, including **JARVIS**, **JARVIS IN MIC**, **UI SOUNDS** and **FOLLOW VIEW** toggles, the menu size, the record button binding and a **REC** toggle.
   - **Theme**: the look of the menu and the camera, how you hold the menu, accent colour (12 presets plus a fine hue stepper in 15° steps) and text weight (normal / bold / heavy). Changes apply instantly and are saved.
     - **The carousel** at the top picks the theme: the arrows, or a click on a side card, turn it to the next one, which applies as it comes to the middle. Each card is a small picture of the menu in that theme and its accent. **TWISTY** (the default) is the liquid glass look. **SAKURAA** is flat and dark, with blue buttons, purple selections, the pages as pink icons on a strip beside the menu, and the page's name along the bottom. **WOOD** has the same layout in rough-cut wooden planks with uneven edges, and white cube buttons like the ones that buy cosmetics in City: they're solid red while they're on, and flash red when you press them. Themes cover the menu, the player card, the hand camera and the nametags: glass pills, flat dark cards, or wooden signs that are painted amber or red when a player is flagged. The laser takes the accent colour, and alerts and Jarvis's caption stay glass. Each theme remembers its own accent, and **RESET** goes back to that theme's default.
@@ -72,6 +72,18 @@ Open a player on the Inspect page (tap them on PLAYERS, or hold the trigger, aim
 Twisty uses the player's line on a loaded scoreboard when there is one, so the result matches pressing the scoreboard buttons. On maps without a scoreboard, it calls the game's own report and mute code directly.
 
 A flag on its own is not proof (see [Detection](DETECTION.md)). Report what you saw the player do.
+
+## Demo bots
+
+**BOTS** on the World page spawns pretend gorillas, to show someone what Twisty does without pointing it at a real player. Only you can see them: they exist on your PC, and nobody else in the room gets anything (see [Privacy](PRIVACY.md)).
+
+- **SPAWN** puts one in front of you, up to 6 at a time. **REMOVE ALL** clears them.
+- Pick a bot in the list to manage it:
+  - **STAND**, **WAVE**, **WALK**, **FOLLOW** (it comes along with you) or **FLY** (it circles in the air, like a fly mod).
+  - **CLEAN**, **SUSPICIOUS** or **CHEATER** is what Twisty says about it. The flags are pretend, and their reasons start with "Demo bot".
+  - **COLOUR** changes its fur, **BRING HERE** puts it in front of you, **REMOVE** takes it away, and **INSPECT** opens it on the Inspect page.
+
+Bots get nametags, show in the player lists and can be picked with the laser, like players. Their FPS, ping and platform are made up. They can't be reported or muted, and lobby checks, the evidence log and Jarvis leave them out. They have no colliders, so you can walk through them, and they are gone when you close the game.
 
 ## Media controls
 

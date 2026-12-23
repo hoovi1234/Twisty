@@ -2,7 +2,7 @@
 
 # What leaves your PC
 
-Twisty only reads data unless you act. It sends no RPCs and no custom properties, and it adds no colliders to the world. Its [Shield](SHIELD.md) changes how your own game treats some of what it receives (it ignores attacks), but it sends nothing either. These things do reach the network:
+Twisty only reads data unless you act. It sends no RPCs and no custom properties, and it adds no colliders to the world. Its [Shield](SHIELD.md) changes how your own game treats some of what it receives (it ignores attacks), but it sends nothing either. The [demo bots](GUIDE.md#demo-bots) exist only on your PC: nobody else can see them, and spawning or managing them sends nothing (**ASK AI** on a bot sends its made-up name and numbers to your AI, as it would for a player). These things do reach the network:
 
 - **Report** and **Mute** on the Inspect page send exactly what the stump scoreboard buttons send. Nothing is sent until you press them.
 - **Joined** looks up the selected player's account creation date with PlayFab's `GetAccountInfo`, once per player per session.

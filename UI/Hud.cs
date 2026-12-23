@@ -297,7 +297,6 @@ internal sealed class Hud : MonoBehaviour
             return;
         _nextScan = now + ScanEvery;
 
-        bool alerts = Settings.HudCheaterAlerts == null || Settings.HudCheaterAlerts.Value;
         IReadOnlyList<PlayerInfo> players = tracker.Players;
         for (int i = 0; i < players.Count; i++)
         {
@@ -305,13 +304,19 @@ internal sealed class Hud : MonoBehaviour
             if (p.Level < AlertLevel || _alerted.Contains(p))
                 continue;
             _alerted.Add(p);
-            if (!alerts)
-                continue;
-            Suspicion flag = TopFlag(p);
-            Show((p.Level >= Severity.Likely ? "CHEATER: " : "FLAGGED: ") + p.DisplayName,
-                SuspicionInfo.Label(flag), p.GetReason(flag).ToUpperInvariant(),
-                p.Level >= Severity.Likely ? GlassTheme.Bad : GlassTheme.Warn, AlertSeconds, true);
+            AlertAbout(p);
         }
+    }
+
+    /// <summary>The alert for a newly flagged player (or demonstration bot), when those alerts are on.</summary>
+    internal void AlertAbout(PlayerInfo p)
+    {
+        if (p.Level < AlertLevel || (Settings.HudCheaterAlerts != null && !Settings.HudCheaterAlerts.Value))
+            return;
+        Suspicion flag = TopFlag(p);
+        Show((p.Level >= Severity.Likely ? "CHEATER: " : "FLAGGED: ") + p.DisplayName,
+            SuspicionInfo.Label(flag), p.GetReason(flag).ToUpperInvariant(),
+            p.Level >= Severity.Likely ? GlassTheme.Bad : GlassTheme.Warn, AlertSeconds, true);
     }
 
     /// <summary>A few seconds after joining: who is flagged, or that nobody is.</summary>

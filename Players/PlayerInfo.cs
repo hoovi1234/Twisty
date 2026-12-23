@@ -211,8 +211,12 @@ public static class SuspicionInfo
 /// </summary>
 public sealed class PlayerInfo
 {
+    /// <summary>The player's rig; null for a demonstration bot. <see cref="PlayerBody"/> works for both.</summary>
     public VRRig Rig;
     public NetPlayer? Player;
+
+    /// <summary>Set when this is a demonstration bot rather than a player (see <see cref="Bots.BotManager"/>).</summary>
+    internal Bots.Bot? Bot;
     public string UserId = "";
     public int ActorNumber;
 
@@ -311,6 +315,8 @@ public sealed class PlayerInfo
     /// <summary>Writes a newly raised flag to the log, at most once a minute per flag.</summary>
     private void LogFlag(int index, Suspicion flag, string reason)
     {
+        if (Bot != null)
+            return;     // the log is about real players
         float now = Time.realtimeSinceStartup;
         if (now < _nextFlagLog[index])
             return;
