@@ -30,7 +30,7 @@ Name, platform and FPS over every player. The number counts their flags. A flag 
   </tr>
 </table>
 
-<sub>Pictures are drawn from the mod's own shapes and colours, not in-game screenshots. WOOD, the matching nametags and the demo bots are in the <a href="https://github.com/hoovi1234/Twisty/releases">pre-releases</a> for now.</sub>
+<sub>Pictures are drawn from the mod's own shapes and colours, not in-game screenshots.</sub>
 
 ## What's inside
 
