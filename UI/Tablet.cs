@@ -43,6 +43,22 @@ public sealed class TabletController : MonoBehaviour
     /// <summary>Which hand holds the menu; meaningful while <see cref="InHand"/>.</summary>
     internal bool InLeftHand { get; private set; } = true;
 
+    /// <summary>Held, and locked to that hand (<c>Tablet.HandLock</c>), so it turns with it.</summary>
+    internal bool HandLocked => InHand && _handLocked;
+
+    /// <summary>Where the menu is and how big, while it is out: what other Twisty users are shown.</summary>
+    internal bool TryGetPlace(out Vector3 pos, out Quaternion rot, out float scale)
+    {
+        pos = default;
+        rot = Quaternion.identity;
+        scale = 1f;
+        if (!IsOpen || _parked || _rootT == null || _root == null || !_root.activeSelf)
+            return false;
+        _rootT.GetPositionAndRotation(out pos, out rot);
+        scale = _rootT.localScale.x;
+        return true;
+    }
+
     /// <summary>The thumbstick cursor, once the menu is built.</summary>
     internal StickCursor? Cursor { get; private set; }
 
@@ -1228,13 +1244,16 @@ internal sealed class TabletHeader
     /// <summary>The icon strip's own laser surface.</summary>
     public LaserSurface RailSurface { get; }
 
-    private static readonly string[] TabNames = { "PLAYERS", "INSPECT", "LOBBY", "WORLD", "SETTINGS", "THEME" };
+    private static string[] TabNames => MenuSketch.Titles;
 
     /// <summary>Subtitle when not recording: what it is, and which release is running.</summary>
     private static string Tagline => s_tagline ??= "PLAYER CHECK" + GlassTheme.Separator + "V" + Constants.Version;
     private static string? s_tagline;
 
-    private const float IndicatorH = 0.0017f;
+    internal const float IndicatorH = 0.0017f;
+
+    internal const float RailTile = 0.022f, RailTileGap = 0.0045f, RailPad = 0.004f;
+    internal const float RailH = 6 * RailTile + 5 * RailTileGap + 2f * RailPad;   // one tile a page
 
     public TabletHeader(TabletController owner, Transform parent, GlassHalo halo)
     {
@@ -1292,8 +1311,7 @@ internal sealed class TabletHeader
         GlassTheme.Configure(_indicatorR);
 
         // Sakuraa and Wood: the icon strip and the page's name.
-        const float tile = 0.022f, tileGap = 0.0045f, railPad = 0.004f;
-        float railH = TabNames.Length * tile + (TabNames.Length - 1) * tileGap + 2f * railPad;
+        const float tile = RailTile, tileGap = RailTileGap, railPad = RailPad, railH = RailH;
         var railSize = new Vector2(TabletLayout.RailW, railH);
         _rail = UIKit.Panel(root, "Rail", new Vector3(TabletLayout.RailX, 0f, 0f), railSize, GlassTone.Base, 0.010f);
         RailSurface = _rail.AddComponent<LaserSurface>();

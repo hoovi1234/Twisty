@@ -29,6 +29,22 @@ public enum UiStyle
     Wood = 2,
 }
 
+/// <summary>A style and its accent: your own, or another Twisty user's (<see cref="RemoteLook"/>).</summary>
+internal readonly struct ThemeLook
+{
+    public readonly UiStyle Style;
+
+    /// <summary>The accent as picked, and with its brightest channel brought to 0.92, which the tones are mixed from.</summary>
+    public readonly Color Accent, AccentN;
+
+    public ThemeLook(UiStyle style, Color accent)
+    {
+        Style = style;
+        Accent = accent;
+        AccentN = GlassTheme.Normalise(accent);
+    }
+}
+
 /// <summary>
 /// The "liquid glass" look (red by default, any accent via <see cref="ApplyAccent"/>): palette, shared materials, shared meshes and the UI font.
 /// <para>
@@ -113,7 +129,9 @@ public static class GlassTheme
     /// How far behind a panel's face its solid back lies. In Wood the back is a thin board against the front one, so the two
     /// make up one with worn edges on both sides; the other styles are sheets, laid back to back.
     /// </summary>
-    internal static float BackGap => Wooden ? BoardDepth + BackDepth : 0.002f;
+    internal static float BackGap => BackGapOf(s_style);
+
+    internal static float BackGapOf(UiStyle style) => style == UiStyle.Wood ? BoardDepth + BackDepth : 0.002f;
 
     private const float BackDepth = 0.0016f;
 
@@ -183,6 +201,7 @@ public static class GlassTheme
     private static UiStyle s_style = UiStyle.Twisty;
     private static Color s_accent = DefaultAccent;
     private static Color s_accentN = Normalise(DefaultAccent);
+    private static ThemeLook Own => new(s_style, s_accent);
     private static Color s_textDim = DimFor(Normalise(DefaultAccent));
     private static int s_textWeight = 1;
 
@@ -295,11 +314,11 @@ public static class GlassTheme
         if (m != null)
             return m;
 
-        Texture2D tex = PanelTexture((GlassTone)t, b);
+        Texture2D tex = PanelTexture(s_style, (GlassTone)t, b);
         // Premultiplied: the baked texture already holds colour * coverage, plus additive highlights.
         m = CreateTransparent($"Twisty_Glass_{(GlassTone)t}_{d}_b{b}", BlendMode.One, BlendMode.OneMinusSrcAlpha,
-            QueueGlass + d + QueueOffset(b), ToneTint((GlassTone)t, b), tex, false);
-        SetPanelState(m, (GlassTone)t, b);
+            QueueGlass + d + QueueOffset(b), ToneTint(Own, (GlassTone)t, b), tex, false);
+        SetPanelState(m, s_style, (GlassTone)t, b);
         s_panels[index] = m;
         return m;
     }
@@ -493,23 +512,33 @@ public static class GlassTheme
     };
 
     /// <summary>Page titles and tab marks: the accent, washed toward white (cream on wood).</summary>
-    internal static Color TitleColor => Wooden
-        ? new Color(1f, 0.92f, 0.79f, 1f)
-        : new Color(Mathf.Lerp(s_accentN.r, 1f, 0.45f), Mathf.Lerp(s_accentN.g, 1f, 0.45f), Mathf.Lerp(s_accentN.b, 1f, 0.45f), 1f);
+    internal static Color TitleColor => TitleColorOf(Own);
+
+    internal static Color TitleColorOf(in ThemeLook look)
+    {
+        Color a = look.AccentN;
+        return look.Style == UiStyle.Wood
+            ? new Color(1f, 0.92f, 0.79f, 1f)
+            : new Color(Mathf.Lerp(a.r, 1f, 0.45f), Mathf.Lerp(a.g, 1f, 0.45f), Mathf.Lerp(a.b, 1f, 0.45f), 1f);
+    }
 
     /// <summary>Whether panels in a band take the current style's opaque look (band 0 is always glass).</summary>
-    internal static bool FlatBand(int band) => Flat && band > 0;
+    internal static bool FlatBand(int band) => FlatBand(s_style, band);
 
-    private static bool WoodBand(int band) => Wooden && band > 0;
+    private static bool FlatBand(UiStyle style, int band) => style != UiStyle.Twisty && band > 0;
+
+    private static bool WoodBand(UiStyle style, int band) => style == UiStyle.Wood && band > 0;
 
     /// <summary>
     /// A panel's corner radius in the current style. Sakuraa squares buttons and small panels off and halves the big
     /// bodies' corners; panels keep the radius they were made with, so switching back restores it. Nametags are pills in
     /// glass, so theirs goes down to a sliver.
     /// </summary>
-    internal static float StyleRadius(float radius, int band)
+    internal static float StyleRadius(float radius, int band) => StyleRadius(s_style, radius, band);
+
+    private static float StyleRadius(UiStyle style, float radius, int band)
     {
-        if (!FlatBand(band))
+        if (!FlatBand(style, band))
             return radius;
         if (band == TagBand)
             return radius * 0.16f;
@@ -520,18 +549,22 @@ public static class GlassTheme
     /// Colour of text and icons on a button of <paramref name="tone"/>. Wood's cubes are white until they are on, so what
     /// is on them is dark, and red on a danger button; everywhere else it is the usual text colour.
     /// </summary>
-    internal static Color ButtonInk(GlassTone tone, int band, bool dim)
+    internal static Color ButtonInk(GlassTone tone, int band, bool dim) => ButtonInk(Own, tone, band, dim);
+
+    internal static Color ButtonInk(in ThemeLook look, GlassTone tone, int band, bool dim)
     {
-        if (!WoodBand(band) || KindOf(tone) != Build.Cube || tone is GlassTone.Accent or GlassTone.Pressed)
-            return dim ? s_textDim : Text;
+        if (!WoodBand(look.Style, band) || KindOf(tone) != Build.Cube || tone is GlassTone.Accent or GlassTone.Pressed)
+            return dim ? TextDimOf(look) : Text;
         if (tone == GlassTone.Danger)
             return dim ? new Color(0.55f, 0.20f, 0.18f, 1f) : new Color(0.56f, 0.03f, 0.05f, 1f);
         return dim ? new Color(0.36f, 0.30f, 0.25f, 1f) : new Color(0.13f, 0.10f, 0.08f, 1f);
     }
 
     /// <summary>How far (local z) a button of <paramref name="tone"/> rests from its place: Wood's cubes stand out of the board.</summary>
-    internal static float ButtonRest(GlassTone tone, int band) =>
-        WoodBand(band) && KindOf(tone) == Build.Cube ? -WoodArt.CubeLift : 0f;
+    internal static float ButtonRest(GlassTone tone, int band) => ButtonRest(s_style, tone, band);
+
+    internal static float ButtonRest(UiStyle style, GlassTone tone, int band) =>
+        WoodBand(style, band) && KindOf(tone) == Build.Cube ? -WoodArt.CubeLift : 0f;
 
     /// <summary>Each style keeps its own accent, so switching never loses the others'.</summary>
     private static BepInEx.Configuration.ConfigEntry<string>? AccentSettingOf(UiStyle style) => style switch
@@ -576,12 +609,12 @@ public static class GlassTheme
             Material? m = s_panels[i];
             if (m == null)
                 continue;
-            Texture2D tex = PanelTexture(ToneOf(i), BandOf(i));
+            Texture2D tex = PanelTexture(s_style, ToneOf(i), BandOf(i));
             if (m.HasProperty(IdBaseMap))
                 m.SetTexture(IdBaseMap, tex);
             else if (!m.HasProperty(IdSrcBlend))
                 m.mainTexture = tex;
-            SetPanelState(m, ToneOf(i), BandOf(i));
+            SetPanelState(m, s_style, ToneOf(i), BandOf(i));
         }
         ApplyAccent(SavedAccent(s_style), save: false);   // re-tints every panel material too
 
@@ -619,10 +652,11 @@ public static class GlassTheme
         accent.a = 1f;
         Color oldDim = s_textDim;
 
-        s_textDim = Wooden ? new Color(0.90f, 0.80f, 0.66f, 0.92f) : DimFor(Normalise(accent));
+        s_textDim = TextDimOf(new ThemeLook(s_style, accent));
         bool changed = !ApproxEqual(accent, s_accent) || !ApproxEqual(oldDim, s_textDim);
         s_accent = accent;
         s_accentN = Normalise(accent);
+        ThemeLook own = Own;
 
         if (save && AccentSettingOf(s_style) is { } setting)
             setting.Value = ToHex(accent);
@@ -631,18 +665,18 @@ public static class GlassTheme
         {
             Material? m = s_panels[i];
             if (m != null)
-                SetMaterialColor(m, ToneTint(ToneOf(i), BandOf(i)), true);
+                SetMaterialColor(m, ToneTint(own, ToneOf(i), BandOf(i)), true);
         }
         if (s_laser != null)
             SetMaterialColor(s_laser, LaserColor, false);
         if (s_textMaterial != null)
-            ApplyTextStyle(s_textMaterial);
+            ApplyTextStyle(s_textMaterial, Own);
         if (s_tabletTextMaterial != null)
-            ApplyTextStyle(s_tabletTextMaterial);
+            ApplyTextStyle(s_tabletTextMaterial, Own);
         if (s_overlayTextMaterial != null)
-            ApplyTextStyle(s_overlayTextMaterial);
+            ApplyTextStyle(s_overlayTextMaterial, Own);
         if (s_backTextMaterial != null)
-            ApplyTextStyle(s_backTextMaterial);
+            ApplyTextStyle(s_backTextMaterial, Own);
 
         if (changed && s_ready)
         {
@@ -668,13 +702,13 @@ public static class GlassTheme
             return;
 
         if (s_textMaterial != null)
-            ApplyTextStyle(s_textMaterial);
+            ApplyTextStyle(s_textMaterial, Own);
         if (s_tabletTextMaterial != null)
-            ApplyTextStyle(s_tabletTextMaterial);
+            ApplyTextStyle(s_tabletTextMaterial, Own);
         if (s_overlayTextMaterial != null)
-            ApplyTextStyle(s_overlayTextMaterial);
+            ApplyTextStyle(s_overlayTextMaterial, Own);
         if (s_backTextMaterial != null)
-            ApplyTextStyle(s_backTextMaterial);
+            ApplyTextStyle(s_backTextMaterial, Own);
 
         // Thicker faces need more mesh padding; rebuild every label that uses our materials.
         ForEachLabel(t =>
@@ -713,7 +747,7 @@ public static class GlassTheme
         return "#" + c32.r.ToString("X2", inv) + c32.g.ToString("X2", inv) + c32.b.ToString("X2", inv);
     }
 
-    private static Color Normalise(Color c)
+    internal static Color Normalise(Color c)
     {
         float max = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
         if (max < 0.05f)
@@ -721,6 +755,9 @@ public static class GlassTheme
         float k = 0.92f / max;
         return new Color(c.r * k, c.g * k, c.b * k, 1f);
     }
+
+    /// <summary>Secondary text on a look's panels.</summary>
+    internal static Color TextDimOf(in ThemeLook look) => look.Style == UiStyle.Wood ? new Color(0.90f, 0.80f, 0.66f, 0.92f) : DimFor(look.AccentN);
 
     private static Color DimFor(Color accentN) =>
         new(Mathf.Lerp(1f, accentN.r, 0.24f), Mathf.Lerp(1f, accentN.g, 0.24f), Mathf.Lerp(1f, accentN.b, 0.24f), 0.85f);
@@ -811,11 +848,13 @@ public static class GlassTheme
     /// A panel's mesh in the current style, by size, corner radius (as it was made) and, in Wood, tone. Cached; shared,
     /// never modify.
     /// </summary>
-    internal static Mesh PanelMesh(GlassTone tone, Vector2 size, float radius, int band)
+    internal static Mesh PanelMesh(GlassTone tone, Vector2 size, float radius, int band) => PanelMesh(s_style, tone, size, radius, band);
+
+    internal static Mesh PanelMesh(UiStyle style, GlassTone tone, Vector2 size, float radius, int band)
     {
-        Build kind = WoodBand(band) ? KindOf(tone) : Build.Plain;
+        Build kind = WoodBand(style, band) ? KindOf(tone) : Build.Plain;
         if (kind == Build.Plain)
-            return NineSlice(size, StyleRadius(radius, band));
+            return NineSlice(size, StyleRadius(style, radius, band));
         if (kind == Build.Board && band == BackBand)
             kind = Build.Back;
 
@@ -982,30 +1021,33 @@ public static class GlassTheme
     // Alpha scales how much of the background is covered; keep tint.a * 0.9 (max texel alpha) <= 1.
     // The accent tones are the normalised accent washed toward white by w and scaled by k; with the default red
     // they reproduce the original hand-tuned values. Danger / Ok / Warn are status colours and stay fixed.
-    private static Color ToneTint(GlassTone tone, int band) => WoodBand(band) ? WoodTint(tone) : FlatBand(band) ? FlatTint(tone) : tone switch
+    private static Color ToneTint(in ThemeLook look, GlassTone tone, int band) => WoodBand(look.Style, band) ? WoodTint(look.AccentN, tone)
+        : FlatBand(look.Style, band) ? FlatTint(look.AccentN, tone) : GlassTint(look.AccentN, tone);
+
+    private static Color GlassTint(Color accentN, GlassTone tone) => tone switch
     {
-        GlassTone.Base => AccentMix(0.15f, 1.07f, 1.00f),
-        GlassTone.Raised or GlassTone.Cell or GlassTone.Tile => AccentMix(0.25f, 1.20f, 1.00f),
-        GlassTone.Hover => AccentMix(0.38f, 1.39f, 1.00f),
-        GlassTone.Pressed => AccentMix(0.55f, 1.66f, 1.08f),
-        GlassTone.Accent or GlassTone.SignOn => AccentMix(0.10f, 1.55f, 1.06f),
+        GlassTone.Base => AccentMix(accentN, 0.15f, 1.07f, 1.00f),
+        GlassTone.Raised or GlassTone.Cell or GlassTone.Tile => AccentMix(accentN, 0.25f, 1.20f, 1.00f),
+        GlassTone.Hover => AccentMix(accentN, 0.38f, 1.39f, 1.00f),
+        GlassTone.Pressed => AccentMix(accentN, 0.55f, 1.66f, 1.08f),
+        GlassTone.Accent or GlassTone.SignOn => AccentMix(accentN, 0.10f, 1.55f, 1.06f),
         GlassTone.Danger or GlassTone.SignDanger => new Color(1.30f, 0.10f, 0.14f, 1.08f),
         GlassTone.Ok => new Color(0.40f, 1.15f, 0.62f, 1.00f),
         GlassTone.Warn or GlassTone.SignWarn => new Color(1.25f, 0.80f, 0.25f, 1.00f),
-        GlassTone.Dark => AccentMix(0.05f, 0.60f, 1.10f),
+        GlassTone.Dark => AccentMix(accentN, 0.05f, 0.60f, 1.10f),
         GlassTone.Scrim => new Color(0f, 0f, 0f, 0.78f),
         GlassTone.Chip => default,   // not drawn under Twisty (GlassPanel.Restyle)
-        _ => AccentMix(0.15f, 1.07f, 1.00f),
+        _ => AccentMix(accentN, 0.15f, 1.07f, 1.00f),
     };
 
     // Sakuraa: opaque, flat colours. Only the selected / pressed tones follow the accent; the blue buttons, pink icons
     // and status colours are the theme's own.
-    private static Color FlatTint(GlassTone tone) => tone switch
+    private static Color FlatTint(Color accentN, GlassTone tone) => tone switch
     {
         GlassTone.Raised => new Color(0.373f, 0.435f, 0.839f, 1f),    // #5F6FD6
         GlassTone.Hover => new Color(0.518f, 0.573f, 0.918f, 1f),     // #8492EA
-        GlassTone.Accent or GlassTone.SignOn => FlatAccent(0f),
-        GlassTone.Pressed => FlatAccent(0.35f),
+        GlassTone.Accent or GlassTone.SignOn => FlatAccent(accentN, 0f),
+        GlassTone.Pressed => FlatAccent(accentN, 0.35f),
         GlassTone.Danger or GlassTone.SignDanger => new Color(0.816f, 0.216f, 0.290f, 1f),    // #D0374A
         GlassTone.Ok => new Color(0.165f, 0.557f, 0.353f, 1f),        // #2A8E5A
         GlassTone.Warn or GlassTone.SignWarn => new Color(0.722f, 0.451f, 0.118f, 1f),      // #B8731E
@@ -1020,16 +1062,16 @@ public static class GlassTheme
     // Wood: the planks and the cube's light are in the textures, whose faces are about two thirds and three quarters bright,
     // so these run above 1. A cube is white until it is on, then the accent (full red by default). Danger and Warn buttons
     // rest on a pale tint, so only a button that is on is ever solid red. The Sign tones are paint on the planks.
-    private static Color WoodTint(GlassTone tone) => tone switch
+    private static Color WoodTint(Color accentN, GlassTone tone) => tone switch
     {
         GlassTone.Raised or GlassTone.Tile => new Color(1.02f, 1.00f, 0.96f, 1f),
         GlassTone.Hover => new Color(1.16f, 1.15f, 1.12f, 1f),
-        GlassTone.Accent => WoodAccent(0f),
-        GlassTone.Pressed => WoodAccent(0.12f),
+        GlassTone.Accent => WoodAccent(accentN, 0f),
+        GlassTone.Pressed => WoodAccent(accentN, 0.12f),
         GlassTone.Danger => new Color(1.08f, 0.76f, 0.72f, 1f),
         GlassTone.Ok => new Color(0.74f, 1.02f, 0.78f, 1f),
         GlassTone.Warn => new Color(1.09f, 0.92f, 0.58f, 1f),
-        GlassTone.SignOn => WoodAccent(0.03f),
+        GlassTone.SignOn => WoodAccent(accentN, 0.03f),
         GlassTone.SignDanger => new Color(0.86f, 0.17f, 0.14f, 1f),
         GlassTone.SignWarn => new Color(0.98f, 0.60f, 0.14f, 1f),
         GlassTone.Cell => new Color(0.66f, 0.44f, 0.27f, 1f),
@@ -1040,32 +1082,26 @@ public static class GlassTheme
     };
 
     /// <summary>The accent at full strength, held back only where a light one would drown the white label on it.</summary>
-    private static Color WoodAccent(float towardWhite)
+    private static Color WoodAccent(Color a, float towardWhite)
     {
-        Color a = s_accentN;
         float lum = 0.2126f * a.r + 0.7152f * a.g + 0.0722f * a.b;
         float k = Mathf.Min(1.2f, 0.56f / Mathf.Max(lum, 0.01f));
         return new Color(Mathf.Lerp(a.r * k, 1f, towardWhite), Mathf.Lerp(a.g * k, 1f, towardWhite), Mathf.Lerp(a.b * k, 1f, towardWhite), 1f);
     }
 
     /// <summary>The accent as a flat fill, held dark enough (yellow, lime) that the white labels on it stay readable.</summary>
-    private static Color FlatAccent(float towardWhite)
+    private static Color FlatAccent(Color a, float towardWhite)
     {
-        Color a = s_accentN;
         float lum = 0.2126f * a.r + 0.7152f * a.g + 0.0722f * a.b;
         float k = Mathf.Min(0.92f, 0.5f / Mathf.Max(lum, 0.01f));
         return new Color(Mathf.Lerp(a.r * k, 1f, towardWhite), Mathf.Lerp(a.g * k, 1f, towardWhite), Mathf.Lerp(a.b * k, 1f, towardWhite), 1f);
     }
 
-    private static Color AccentMix(float towardWhite, float scale, float alpha)
-    {
-        Color a = s_accentN;
-        return new Color(
-            Mathf.Lerp(a.r, 1f, towardWhite) * scale,
-            Mathf.Lerp(a.g, 1f, towardWhite) * scale,
-            Mathf.Lerp(a.b, 1f, towardWhite) * scale,
-            alpha);
-    }
+    private static Color AccentMix(Color a, float towardWhite, float scale, float alpha) => new(
+        Mathf.Lerp(a.r, 1f, towardWhite) * scale,
+        Mathf.Lerp(a.g, 1f, towardWhite) * scale,
+        Mathf.Lerp(a.b, 1f, towardWhite) * scale,
+        alpha);
 
     private static Color LaserColor =>
         new(Mathf.Min(1f, s_accentN.r * 1.087f), Mathf.Min(1f, s_accentN.g * 1.087f), Mathf.Min(1f, s_accentN.b * 1.087f), 0.9f);
@@ -1168,11 +1204,11 @@ public static class GlassTheme
 
     // ------------------------------------------------------------------ glass texture
 
-    private static Texture2D PanelTexture(GlassTone tone, int band)
+    private static Texture2D PanelTexture(UiStyle style, GlassTone tone, int band)
     {
-        if (!FlatBand(band))
+        if (!FlatBand(style, band))
             return band == BackBand ? EnsureSolidGlassTexture() : EnsureGlassTexture();
-        return (Wooden ? KindOf(tone) : Build.Plain) switch
+        return (style == UiStyle.Wood ? KindOf(tone) : Build.Plain) switch
         {
             Build.Plain or Build.Shadow => EnsureFlatTexture(),
             Build.Cube => EnsureRampTexture(),
@@ -1185,12 +1221,12 @@ public static class GlassTheme
     /// writes depth: tags overlap, and the text and dot of a far one would otherwise show on the near one. The menu's solid
     /// backs do too, and are only drawn from behind.
     /// </summary>
-    private static void SetPanelState(Material m, GlassTone tone, int band)
+    private static void SetPanelState(Material m, UiStyle style, GlassTone tone, int band)
     {
         if (m.HasProperty(IdCull))
-            m.SetFloat(IdCull, (float)(band == BackBand || (WoodBand(band) && KindOf(tone) != Build.Plain) ? CullMode.Back : CullMode.Off));
+            m.SetFloat(IdCull, (float)(band == BackBand || (WoodBand(style, band) && KindOf(tone) != Build.Plain) ? CullMode.Back : CullMode.Off));
         if (band == TagBand && m.HasProperty(IdZWrite))
-            m.SetFloat(IdZWrite, Flat && KindOf(tone) == Build.Board ? 1f : 0f);
+            m.SetFloat(IdZWrite, style != UiStyle.Twisty && KindOf(tone) == Build.Board ? 1f : 0f);
         if (band == BackBand && m.HasProperty(IdZWrite))
             m.SetFloat(IdZWrite, 1f);
     }
@@ -1465,6 +1501,61 @@ public static class GlassTheme
         return mesh;
     }
 
+    // ------------------------------------------------------------------ another Twisty user's menu and camera
+
+    // They are things in the world, several of them in several looks, so what hides what comes from depth: their bodies write
+    // it, and the queues only order the parts of one. They draw before everything of your own.
+    private const int QueueRemote = 2960;
+
+    /// <summary>
+    /// A new panel material in someone else's look, <paramref name="order"/> places after their glow; <paramref name="body"/>
+    /// hides what is behind it. The caller owns it.
+    /// </summary>
+    internal static Material CreateRemotePanel(in ThemeLook look, GlassTone tone, int order, bool body, bool back)
+    {
+        int band = back ? BackBand : 1;
+        Material m = CreateTransparent("Twisty_Remote" + tone, BlendMode.One, BlendMode.OneMinusSrcAlpha, QueueRemote + order,
+            ToneTint(look, tone, band), PanelTexture(look.Style, tone, band), false);
+        SetPanelState(m, look.Style, tone, band);
+        if (m.HasProperty(IdZWrite))
+            m.SetFloat(IdZWrite, body ? 1f : 0f);
+        return m;
+    }
+
+    /// <summary>Their accent changed.</summary>
+    internal static void TintRemotePanel(Material m, in ThemeLook look, GlassTone tone, bool back) =>
+        SetMaterialColor(m, ToneTint(look, tone, back ? BackBand : 1), true);
+
+    /// <summary>A new plain white material for dots, bars and icons in someone else's look (tint with <see cref="TintDot"/>).</summary>
+    internal static Material CreateRemoteSolid(int order) =>
+        CreateTransparent("Twisty_RemoteSolid", BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, QueueRemote + order, Color.white, null, false);
+
+    /// <summary>A new text material in someone else's look, or null before the font is there.</summary>
+    internal static Material? CreateRemoteText(in ThemeLook look, int order, bool back)
+    {
+        if (s_textMaterial == null)
+            return null;
+        var m = new Material(s_textMaterial) { name = "Twisty_RemoteText", hideFlags = HideFlags.HideAndDontSave, renderQueue = QueueRemote + order };
+        ApplyTextStyle(m, look);
+        if (back)
+            HideFromBehind(m);
+        return m;
+    }
+
+    /// <summary>Their accent changed.</summary>
+    internal static void TintRemoteText(Material m, in ThemeLook look) => ApplyTextStyle(m, look);
+
+    /// <summary>A new glow material that draws before the rest of someone else's things (see <see cref="CreateGlowMaterial"/>).</summary>
+    internal static Material CreateRemoteGlow()
+    {
+        Material m = CreateGlowMaterial(1);
+        m.renderQueue = QueueRemote;
+        return m;
+    }
+
+    /// <summary>The glow's shape around a panel in someone else's look.</summary>
+    internal static Mesh RemoteGlowMesh(UiStyle style, Vector2 size, float radius) => GlowMesh(size, StyleRadius(style, radius, 1), out _);
+
     // ------------------------------------------------------------------ font & text
 
     private static TMP_FontAsset? ResolveFont(out Material? sourceMaterial)
@@ -1565,8 +1656,14 @@ public static class GlassTheme
         s_tabletTextMaterial = CloneTextMaterial(src, "Twisty_TabletText", QueueText + QueueBandStep);
         s_overlayTextMaterial = CloneTextMaterial(src, "Twisty_OverlayText", QueueText + QueueOffset(2));
         s_backTextMaterial = CloneTextMaterial(src, "Twisty_BackText", QueueText + QueueOffset(BackBand));
-        if (s_backTextMaterial.HasProperty(ShaderUtilities.ShaderTag_CullMode))
-            s_backTextMaterial.SetFloat(ShaderUtilities.ShaderTag_CullMode, (float)CullMode.Back);   // not mirrored through the front
+        HideFromBehind(s_backTextMaterial);
+    }
+
+    /// <summary>Only drawn from its own side: text on a back is not mirrored through the front.</summary>
+    private static void HideFromBehind(Material m)
+    {
+        if (m.HasProperty(ShaderUtilities.ShaderTag_CullMode))
+            m.SetFloat(ShaderUtilities.ShaderTag_CullMode, (float)CullMode.Back);
     }
 
     private static Material CloneTextMaterial(Material src, string name, int queue)
@@ -1576,7 +1673,7 @@ public static class GlassTheme
         // TMP shaders read ZTest from unity_GUIZTestMode; pin it to LessEqual so walls still hide text.
         m.SetFloat(IdGuiZTest, (float)CompareFunction.LessEqual);
 
-        ApplyTextStyle(m);
+        ApplyTextStyle(m, Own);
         return m;
     }
 
@@ -1584,16 +1681,16 @@ public static class GlassTheme
     private static readonly float[] WeightDilate = { 0f, 0.22f, 0.40f };
 
     /// <summary>Weight (face dilation) and a thin dark outline in the accent hue, for legibility over bright scenery.</summary>
-    private static void ApplyTextStyle(Material m)
+    private static void ApplyTextStyle(Material m, in ThemeLook look)
     {
         if (m.HasProperty(ShaderUtilities.ID_FaceDilate))
             m.SetFloat(ShaderUtilities.ID_FaceDilate, WeightDilate[Mathf.Clamp(s_textWeight, 0, 2)]);
 
         if (m.HasProperty(ShaderUtilities.ID_OutlineWidth))
         {
-            Color a = s_accentN;
+            Color a = look.AccentN;
             m.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.12f);
-            m.SetColor(ShaderUtilities.ID_OutlineColor, Wooden
+            m.SetColor(ShaderUtilities.ID_OutlineColor, look.Style == UiStyle.Wood
                 ? new Color(0.10f, 0.06f, 0.035f, 0.85f)
                 : new Color(a.r * 0.17f, a.g * 0.17f, a.b * 0.17f, 0.85f));
             m.EnableKeyword(ShaderUtilities.Keyword_Outline);

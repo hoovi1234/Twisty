@@ -8,9 +8,10 @@ using UnityEngine;
 namespace Twisty.Bots;
 
 /// <summary>
-/// The demonstration bots: spawns, moves and removes gorillas that exist only in this game. Nothing about them is sent, and
-/// they are kept out of everything that is about real players (<see cref="PlayerTracker.Players"/>); the nametags, laser,
-/// PLAYERS and INSPECT read <see cref="PlayerTracker.Shown"/>, which has them too.
+/// The demonstration bots: spawns, moves and removes your own pretend gorillas. The game knows nothing of them; other Twisty
+/// users in the room are shown them by <see cref="Network.Share"/>, which also keeps theirs. Bots are left out of everything
+/// that is about real players (<see cref="PlayerTracker.Players"/>); the nametags, laser, PLAYERS and INSPECT read
+/// <see cref="PlayerTracker.Shown"/>, which has them too.
 /// </summary>
 [DefaultExecutionOrder(-90)]
 internal sealed class BotManager : MonoBehaviour, IBotWorld
@@ -20,12 +21,6 @@ internal sealed class BotManager : MonoBehaviour, IBotWorld
     private const float Around = 0.9f;           // room kept between two bots
     private const float StepUp = 0.6f;           // ground this far above a bot's still counts as its ground
     private const float StepDown = 3f;
-
-    // Made up, and plainly bots, so nobody can take one for a real player.
-    private static readonly string[] s_names =
-    {
-        "BOTBANANA", "BOTNOODLE", "BOTPEANUT", "BOTMANGO", "BOTWAFFLE", "BOTPICKLE", "BOTCOCONUT", "BOTTURNIP", "BOTMUFFIN", "BOTPEPPER",
-    };
 
     private static readonly float[] s_spots = { 0f, 32f, -32f, 64f, -64f, 100f, -100f, 180f };
 
@@ -93,15 +88,10 @@ internal sealed class BotManager : MonoBehaviour, IBotWorld
     {
         if (!CanSpawn)
             return null;
-        if (_container == null)
-        {
-            _container = new GameObject("Twisty Bots").transform;
-            DontDestroyOnLoad(_container.gameObject);
-        }
         try
         {
             int number = _number++;
-            var bot = new Bot(FreeName(number), number, number, _container);
+            var bot = new Bot(FreeName(number), number, Container);
             Bring(bot);
             _bots.Add(bot);
             Current = bot;
@@ -112,6 +102,20 @@ internal sealed class BotManager : MonoBehaviour, IBotWorld
         {
             Log.Once("bots.spawn", ex);
             return null;
+        }
+    }
+
+    /// <summary>Holds every bot, other people's too.</summary>
+    internal Transform Container
+    {
+        get
+        {
+            if (_container == null)
+            {
+                _container = new GameObject("Twisty Bots").transform;
+                DontDestroyOnLoad(_container.gameObject);
+            }
+            return _container;
         }
     }
 
@@ -173,18 +177,19 @@ internal sealed class BotManager : MonoBehaviour, IBotWorld
         return true;
     }
 
-    private string FreeName(int number)
+    /// <summary>A name (<see cref="Bot.Names"/>) none of your bots has; there are more than you can have bots.</summary>
+    private int FreeName(int number)
     {
-        for (int i = 0; i < s_names.Length; i++)
+        for (int i = 0; i < Bot.Names.Length; i++)
         {
-            string name = s_names[(number + i) % s_names.Length];
+            int name = (number + i) % Bot.Names.Length;
             bool taken = false;
             for (int j = 0; j < _bots.Count && !taken; j++)
-                taken = string.Equals(_bots[j].Info.DisplayName, name, StringComparison.Ordinal);
+                taken = string.Equals(_bots[j].Info.DisplayName, Bot.Names[name], StringComparison.Ordinal);
             if (!taken)
                 return name;
         }
-        return "BOT";
+        return 0;
     }
 
     // ------------------------------------------------------------------ the map

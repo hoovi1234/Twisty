@@ -68,22 +68,23 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     internal Mode CurrentMode => _mode;
 
     // ---- device layout (device-local metres; faces look toward -Z, the player; the lens looks along +Z) ------
+    // UI/RemoteCamera.cs draws other people's from the same numbers.
     // The face between the grips: a left column, the screen with the mode row and a hint under it, a right column.
-    private const float CW = 0.25f, CH = 0.124f, Pad = 0.008f, G = 0.004f;
-    private const float Top = CH * 0.5f, Bottom = -CH * 0.5f;
-    private const float ColW = 0.044f, ColGap = 0.006f;
-    private const float LeftColX = -CW * 0.5f + ColW * 0.5f, RightColX = CW * 0.5f - ColW * 0.5f;
-    private const float FrameW = CW - 2f * (ColW + ColGap), FrameBorder = 0.0025f;
-    private const float ScreenW = FrameW - 2f * FrameBorder, ScreenH = ScreenW * 9f / 16f;
-    private const float ScreenCy = Top - FrameBorder - ScreenH * 0.5f;
-    private const float ModeH = 0.018f;
-    private const float ModeY = ScreenCy - ScreenH * 0.5f - FrameBorder - G - ModeH * 0.5f;
+    internal const float CW = 0.25f, CH = 0.124f, Pad = 0.008f, G = 0.004f;
+    internal const float Top = CH * 0.5f, Bottom = -CH * 0.5f;
+    internal const float ColW = 0.044f, ColGap = 0.006f;
+    internal const float LeftColX = -CW * 0.5f + ColW * 0.5f, RightColX = CW * 0.5f - ColW * 0.5f;
+    internal const float FrameW = CW - 2f * (ColW + ColGap), FrameBorder = 0.0025f;
+    internal const float ScreenW = FrameW - 2f * FrameBorder, ScreenH = ScreenW * 9f / 16f;
+    internal const float ScreenCy = Top - FrameBorder - ScreenH * 0.5f;
+    internal const float ModeH = 0.018f;
+    internal const float ModeY = ScreenCy - ScreenH * 0.5f - FrameBorder - G - ModeH * 0.5f;
     private const float InfoY = (ModeY - ModeH * 0.5f + Bottom) * 0.5f;
-    private const float FrontLensY = Top + Pad * 0.5f;   // in the strip above the screen
+    internal const float FrontLensY = Top + Pad * 0.5f;   // in the strip above the screen
     // The grips, built into the ends of the body.
-    private const float GripW = 0.028f, GripH = CH - 0.006f;
-    private const float GripX = CW * 0.5f + 0.007f + GripW * 0.5f;
-    private const float BodyW = 2f * (GripX + GripW * 0.5f + Pad), BodyH = CH + 2f * Pad;
+    internal const float GripW = 0.028f, GripH = CH - 0.006f;
+    internal const float GripX = CW * 0.5f + 0.007f + GripW * 0.5f;
+    internal const float BodyW = 2f * (GripX + GripW * 0.5f + Pad), BodyH = CH + 2f * Pad;
     // How close a hand must be to a grip to take it (device-local): generous outward, tight toward the buttons.
     private const float GrabOut = 0.035f, GrabIn = 0.012f, GrabY = 0.03f, GrabZ = 0.07f;
 
@@ -98,8 +99,8 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     /// <summary>Lens rotation easing per SMOOTH level (1/s; 0 = none). Position eases twice as fast.</summary>
     private static readonly float[] s_smoothRates = { 0f, 20f, 12f, 7f, 4f, 2.2f };
     /// <summary>The mode row, left to right.</summary>
-    private static readonly Mode[] s_modeRow = { Mode.Third, Mode.First, Mode.Selfie, Mode.Lock };
-    private static readonly string[] s_modeLabels = { "3RD", "1ST", "SELFIE", "LOCK" };
+    internal static readonly Mode[] ModeRow = { Mode.Third, Mode.First, Mode.Selfie, Mode.Lock };
+    internal static readonly string[] ModeLabels = { "3RD", "1ST", "SELFIE", "LOCK" };
 
     private GameObject? _root;
     private Transform? _rootT;
@@ -245,7 +246,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     public RenderTexture? Frame => _cam != null && _cam.targetTexture == _video ? _video : null;
 
     /// <summary>True while REC records from this camera.</summary>
-    private static bool Recording => Recorder.Instance is { RecordingFromCamera: true };
+    internal static bool Recording => Recorder.Instance is { RecordingFromCamera: true };
 
     /// <summary>The tablet's CAMERA button: takes the camera out in front of you, or puts it away (REC goes on).</summary>
     internal void ToggleFromMenu()
@@ -312,6 +313,18 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
 
     /// <summary>True while that hand holds a grip (its laser steps aside and its trigger is the shutter).</summary>
     internal bool IsHeldBy(bool left) => IsOpen && _grab[left ? 0 : 1];
+
+    /// <summary>Where the device is and how big, while it is out: what other Twisty users are shown.</summary>
+    internal bool TryGetPlace(out Vector3 pos, out Quaternion rot, out float scale)
+    {
+        pos = _pos;
+        rot = _rot;
+        scale = 1f;
+        if (!IsOpen || _deviceT == null || _root == null || !_root.activeSelf)
+            return false;
+        scale = _deviceT.localScale.x;
+        return true;
+    }
 
     /// <summary>True while a point is near the open camera, so the laser can step aside.</summary>
     internal bool IsNear(Vector3 world, float margin)
@@ -1467,7 +1480,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         {
             _shownMode = mode;
             for (int i = 0; i < _modeButtons.Length; i++)
-                _modeButtons[i]!.Toggled = s_modeRow[i] == _mode;
+                _modeButtons[i]!.Toggled = ModeRow[i] == _mode;
             _flip!.Interactable = _mode != Mode.First;
         }
         int flip = Flipped ? 1 : 0;
@@ -1610,11 +1623,11 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
 
         // Under the screen: the modes, then a line that says what the mode does (or a status for a moment).
         float modeW = (FrameW - 3f * G) / 4f;
-        for (int i = 0; i < s_modeRow.Length; i++)
+        for (int i = 0; i < ModeRow.Length; i++)
         {
-            Mode m = s_modeRow[i];
+            Mode m = ModeRow[i];
             float cx = -FrameW * 0.5f + modeW * 0.5f + i * (modeW + G);
-            _modeButtons[i] = TabletLayout.Button(shell, "Mode" + s_modeLabels[i], s_modeLabels[i], cx, ModeY, modeW, ModeH, () => SetMode(m), 0.45f);
+            _modeButtons[i] = TabletLayout.Button(shell, "Mode" + ModeLabels[i], ModeLabels[i], cx, ModeY, modeW, ModeH, () => SetMode(m), 0.45f);
         }
         _info = TabletLayout.Text(shell, "Info", -FrameW * 0.5f, InfoY, FrameW, 0.011f, 0.4f, TextAlignmentOptions.Center, GlassTheme.TextDim);
 

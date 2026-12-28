@@ -1,3 +1,4 @@
+using Twisty.Network;
 using UnityEngine;
 
 namespace Twisty.Bots;
@@ -46,6 +47,9 @@ internal sealed class BotPose
     private const float RestSlack = 0.10f;       // a planted hand this far from its place takes a step
     private const float LeftBehind = 0.42f;
     private const float WaveSpeed = 8.5f;
+    private const float Lead = 0.35f;            // someone else's bot walks on this long after the last word of it
+    private const float ChaseRate = 8f;
+    private const float JumpAt = 2.5f;
 
     internal struct ArmPose
     {
@@ -96,6 +100,32 @@ internal sealed class BotPose
         _groundY = (_l.At.y + _r.At.y) * 0.5f;
         _speed = 0f;
         _placed = true;
+    }
+
+    /// <summary>
+    /// Takes someone else's bot to where its owner's was <paramref name="age"/> seconds ago, and on at the speed it had, so it
+    /// doesn't lag behind; before <see cref="Update"/>, which works out the steps, arms and head here. False when it is so far
+    /// off that it should be put at <paramref name="at"/> instead of walking there.
+    /// </summary>
+    internal bool Chase(in ShareBot to, float age, float dt, out Vector3 at)
+    {
+        var speed = new Vector3(to.Velocity.x, 0f, to.Velocity.y);
+        at = to.Position + speed * Mathf.Min(age, Lead);
+        if (age >= Lead)
+            speed = Vector3.zero;
+        float k = Rate(ChaseRate, dt);
+        Velocity = speed;
+        Altitude += (to.Altitude - Altitude) * k;
+        LookYaw = to.LookYaw;
+        LookPitch = to.LookPitch;
+        Waving = to.Waving;
+        Flying = to.Flying;
+        if ((at - Position).sqrMagnitude > JumpAt * JumpAt)
+            return false;
+        Vector3 step = speed * dt;
+        Position += step + (at - Position - step) * k;
+        Yaw += Wrap(to.Yaw - Yaw) * k;
+        return true;
     }
 
     public void Update(float dt, IBotWorld world)

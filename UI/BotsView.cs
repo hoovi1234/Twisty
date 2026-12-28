@@ -115,7 +115,7 @@ internal sealed class BotsView
         _empty = new GameObject("Empty");
         _empty.transform.SetParent(root, false);
         TabletLayout.Paragraph(_empty.transform, "Text", 0f, (listTop + TabletLayout.ContentBottom) * 0.5f, 0.23f, 0.05f, 0.7f, GlassTheme.TextDim,
-            "SPAWN puts a pretend gorilla in front of you, to show what Twisty does. Only you can see it.");
+            "SPAWN puts a pretend gorilla in front of you, to show what Twisty does. Only you and other Twisty users can see it.");
 
         _root.SetActive(false);
     }

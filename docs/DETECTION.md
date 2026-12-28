@@ -34,7 +34,7 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 | Colour spam | Suspicious | 10 colour changes within 3 s, typical of rainbow mods. The colour buttons on the computer are much slower. Stays on for 30 s. |
 | Cosmetic mod | Suspicious | Wearing a cosmetic the account does not own, checked with the game's own ownership test (inventory from the game's servers, temporary and auto-granted items, starter sets, store try-on). Other players see such items hidden, so this points to a cosmetic unlocker. A purchase made during the session can cause a false positive. |
 | Rare cosmetic | Info | The account owns a staff or special cosmetic, such as the admin stick or a badge. Ownership comes from the game's servers, so it is real. This is information, not cheating. |
-| Mod properties | Info | The player's Photon custom properties contain keys the vanilla game never uses. These usually come from other (often harmless) mods; about 80 known mods are shown by name, for example `Grate` or `Monke Phone`. You can turn this check off (Cheat menu and Mod spoof still run). |
+| Mod properties | Info | The player's Photon custom properties contain keys the vanilla game never uses. These usually come from other (often harmless) mods; about 80 known mods are shown by name, for example `Grate` or `Monke Phone`. Twisty's own `Twisty` (see [sharing](GUIDE.md#sharing)) doesn't count. You can turn this check off (Cheat menu and Mod spoof still run). |
 | Odd name | Info | The raw nickname is longer than 12 characters or has characters that aren't letters or digits, which the vanilla name entry can't produce. |
 | No user ID | Info | The player has no PlayFab user ID in the room. |
 

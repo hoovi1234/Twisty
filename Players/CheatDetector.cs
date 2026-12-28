@@ -103,6 +103,7 @@ public static class CheatDetector
     private static readonly HashSet<string> s_knownPlayerProperties = new(StringComparer.Ordinal)
     {
         "didTutorial", "mothershipId", "platform", "gtfcExpirationTime", "isRedTeam",
+        Network.Share.Key,   // Twisty's own
     };
 
     private static readonly List<string> s_unknownKeys = new(8);

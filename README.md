@@ -30,7 +30,7 @@ Name, platform and FPS over every player. The number counts their flags. A flag 
   </tr>
 </table>
 
-<sub>Pictures are drawn from the mod's own shapes and colours, not in-game screenshots.</sub>
+<sub>Pictures are drawn from the mod's own shapes and colours, not in-game screenshots. Only in the 1.9.2 pre-release: seeing other Twisty users' menu, camera and demo bots.</sub>
 
 ## What's inside
 
@@ -72,7 +72,7 @@ Name, platform and FPS over every player. The number counts their flags. A flag 
 
 ## Privacy
 
-Twisty sends no RPCs and no custom properties. Features like Report, Ask AI and Jarvis send something only when you use them: **[see exactly what](docs/PRIVACY.md)**.
+Twisty sends no RPCs. From 1.9.2, Twisty users in a room see each other's menu, camera and demo bots, so it tells the room that you use Twisty; **SHARING** on the Settings page turns that off. Features like Report, Ask AI and Jarvis send something only when you use them: **[see exactly what](docs/PRIVACY.md)**.
 
 ## More
 

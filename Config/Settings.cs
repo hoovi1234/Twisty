@@ -21,6 +21,7 @@ public static class Settings
     private const string CameraSection = "Camera";
     private const string ShieldSection = "Shield";
     private const string HudSection = "Hud";
+    private const string ShareSection = "Share";
 
     // Nametags
     public static ConfigEntry<bool> NametagsEnabled = null!;
@@ -103,6 +104,8 @@ public static class Settings
     public static ConfigEntry<bool> ShieldAntiKick = null!;
     public static ConfigEntry<bool> ShieldCrashGuard = null!;
     public static ConfigEntry<int> ShieldFloodLimit = null!;
+
+    public static ConfigEntry<bool> ShareEnabled = null!;
 
     public static ConfigEntry<bool> HudEnabled = null!;
     public static ConfigEntry<int> HudCorner = null!;
@@ -318,6 +321,11 @@ public static class Settings
         ShieldFloodLimit = cfg.Bind(ShieldSection, "FloodLimit", 150,
             new ConfigDescription("Network events per second one player may send you before the rest are ignored for a few seconds (movement updates don't count).",
                 new AcceptableValueRange<int>(60, 1000)));
+
+        ShareEnabled = cfg.Bind(ShareSection, "Enabled", true,
+            "Twisty users in the same room see each other's menu, hand camera and demo bots. On: Twisty tells the room that you use it "
+            + "(a player property anyone there can read) and sends the other Twisty users where those are and which theme they have, never "
+            + "what is on the menu or what the camera sees. Off: sends nothing, and shows you nobody else's.");
 
         HudEnabled = cfg.Bind(HudSection, "Enabled", true,
             "Alerts in a corner of your view: cheaters in the lobby, and crash/lag/kick attempts the Shield blocked.");

@@ -293,6 +293,16 @@ public sealed class DesktopMenu : MonoBehaviour
             + "like walking into the map's join trigger. The queue and game mode are set on the game's computer, as its "
             + "QUEUE screen and the map's mode buttons do, and apply when you next join: Hop to switch now. "
             + "Competitive opens once you beat the obstacle course in City.", _wrap);
+
+        GUILayout.Space(8);
+        Settings.ShareEnabled.Value = GUILayout.Toggle(Settings.ShareEnabled.Value,
+            " Sharing: other Twisty users see my menu, hand camera and demo bots, and I see theirs");
+        int peers = Share.Instance != null ? Share.Instance.Peers : 0;
+        GUILayout.Label(!Settings.ShareEnabled.Value ? "Off: nothing is sent, and the room isn't told that you use Twisty."
+            : !inRoom ? "The room is told that you use Twisty. Never what is on the menu or what the camera sees."
+            : peers == 0 ? "No other Twisty users in this room (they need 1.9.2 or newer, with sharing on)."
+            : peers == 1 ? "1 other Twisty user in this room."
+            : peers + " other Twisty users in this room.", _wrap);
     }
 
     private void ApplyLobbyPicks()

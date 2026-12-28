@@ -17,6 +17,7 @@ The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first
 - **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight`, `VideoFlip`, `GameAudio`, `MicAudio` and `MicVolume` (0.25 to 4, default 1).
 - **Shield**: `Enabled`, `BlockBadEvents`, `FloodLimit` (events per second per player, default 150), `BlockRemoteGrabs`, `AntiKick` and `CrashGuard`.
 - **Hud**: `Enabled`, `Corner` (0 top left, 1 top right, 2 bottom left, 3 bottom right), `LobbyCheck`, `CheaterAlerts`, `AttackAlerts` and `AlertLevel` (3 likely only, 2 suspicious too).
+- **Share**: `Enabled` (Twisty users in the same room see each other's menu, camera and demo bots; on by default, see [what is sent](PRIVACY.md#sharing)).
 - **Camera**: `Enabled`, `HoldSeconds` (default 1), `Fov` (degrees, default 70), `Smooth` (0 to 5, default 2), `PhotoHeight` (default 1080), `TriggerShutter`, `TwistyUi` (where nametags and the menu show in shots: 0 never, 1 SELFIE and LOCK, 2 every mode; default 1), `Folder` (photos), `Mode` (0 SELFIE, 1 1ST, 2 3RD) and `ThirdPersonDistance` (metres, default 1.5).
 
 ## Building

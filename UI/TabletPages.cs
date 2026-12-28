@@ -2089,6 +2089,7 @@ internal sealed class SettingsPage : TabletPage
             new Toggle("UI SOUNDS", () => Settings.UiSounds),
             new Toggle("FOLLOW VIEW", () => Settings.MenuFollow),
             new Toggle("STICK CURSOR", () => Settings.StickCursor),
+            new Toggle("SHARING", () => Settings.ShareEnabled),
         };
 
         const float top = TabletLayout.ContentTop - toggleH * 0.5f;

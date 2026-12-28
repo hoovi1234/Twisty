@@ -2,7 +2,24 @@
 
 # What leaves your PC
 
-Twisty only reads data unless you act. It sends no RPCs and no custom properties, and it adds no colliders to the world. Its [Shield](SHIELD.md) changes how your own game treats some of what it receives (it ignores attacks), but it sends nothing either. The [demo bots](GUIDE.md#demo-bots) exist only on your PC: nobody else can see them, and spawning or managing them sends nothing (**ASK AI** on a bot sends its made-up name and numbers to your AI, as it would for a player). These things do reach the network:
+Apart from [sharing](#sharing), which is on by default, Twisty only reads data unless you act. It sends no RPCs, and it adds no colliders to the world. Its [Shield](SHIELD.md) changes how your own game treats some of what it receives (it ignores attacks), but it sends nothing. **ASK AI** on a [demo bot](GUIDE.md#demo-bots) sends its made-up name and numbers to your AI, as it would for a player.
+
+## Sharing
+
+Twisty users in the same room see each other's menu, hand camera and demo bots (see [the guide](GUIDE.md#sharing)). For that, Twisty 1.9.2 and newer sends two things over the game's own connection:
+
+- **That you use Twisty**, and which version: a custom property on your player, called `Twisty`. Everyone in the room can read it, not only Twisty users. Mod checkers, Twisty before 1.9.2 included, list it as a mod.
+- **What you have out**, only to players who have that property, and only while your menu, camera or a bot is out:
+  - your theme and accent colour;
+  - where your menu is, its size and which of its six pages is open;
+  - where your camera is, its size, its mode, and whether it is recording;
+  - for each demo bot, where it is, what it does, its colour, its made-up name and the part it plays.
+
+What is on your menu (who you are looking at, flags, settings, the room code), what the camera sees and your recordings are **never** sent.
+
+**SHARING** on the Settings page, the switch on the desktop window's Lobby tab, or `Share.Enabled` turns it off. Then the property is taken away, nothing is sent, and you don't see anyone else's either. Players you have muted aren't shown to you.
+
+## Everything else that reaches the network
 
 - **Report** and **Mute** on the Inspect page send exactly what the stump scoreboard buttons send. Nothing is sent until you press them.
 - **Joined** looks up the selected player's account creation date with PlayFab's `GetAccountInfo`, once per player per session.

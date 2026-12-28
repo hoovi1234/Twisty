@@ -1,4 +1,5 @@
 using Twisty.Config;
+using Twisty.Network;
 using Twisty.Players;
 using UnityEngine;
 
@@ -25,10 +26,17 @@ internal sealed class Bot
         new(1f, 0.85f, 0.1f), new(0f, 0.85f, 0.8f), new(0.9f, 0.1f, 0.1f), new(1f, 1f, 1f), new(0.12f, 0.12f, 0.14f),
     };
 
+    // Made up, and plainly bots, so nobody can take one for a real player. Shared by index: ShareState.BotNames is how many.
+    internal static readonly string[] Names =
+    {
+        "BOTBANANA", "BOTNOODLE", "BOTPEANUT", "BOTMANGO", "BOTWAFFLE", "BOTPICKLE", "BOTCOCONUT", "BOTTURNIP", "BOTMUFFIN", "BOTPEPPER",
+    };
+
     private readonly BotBody _body;
     private readonly BotPose _pose;
     private readonly BotMind _mind;
     private readonly int _fps, _ping;
+    private readonly int _number, _name;
     private int _color;
     private float _nextStats, _speed;
 
@@ -53,8 +61,20 @@ internal sealed class Bot
     /// <summary>The buttons it holds, for the LIVE tab (bit 3 is the right grip): it flies with the grip held.</summary>
     public int Held => _pose.Flying ? 1 << 3 : 0;
 
-    public Bot(string name, int number, int color, Transform parent)
+    /// <summary>One of your own.</summary>
+    public Bot(int name, int number, Transform parent) : this(name, number, number, parent, -1000 - number, "demo bot")
     {
+    }
+
+    /// <summary>
+    /// <paramref name="actor"/> stands in for the actor number: never a real player's, and it keeps bots apart in the AI answers.
+    /// <paramref name="source"/> is what INSPECT says it was detected by.
+    /// </summary>
+    private Bot(int nameIndex, int number, int color, Transform parent, int actor, string source)
+    {
+        _name = nameIndex;
+        _number = number;
+        string name = Names[nameIndex];
         _body = new BotBody(name, parent);
         _pose = new BotPose(_body.Rest);
         _mind = new BotMind(number * 7919 + 17);
@@ -64,10 +84,10 @@ internal sealed class Bot
         Info = new PlayerInfo(null!, null)
         {
             Bot = this,
-            ActorNumber = -1000 - number,        // never a real player's; keeps bots apart in the AI answers
+            ActorNumber = actor,
             DisplayName = name,
             RawNickName = name,
-            Platform = new PlatformResult { Platform = steam ? GTPlatform.Steam : GTPlatform.Quest, Source = "demo bot", Confident = true },
+            Platform = new PlatformResult { Platform = steam ? GTPlatform.Steam : GTPlatform.Quest, Source = source, Confident = true },
             PlatformDirty = false,
             HasPacket = true,
             TrackedSince = Time.time,
@@ -75,6 +95,10 @@ internal sealed class Bot
         SetColor(color);
         Stats(Time.time);
     }
+
+    /// <summary>Another Twisty user's bot, shown here too. It has no mind: <see cref="Follow"/> takes it where its owner's is.</summary>
+    internal static Bot Of(PlayerInfo owner, in ShareBot from, Transform parent) =>
+        new(from.Name, from.Id, from.Color, parent, -1_000_000 - owner.ActorNumber * 256 - from.Id, owner.DisplayName + "'S DEMO BOT");
 
     public void Destroy() => _body.Destroy();
 
@@ -117,6 +141,50 @@ internal sealed class Bot
     public void Update(float dt, float now, Vector3 viewer, IBotWorld world)
     {
         _mind.Update(dt, _pose, viewer, world);
+        Show(dt, now, world);
+    }
+
+    /// <summary>What another Twisty user needs to show it too.</summary>
+    internal void Describe(ref ShareBot to)
+    {
+        to.Id = (byte)_number;
+        to.Name = (byte)_name;
+        to.Color = (byte)_color;
+        to.Move = (byte)Move;
+        to.Verdict = (byte)Verdict;
+        to.Waving = _pose.Waving;
+        to.Flying = _pose.Flying;
+        to.Position = _pose.Position;
+        to.Velocity = new Vector2(_pose.Velocity.x, _pose.Velocity.z);
+        to.Yaw = _pose.Yaw;
+        to.Altitude = _pose.Altitude;
+        to.LookYaw = _pose.LookYaw;
+        to.LookPitch = _pose.LookPitch;
+    }
+
+    /// <summary>
+    /// Someone else's bot, as it was <paramref name="age"/> seconds ago (<see cref="BotPose.Chase"/>);
+    /// <paramref name="arrived"/> the first time.
+    /// </summary>
+    internal void Follow(in ShareBot to, float age, bool arrived, float dt, float now, IBotWorld world)
+    {
+        if (arrived || Move != (BotMove)to.Move)
+            SetMove((BotMove)to.Move);
+        if (Verdict != (BotVerdict)to.Verdict)
+            SetVerdict((BotVerdict)to.Verdict);
+        if (_color != to.Color)
+            SetColor(to.Color);
+
+        if (!_pose.Chase(to, age, dt, out Vector3 at) || arrived)
+        {
+            Place(at, to.Yaw, world);
+            _pose.Altitude = to.Altitude;
+        }
+        Show(dt, now, world);
+    }
+
+    private void Show(float dt, float now, IBotWorld world)
+    {
         _pose.Update(dt, world);
         _body.Apply(_pose, Smooth(_pose.Fly));
 
