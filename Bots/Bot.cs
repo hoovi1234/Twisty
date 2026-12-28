@@ -67,7 +67,7 @@ internal sealed class Bot
     }
 
     /// <summary>
-    /// <paramref name="actor"/> stands in for the actor number: never a real player's, and it keeps bots apart in the AI answers.
+    /// <paramref name="actor"/> stands in for the actor number: never a real player's, and it keeps bots apart in the desktop window's list.
     /// <paramref name="source"/> is what INSPECT says it was detected by.
     /// </summary>
     private Bot(int nameIndex, int number, int color, Transform parent, int actor, string source)
@@ -207,8 +207,13 @@ internal sealed class Bot
         Info.MinFps = Mathf.Max(1, fps - 3);
         Info.Fps = Mathf.Max(1, fps - Random.Range(0, 4));
         Info.Ping = _ping + Random.Range(-3, 4);
+        Info.TargetFps = _fps;
+        Info.Tweaks = Tweaked ? HeadsetTweaks.Demo : 0;
         Info.Version++;
     }
+
+    /// <summary>A Quest one that plays someone suspicious has changed settings on its headset too.</summary>
+    private bool Tweaked => Verdict == BotVerdict.Suspicious && !Info.OnPc;
 
     private static int LowFps => Mathf.Max(5, (Settings.LowFpsThreshold != null ? Settings.LowFpsThreshold.Value : 72) - 8);
 
@@ -216,6 +221,7 @@ internal sealed class Bot
     private void Judge()
     {
         Set(Suspicion.LowFps, Verdict == BotVerdict.Suspicious, "Demo bot: low FPS");
+        Set(Suspicion.AdbTweaks, Tweaked, "Demo bot: " + HeadsetTweaks.Names(HeadsetTweaks.Demo));
         Set(Suspicion.CheatMenu, Verdict == BotVerdict.Cheater, "Demo bot: menu");
         Set(Suspicion.Flying, Verdict != BotVerdict.Clean && Move == BotMove.Fly, "Demo bot: flying");
         Set(Suspicion.Speed, Verdict == BotVerdict.Cheater && Move != BotMove.Fly, "Demo bot: speed");

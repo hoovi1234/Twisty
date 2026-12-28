@@ -30,7 +30,7 @@ Name, platform and FPS over every player. The number counts their flags. A flag 
   </tr>
 </table>
 
-<sub>Pictures are drawn from the mod's own shapes and colours, not in-game screenshots. Only in the 1.9.2 pre-release: seeing other Twisty users' menu, camera and demo bots.</sub>
+<sub>Pictures are drawn from the mod's own shapes and colours, not in-game screenshots. Only in pre-releases: seeing other Twisty users' menu, camera and demo bots (1.9.2), and headset changes (1.9.3).</sub>
 
 ## What's inside
 
@@ -43,7 +43,7 @@ Name, platform and FPS over every player. The number counts their flags. A flag 
   <tr>
     <td align="center" valign="top"><a href="docs/CAMERA.md"><img src="docs/images/icon-camera.webp" alt="" width="72"></a><br><b>Hand camera</b><br>Selfie, first person, third person, or locked to you</td>
     <td align="center" valign="top"><a href="docs/CAMERA.md#recording"><img src="docs/images/icon-record.webp" alt="" width="72"></a><br><b>Recording</b><br>Video with sound, plus an evidence log</td>
-    <td align="center" valign="top"><a href="docs/JARVIS.md"><img src="docs/images/icon-jarvis.webp" alt="" width="72"></a><br><b>Jarvis</b><br>A voice assistant that answers in your ears</td>
+    <td align="center" valign="top"><a href="docs/GUIDE.md#headset-changes"><img src="docs/images/icon-headset.webp" alt="" width="72"></a><br><b>Headset changes</b><br>Swap interval, predictions and other ADB tweaks on Quest</td>
   </tr>
   <tr>
     <td align="center" valign="top"><a href="docs/GUIDE.md#features"><img src="docs/images/icon-lobby.webp" alt="" width="72"></a><br><b>Lobby</b><br>Hop, join by code, pick queue and mode</td>
@@ -60,7 +60,6 @@ Name, platform and FPS over every player. The number counts their flags. A flag 
 | **Trigger** at the menu | Click |
 | **Stick** of the hand that opened it | Move a cursor on the menu; that hand's trigger clicks |
 | **Trigger** at a player | Inspect them |
-| **Left stick** click | Talk to Jarvis |
 | Hold **X** or **A** | Take out the camera |
 | **F2** / **F3** | Desktop window / menu on your monitor |
 
@@ -72,10 +71,14 @@ Name, platform and FPS over every player. The number counts their flags. A flag 
 
 ## Privacy
 
-Twisty sends no RPCs. From 1.9.2, Twisty users in a room see each other's menu, camera and demo bots, so it tells the room that you use Twisty; **SHARING** on the Settings page turns that off. Features like Report, Ask AI and Jarvis send something only when you use them: **[see exactly what](docs/PRIVACY.md)**.
+Twisty sends no RPCs. From 1.9.2, Twisty users in a room see each other's menu, camera and demo bots, so it tells the room that you use Twisty; **SHARING** on the Settings page turns that off. Features like Report send something only when you use them: **[see exactly what](docs/PRIVACY.md)**.
+
+## Credits
+
+Showing Quest headset changes, warning about them, and the refresh rate on nametags are ideas from **Sakuraa Casting Mod**. Twisty's versions are written from scratch: none of its code or files are in here. Twisty is a separate project, not made or endorsed by its author.
 
 ## More
 
-[Guide](docs/GUIDE.md) · [Detection](docs/DETECTION.md) · [Shield and alerts](docs/SHIELD.md) · [Camera and recording](docs/CAMERA.md) · [Jarvis and AI](docs/JARVIS.md) · [Settings and building](docs/CONFIG.md)
+[Guide](docs/GUIDE.md) · [Detection](docs/DETECTION.md) · [Shield and alerts](docs/SHIELD.md) · [Camera and recording](docs/CAMERA.md) · [Settings and building](docs/CONFIG.md)
 
 <sub>[MIT](LICENSE). Twisty started from [GorillaTagModTemplate](https://github.com/sirkingbinx/GorillaTagModTemplate) (also MIT).</sub>

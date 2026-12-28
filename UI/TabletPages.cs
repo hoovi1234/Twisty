@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Twisty.Ai;
 using Twisty.Config;
 using Twisty.Environment;
 using Twisty.Media;
@@ -453,14 +452,14 @@ internal sealed class PlayersPage : TabletPage
 /// </summary>
 internal sealed class InspectPage : TabletPage
 {
-    private const int FlagLines = 4;
+    private const int FlagLines = 3;
 
     /// <summary>Flags in display order: most severe first.</summary>
     private static readonly Suspicion[] DisplayOrder =
     {
         Suspicion.Attack, Suspicion.DestroyExploit, Suspicion.PropertyHack, Suspicion.SoundExploit, Suspicion.MenuEvent, Suspicion.CheatMenu, Suspicion.ModSpoof,
         Suspicion.BannableFps, Suspicion.ZeroFps, Suspicion.NonVanillaPacket, Suspicion.GameReport,
-        Suspicion.LowFps, Suspicion.FpsMismatch, Suspicion.Teleport, Suspicion.Flying, Suspicion.Speed, Suspicion.LongArms, Suspicion.FarTag,
+        Suspicion.LowFps, Suspicion.FpsMismatch, Suspicion.Teleport, Suspicion.Flying, Suspicion.Speed, Suspicion.LongArms, Suspicion.FarTag, Suspicion.AdbTweaks,
         Suspicion.RpcSpam, Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam, Suspicion.CosmeticMod,
         Suspicion.ModProperties, Suspicion.RareCosmetic, Suspicion.BadName, Suspicion.NoUserId,
     };
@@ -542,6 +541,12 @@ internal sealed class InspectPage : TabletPage
     private readonly TextMeshPro _source;
     private readonly TextMeshPro _joined;
 
+    private readonly TextMeshPro _tweaks;
+    private readonly TextMeshPro _preds;
+    private int _tweaksShown = int.MinValue;   // the bits, Hz and platform behind the two texts
+    private int _hzShown = int.MinValue;
+    private int _tweaksKind = -1;
+
     private readonly TextMeshPro _severity;
     private readonly TextMeshPro _score;
     private readonly TextMeshPro _flagCount;
@@ -568,19 +573,6 @@ internal sealed class InspectPage : TabletPage
     private PlayerInfo? _detailFor;
     private int _detailVersion = int.MinValue;
     private int _detailShownIndex = -1;
-
-    private readonly GlassButton _askAi;
-    private readonly GameObject _aiMenu;
-    private readonly TextMeshPro _aiTitle;
-    private readonly TextMeshPro _aiBody;
-    private readonly TextMeshPro _aiPage;
-    private readonly List<string> _aiPages = new();
-    private bool _aiOpen;
-    private int _aiPageIndex;
-    private int _aiShownStamp = -1;
-    private int _aiShownPage = -1;
-    private PlayerInfo? _aiFor;
-    private const int AiPageChars = 220;
 
     private readonly GameObject _reportMenu;
     private readonly TextMeshPro _reportCaption;
@@ -690,19 +682,27 @@ internal sealed class InspectPage : TabletPage
         _flagsGroup = new GameObject("Flags");
         _flagsGroup.transform.SetParent(o, false);
         Transform fg = _flagsGroup.transform;
-        float sevY = sourceY - 0.011f;
+
+        // What a Quest player changed on the headset (over ADB), and whether that includes hand prediction.
+        float tweakY = sourceY - 0.0095f;
+        const float adbW = 0.021f, predsCapW = 0.030f, predsW = 0.036f;
+        float predsLeft = R - predsW - predsCapW;
+        TabletLayout.Text(fg, "AdbCaption", L, tweakY, adbW, 0.008f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim, "ADB");
+        _tweaks = TabletLayout.Text(fg, "Adb", L + adbW, tweakY, predsLeft - 0.004f - L - adbW, 0.008f, 0.5f,
+            TextAlignmentOptions.Left, GlassTheme.Text);
+        TabletLayout.Text(fg, "PredsCaption", predsLeft, tweakY, predsCapW, 0.008f, 0.5f, TextAlignmentOptions.Left,
+            GlassTheme.TextDim, "PREDS");
+        _preds = TabletLayout.Text(fg, "Preds", R - predsW, tweakY, predsW, 0.008f, 0.5f, TextAlignmentOptions.Right, GlassTheme.Text);
+
+        float sevY = tweakY - 0.011f;
         _severity = TabletLayout.Text(fg, "Severity", L, sevY, 0.09f, 0.010f, 0.58f, TextAlignmentOptions.Left, GlassTheme.Good);
         _score = TabletLayout.Text(fg, "Score", L + 0.092f, sevY, 0.06f, 0.010f, 0.5f, TextAlignmentOptions.Left, GlassTheme.TextDim);
         _flagCount = TabletLayout.Text(fg, "FlagCount", R - 0.046f, sevY, 0.046f, 0.010f, 0.5f, TextAlignmentOptions.Right, GlassTheme.TextDim);
         // DETAILS: every active flag, one at a time, with its full reason and what it means.
         float detailsLeft = L + 0.156f;
-        const float detailsW = 0.036f;
+        float detailsW = R - 0.046f - 0.004f - detailsLeft;
         _details = TabletLayout.Button(fg, "Details", "DETAILS", detailsLeft + detailsW * 0.5f, sevY,
             detailsW, 0.012f, OpenDetails, 0.5f);
-        // ASK AI: verdict from the configured OpenAI-compatible endpoint.
-        float askLeft = detailsLeft + detailsW + G;
-        float askW = R - 0.046f - 0.004f - askLeft;
-        _askAi = TabletLayout.Button(fg, "AskAi", "ASK AI", askLeft + askW * 0.5f, sevY, askW, 0.012f, OpenAi, 0.5f);
 
         // Flag lines.
         float lineTop = sevY - 0.009f;
@@ -778,28 +778,6 @@ internal sealed class InspectPage : TabletPage
         _detailWhat = TabletLayout.Paragraph(dm, "What", 0f, sevLocalY - 0.028f, mInner, 0.018f, 0.45f, GlassTheme.TextDim, "");
         _detailWhat.alignment = TextAlignmentOptions.Left;
         _detailMenu.SetActive(false);
-
-        // ---- AI answer (same area) ----
-        _aiMenu = UIKit.Panel(o, "AiMenu", new Vector3(0f, (menuTop + menuBottom) * 0.5f, TabletLayout.ZContent),
-            new Vector2(menuW, menuH), GlassTone.Dark, 0.008f);
-        Transform am = _aiMenu.transform;
-        const float againW = 0.036f;
-        TabletLayout.Button(am, "Close", "CLOSE", navRight - navCloseW * 0.5f, capLocalY, navCloseW, navH, CloseOverlay, 0.5f);
-        float aNextX = navRight - navCloseW - G - arrowW * 0.5f;
-        TabletLayout.Button(am, "Next", ">", aNextX, capLocalY, arrowW, navH, () => StepAiPage(+1), 0.7f);
-        float aPageLeft = aNextX - arrowW * 0.5f - pageW;
-        _aiPage = TabletLayout.Text(am, "Page", aPageLeft, capLocalY, pageW, navH, 0.5f, TextAlignmentOptions.Center, GlassTheme.TextDim);
-        float aPrevX = aPageLeft - arrowW * 0.5f;
-        TabletLayout.Button(am, "Prev", "<", aPrevX, capLocalY, arrowW, navH, () => StepAiPage(-1), 0.7f);
-        float againX = aPrevX - arrowW * 0.5f - G - againW * 0.5f;
-        TabletLayout.Button(am, "Again", "ASK AGAIN", againX, capLocalY, againW, navH, AskAiNow, 0.45f);
-        _aiTitle = TabletLayout.Text(am, "Title", mL, capLocalY, againX - againW * 0.5f - 0.004f - mL, navH, 0.55f,
-            TextAlignmentOptions.Left, GlassTheme.Text, "AI");
-        const float bodyH = 0.036f;
-        float bodyTop = capLocalY - navH * 0.5f - 0.003f;
-        _aiBody = TabletLayout.Paragraph(am, "Body", 0f, bodyTop - bodyH * 0.5f, mInner, bodyH, 0.45f, GlassTheme.Text, "");
-        _aiBody.alignment = TextAlignmentOptions.TopLeft;
-        _aiMenu.SetActive(false);
 
         // ---- LIVE tab (below the shared name row) ----
         _live = new GameObject("Live");
@@ -958,40 +936,11 @@ internal sealed class InspectPage : TabletPage
         Owner.RefreshNow(force: false);
     }
 
-    private void OpenAi()
-    {
-        SetOverlay(3, refresh: false);
-        PlayerInfo? info = PlayerTracker.Instance?.Selected;
-        // Ask on open unless a fresh answer (under a minute old) is already there.
-        AiClient.Answer? existing = info != null ? AiClient.Get(AiClient.KeyFor(info)) : null;
-        if (info != null && (existing == null || existing.State == AiClient.State.Failed || Time.unscaledTime - existing.AskedAt > 60f))
-            AiClient.AskAboutPlayer(info, null);
-        Owner.RefreshNow(force: false);
-    }
-
-    private void AskAiNow()
-    {
-        PlayerInfo? info = PlayerTracker.Instance?.Selected;
-        if (info != null)
-            AiClient.AskAboutPlayer(info, null);
-        Owner.RefreshNow(force: false);
-    }
-
-    private void StepAiPage(int dir)
-    {
-        _aiPageIndex += dir;
-        Owner.RefreshNow(force: false);
-    }
-
-    /// <summary>0 = flags, 1 = report menu, 2 = flag details, 3 = AI answer. Pass refresh=false when called from Refresh.</summary>
+    /// <summary>0 = flags, 1 = report menu, 2 = flag details. Pass refresh=false when called from Refresh.</summary>
     private void SetOverlay(int mode, bool refresh)
     {
         _reportOpen = mode == 1;
         _detailsOpen = mode == 2;
-        _aiOpen = mode == 3;
-        _aiPageIndex = 0;
-        _aiShownStamp = -1;
-        TabletLayout.SetActive(_aiMenu, _aiOpen);
         TabletLayout.SetActive(_reportMenu, _reportOpen);
         TabletLayout.SetActive(_detailMenu, _detailsOpen);
         TabletLayout.SetActive(_flagsGroup, mode == 0);
@@ -1056,19 +1005,18 @@ internal sealed class InspectPage : TabletPage
         if (info == null)
         {
             _bound = null;
-            if (_reportOpen || _detailsOpen || _aiOpen)
+            if (_reportOpen || _detailsOpen)
                 SetOverlay(0, refresh: false);
             return;
         }
 
         bool rebind = force || !ReferenceEquals(info, _bound);
-        if (rebind && !ReferenceEquals(info, _bound) && (_reportOpen || _detailsOpen || _aiOpen))
+        if (rebind && !ReferenceEquals(info, _bound) && (_reportOpen || _detailsOpen))
             SetOverlay(0, refresh: false);   // a menu never carries over to another player
 
         RefreshModeration(info, rebind);
         RefreshJoined(info, rebind);
         RefreshDetails(info, rebind);
-        RefreshAi(info, rebind);
         if (_tab == TabLive)
             RefreshLive(info, rebind);
 
@@ -1090,6 +1038,8 @@ internal sealed class InspectPage : TabletPage
         SetFps(_fpsAvg, info.HasPacket ? info.AvgFps : -1);
         SetFps(_fpsMin, info.HasPacket ? info.MinFps : -1);
         TabletLayout.SetInt(_ping, info.HasPacket ? info.Ping : -1);
+
+        RefreshTweaks(info);
 
         Severity level = info.Level;
         _severity.SetText(TabletLayout.SeverityLabel(level));
@@ -1141,6 +1091,38 @@ internal sealed class InspectPage : TabletPage
             _flagCount.SetText("{0} FLAGS", total);
         else
             _flagCount.SetText("{0} FLAGS", total);
+    }
+
+    /// <summary>
+    /// The ADB and PREDS readouts. The game says which headset settings aren't the default, never their values, and only
+    /// for headsets, so there is nothing to show for a PC player.
+    /// </summary>
+    private void RefreshTweaks(PlayerInfo info)
+    {
+        int bits = info.HasPacket ? info.Tweaks : -1;
+        int hz = info.HasPacket ? info.HeadsetHz : -1;
+        int kind = bits < 0 ? 0 : bits == 0 && info.OnPc ? 1 : 2;
+        if (bits == _tweaksShown && hz == _hzShown && kind == _tweaksKind)
+            return;
+        _tweaksShown = bits;
+        _hzShown = hz;
+        _tweaksKind = kind;
+
+        if (kind < 2)
+        {
+            _tweaks.SetText(kind == 0 ? "--" : "N/A (ON PC)");
+            _preds.SetText(kind == 0 ? "--" : "N/A");
+            TabletLayout.SetColor(_tweaks, GlassTheme.TextDim);
+            TabletLayout.SetColor(_preds, GlassTheme.TextDim);
+            return;
+        }
+
+        string names = HeadsetTweaks.Names(bits);
+        _tweaks.SetText(hz > 0 ? hz + " HZ" + GlassTheme.Separator + names : names);
+        TabletLayout.SetColor(_tweaks, HeadsetTweaks.Flagged(bits) != 0 ? GlassTheme.Warn : GlassTheme.Text);
+        bool changed = HeadsetTweaks.ChangesPredictions(bits);
+        _preds.SetText(changed ? "CHANGED" : "DEFAULT");
+        TabletLayout.SetColor(_preds, changed ? GlassTheme.Warn : GlassTheme.Text);
     }
 
     /// <summary>LIVE tab: the selected player's speed, reach and held buttons. Text only changes with the value.</summary>
@@ -1366,65 +1348,6 @@ internal sealed class InspectPage : TabletPage
                     _reportButtons[i].Interactable = !sent;
                 }
             }
-        }
-    }
-
-    /// <summary>AI answer view: the cached answer for the selected player, split into pages that fit the panel.</summary>
-    private void RefreshAi(PlayerInfo info, bool force)
-    {
-        if (!_aiOpen)
-            return;
-        if (!force && ReferenceEquals(info, _aiFor) && AiClient.Stamp == _aiShownStamp && _aiPageIndex == _aiShownPage
-            && AiClient.Get(AiClient.KeyFor(info))?.State != AiClient.State.Asking)
-            return;
-
-        bool contentChanged = force || !ReferenceEquals(info, _aiFor) || AiClient.Stamp != _aiShownStamp;
-        _aiFor = info;
-        _aiShownStamp = AiClient.Stamp;
-
-        AiClient.Answer? answer = AiClient.Get(AiClient.KeyFor(info));
-        string name = info.DisplayName.Length > 0 ? info.DisplayName : "PLAYER";
-        if (answer == null || answer.State == AiClient.State.Asking)
-        {
-            int secs = answer != null ? (int)(Time.unscaledTime - answer.AskedAt) : 0;
-            _aiTitle.SetText("AI ON " + name);
-            _aiBody.SetText("Asking the AI... " + secs + "s");
-            TabletLayout.SetColor(_aiBody, GlassTheme.TextDim);
-            _aiPage.SetText("");
-            _aiShownPage = _aiPageIndex;
-            return;
-        }
-
-        if (contentChanged)
-        {
-            _aiPages.Clear();
-            SplitPages(answer.Text, AiPageChars, _aiPages);
-            _aiTitle.SetText("AI ON " + name);
-            TabletLayout.SetColor(_aiBody, answer.State == AiClient.State.Failed ? GlassTheme.Warn : GlassTheme.Text);
-        }
-        int count = Mathf.Max(1, _aiPages.Count);
-        _aiPageIndex = (_aiPageIndex % count + count) % count;
-        _aiShownPage = _aiPageIndex;
-        _aiBody.SetText(_aiPages.Count > 0 ? _aiPages[_aiPageIndex] : "-");
-        _aiPage.SetText("{0}/{1}", _aiPageIndex + 1, count);
-    }
-
-    /// <summary>Splits <paramref name="text"/> into pages of at most <paramref name="max"/> characters at word breaks.</summary>
-    private static void SplitPages(string text, int max, List<string> pages)
-    {
-        text = (text ?? "").Replace("\r", "").Trim();
-        int start = 0;
-        while (start < text.Length)
-        {
-            int len = Math.Min(max, text.Length - start);
-            if (start + len < text.Length)
-            {
-                int cut = text.LastIndexOf(' ', start + len, len);
-                if (cut > start + max / 2)
-                    len = cut - start;
-            }
-            pages.Add(text.Substring(start, len).Trim());
-            start += len;
         }
     }
 
@@ -2082,10 +2005,10 @@ internal sealed class SettingsPage : TabletPage
             new Toggle("SHOW FPS", () => Settings.NametagShowFps),
             new Toggle("SHOW PLATFORM", () => Settings.NametagShowPlatform),
             new Toggle("SHOW FLAGS", () => Settings.NametagShowFlags),
-            new Toggle("HAPTICS", () => Settings.HapticsEnabled),
+            new Toggle("SHOW HZ", () => Settings.NametagShowHz),
             new Toggle("MOD-PROPS FLAG", () => Settings.FlagUnknownProperties),
-            new Toggle("JARVIS", () => Settings.JarvisEnabled),
-            new Toggle("JARVIS IN MIC", () => Settings.JarvisSpeakInMic),
+            new Toggle("ADB FLAG", () => Settings.FlagAdbTweaks),
+            new Toggle("HAPTICS", () => Settings.HapticsEnabled),
             new Toggle("UI SOUNDS", () => Settings.UiSounds),
             new Toggle("FOLLOW VIEW", () => Settings.MenuFollow),
             new Toggle("STICK CURSOR", () => Settings.StickCursor),

@@ -1,7 +1,7 @@
 using System;
 using System.Reflection;
+using Photon.Voice;
 using VoiceRecorder = Photon.Voice.Unity.Recorder;
-using Twisty.Jarvis;
 using UnityEngine;
 
 namespace Twisty.Recording;
@@ -9,8 +9,8 @@ namespace Twisty.Recording;
 /// <summary>
 /// Your microphone when the game's voice stream can't supply it: outside a room, while the game has you muted, or
 /// while push-to-talk is up (Photon skips the voice processors then, so <see cref="VoiceTap"/> sees nothing). It feeds
-/// the same consumers as the tap through <see cref="VoiceTap.Deliver"/> (the recording and the camera's meter) and
-/// keeps a capture for Jarvis.
+/// the same consumers as the tap through <see cref="VoiceTap.Deliver"/> (the recording and the camera's meter), and
+/// puts the tap on each new voice stream.
 /// <para>
 /// One owner for the device. When the game itself records with Unity's microphone, this reads the game's own clip and
 /// never starts or stops the device; otherwise it opens the default device and lets it go before the game starts
@@ -41,9 +41,7 @@ internal sealed class LocalMic : MonoBehaviour
     private float[] _buf = Array.Empty<float>();
     private float _tapQuietSince = -1f, _tapLiveSince = -1f, _nextTry;
 
-    // Jarvis's capture (interleaved, at the clip's rate).
-    private float[]? _capture;
-    private int _captureLen;
+    private LocalVoice? _tapped;   // the voice stream that has the tap (one per room)
 
     /// <summary>True while a microphone clip is being read.</summary>
     internal bool Running => _clip != null;
@@ -70,8 +68,21 @@ internal sealed class LocalMic : MonoBehaviour
         }
     }
 
+    /// <summary>Puts a tap on the game's outgoing voice whenever a new voice stream appears.</summary>
+    private void TrackVoice()
+    {
+        VoiceRecorder? rec = NetworkSystem.Instance != null ? NetworkSystem.Instance.localRecorder : null;
+        LocalVoice? voice = rec != null ? rec.Voice : null;
+        if (ReferenceEquals(voice, _tapped))
+            return;
+        _tapped = voice;
+        if (voice != null)
+            VoiceTap.Attach(voice);
+    }
+
     private void Tick()
     {
+        TrackVoice();
         float now = Time.unscaledTime;
         bool tapLive = VoiceTap.Live;
         if (tapLive)
@@ -88,12 +99,11 @@ internal sealed class LocalMic : MonoBehaviour
         }
 
         bool feed = VoiceTap.MicSink != null || VoiceTap.MeterWanted;
-        bool capturing = _capture != null;
         // Take over once the room voice has been quiet a moment; give the device back once it has been live a while
-        // (push-to-talk taps don't open and close the device each time). Jarvis's capture keeps it open regardless.
-        bool wanted = capturing || (feed && (Running
+        // (push-to-talk taps don't open and close the device each time).
+        bool wanted = feed && (Running
             ? !(tapLive && now - _tapLiveSince >= TapLiveSeconds)
-            : !tapLive && now - _tapQuietSince >= TapQuietSeconds));
+            : !tapLive && now - _tapQuietSince >= TapQuietSeconds);
 
         if (!wanted)
         {
@@ -109,32 +119,6 @@ internal sealed class LocalMic : MonoBehaviour
                 return;
         }
         Read(now, deliver: feed && !tapLive);
-    }
-
-    // ------------------------------------------------------------------ Jarvis
-
-    /// <summary>Starts keeping what the mic hears, up to <paramref name="maxSeconds"/>. False when no mic can be read.</summary>
-    internal bool StartCapture(int maxSeconds)
-    {
-        if (!Running && !Open())
-            return false;
-        _capture = new float[Math.Max(1, maxSeconds) * _clip!.frequency * _clip.channels];
-        _captureLen = 0;
-        return true;
-    }
-
-    /// <summary>Stops keeping and returns what was heard (interleaved), or null.</summary>
-    internal float[]? StopCapture(out int rate, out int channels, out int count)
-    {
-        if (Running)
-            Read(Time.unscaledTime, deliver: false);   // the last few milliseconds
-        float[]? buf = _capture;
-        rate = _clip != null ? _clip.frequency : 0;
-        channels = _clip != null ? _clip.channels : 1;
-        count = _captureLen;
-        _capture = null;
-        _captureLen = 0;
-        return buf != null && count > 0 && rate > 0 ? buf : null;
     }
 
     // ------------------------------------------------------------------ the device
@@ -238,16 +222,6 @@ internal sealed class LocalMic : MonoBehaviour
                 return;
             if (deliver)
                 VoiceTap.Deliver(_buf, _buf.Length, ch, clip.frequency);
-            float[]? cap = _capture;
-            if (cap != null)
-            {
-                int n = Math.Min(_buf.Length, cap.Length - _captureLen);
-                if (n > 0)
-                {
-                    Array.Copy(_buf, 0, cap, _captureLen, n);
-                    _captureLen += n;
-                }
-            }
             _readPos = (_readPos + Chunk) % samples;
             avail -= Chunk;
         }

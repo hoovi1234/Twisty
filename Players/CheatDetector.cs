@@ -107,6 +107,9 @@ public static class CheatDetector
     };
 
     private static readonly List<string> s_unknownKeys = new(8);
+    private const int TweakPackets = 5;
+    private const float TweakLatchSeconds = 30f;
+
     private static readonly StringBuilder s_reason = new(64);
     private static readonly List<PropMod> s_mods = new(8);
 
@@ -119,6 +122,7 @@ public static class CheatDetector
         int packedFields = data.packedFields;
 
         CheckPacketBits(info, in data, now);
+        CheckTweaks(info, HeadsetTweaks.Clean((int)data.gtPlayerStatsFlags), now);
         SampleFps(info, data.packedCompetitiveData & 0xFF, now);
 
         bool movementWarm = info.PacketCount > 1 && now - info.FirstPacketTime >= MovementWarmupSeconds;
@@ -186,6 +190,36 @@ public static class CheatDetector
 
         info.NonVanillaUntil = now + NonVanillaLatchSeconds;
         info.SetFlag(Suspicion.NonVanillaPacket, why);
+    }
+
+    /// <summary>
+    /// Headset settings the game says were changed. Flagged once the same ones came with several packets in a row, and
+    /// for a while after they stop.
+    /// </summary>
+    private static void CheckTweaks(PlayerInfo info, int bits, float now)
+    {
+        if (bits != info.Tweaks)
+        {
+            info.Tweaks = bits;
+            info.Version++;
+        }
+
+        int flagged = HeadsetTweaks.Flagged(bits);
+        info.TweakStreak = flagged == info.TweakSeen ? info.TweakStreak + 1 : 1;
+        info.TweakSeen = flagged;
+        if (Settings.FlagAdbTweaks != null && !Settings.FlagAdbTweaks.Value)
+        {
+            info.TweaksUntil = -1f;   // Evaluate takes the flag away
+            return;
+        }
+        if (flagged == 0 || info.TweakStreak < TweakPackets)
+            return;
+
+        info.TweaksUntil = now + TweakLatchSeconds;
+        if (info.HasFlag(Suspicion.AdbTweaks) && info.TweakReasonBits == flagged)
+            return;
+        info.TweakReasonBits = flagged;
+        info.SetFlag(Suspicion.AdbTweaks, "Changed: " + HeadsetTweaks.Names(flagged));
     }
 
     private static void SampleFps(PlayerInfo info, int fps, float now)
@@ -355,6 +389,7 @@ public static class CheatDetector
         ExpireTeleport(info, now);
         ExpireLatch(info, Suspicion.Speed, info.SpeedUntil, now);
         ExpireLatch(info, Suspicion.Flying, info.FlyingUntil, now);
+        ExpireLatch(info, Suspicion.AdbTweaks, info.TweaksUntil, now);
         ExpireLatch(info, Suspicion.FarTag, info.FarTagUntil, now);
         ExpireLatch(info, Suspicion.TagSpam, info.TagSpamUntil, now);
         ExpireLatch(info, Suspicion.NameSpam, info.NameSpamUntil, now);

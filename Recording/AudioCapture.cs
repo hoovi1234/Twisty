@@ -4,7 +4,6 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using Twisty.Config;
-using Twisty.Jarvis;
 using UnityEngine;
 
 namespace Twisty.Recording;
@@ -19,7 +18,7 @@ internal interface IAudioSink
 /// <summary>
 /// Records the sound of a video while it is being recorded, to two WAV files next to it: what you hear (the game's
 /// final mix, read at the <see cref="AudioListener"/> by <see cref="ListenerTap"/>) and your microphone (the game's own
-/// outgoing voice stream through <c>Jarvis/VoiceTap.cs</c> while you are in a room and sending, otherwise
+/// outgoing voice stream through <see cref="VoiceTap"/> while you are in a room and sending, otherwise
 /// <see cref="LocalMic"/>; both go through <see cref="MicResampler"/>, so the track keeps one format). The recorder
 /// muxes them into the MP4 once ffmpeg has finished it.
 /// <para>

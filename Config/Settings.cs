@@ -15,9 +15,7 @@ public static class Settings
     private const string TabletSection = "Tablet";
     private const string ThemeSection = "Theme";
     private const string DesktopSection = "Desktop";
-    private const string AiSection = "AI";
     private const string RecordingSection = "Recording";
-    private const string JarvisSection = "Jarvis";
     private const string CameraSection = "Camera";
     private const string ShieldSection = "Shield";
     private const string HudSection = "Hud";
@@ -27,6 +25,7 @@ public static class Settings
     public static ConfigEntry<bool> NametagsEnabled = null!;
     public static ConfigEntry<bool> NametagShowPlatform = null!;
     public static ConfigEntry<bool> NametagShowFps = null!;
+    public static ConfigEntry<bool> NametagShowHz = null!;
     public static ConfigEntry<bool> NametagShowFlags = null!;
     public static ConfigEntry<float> NametagMaxDistance = null!;
     public static ConfigEntry<float> NametagScale = null!;
@@ -37,6 +36,7 @@ public static class Settings
     private static ConfigEntry<int> ConfigVersion = null!;
     public static ConfigEntry<float> LowFpsSeconds = null!;
     public static ConfigEntry<bool> FlagUnknownProperties = null!;
+    public static ConfigEntry<bool> FlagAdbTweaks = null!;
 
     // Environment (persisted)
     public static ConfigEntry<bool> ForceTime = null!;
@@ -67,37 +67,7 @@ public static class Settings
     public static ConfigEntry<KeyCode> DesktopToggleKey = null!;
     public static ConfigEntry<KeyCode> MirrorToggleKey = null!;
 
-    // AI (OpenAI-compatible chat completions)
-    public static ConfigEntry<string> AiUrl = null!;
-    public static ConfigEntry<string> AiApiKey = null!;
-    public static ConfigEntry<string> AiModel = null!;
-    public static ConfigEntry<int> AiProvider = null!;
-    public static ConfigEntry<string> ClaudeModel = null!;
-    public static ConfigEntry<string> ClaudePath = null!;
-
     // Recording
-    public static ConfigEntry<bool> JarvisEnabled = null!;
-    public static ConfigEntry<int> JarvisButton = null!;
-    public static ConfigEntry<bool> JarvisSpeakInMic = null!;
-    public static ConfigEntry<float> JarvisVolume = null!;
-    public static ConfigEntry<string> JarvisVoice = null!;
-    public static ConfigEntry<string> JarvisTtsModel = null!;
-    public static ConfigEntry<string> JarvisSttModel = null!;
-    public static ConfigEntry<string> JarvisUrl = null!;
-    public static ConfigEntry<string> JarvisApiKey = null!;
-    public static ConfigEntry<string> JarvisSpeechProvider = null!;
-    public static ConfigEntry<string> JarvisNvidiaVoice = null!;
-    public static ConfigEntry<string> JarvisNvidiaTtsUrl = null!;
-    public static ConfigEntry<string> JarvisNvidiaSttUrl = null!;
-    public static ConfigEntry<string> JarvisLanguage = null!;
-    public static ConfigEntry<bool> JarvisActions = null!;
-    public static ConfigEntry<bool> JarvisWebSearch = null!;
-    public static ConfigEntry<bool> JarvisVision = null!;
-    public static ConfigEntry<string> JarvisVisionModel = null!;
-    public static ConfigEntry<string> JarvisSearchProvider = null!;
-    public static ConfigEntry<string> JarvisSearchKey = null!;
-    public static ConfigEntry<string> JarvisSearchUrl = null!;
-
     public static ConfigEntry<bool> ShieldEnabled = null!;
     public static ConfigEntry<bool> ShieldBadEvents = null!;
     public static ConfigEntry<bool> ShieldRemoteGrabs = null!;
@@ -151,6 +121,8 @@ public static class Settings
             "Show the detected platform (Steam / Oculus PC / Quest) on nametags.");
         NametagShowFps = cfg.Bind(NametagSection, "ShowFps", true,
             "Show the player's reported frame rate on nametags.");
+        NametagShowHz = cfg.Bind(NametagSection, "ShowHz", false,
+            "Show the refresh rate a headset runs at after its FPS on nametags, e.g. 88/90 FPS. Not for PC players, whose game sends their monitor's.");
         NametagShowFlags = cfg.Bind(NametagSection, "ShowFlags", true,
             "Show a suspicion badge on nametags when a player has detection flags.");
         NametagMaxDistance = cfg.Bind(NametagSection, "MaxDistance", 28f,
@@ -171,6 +143,8 @@ public static class Settings
                 new AcceptableValueRange<float>(0.5f, 120f)));
         FlagUnknownProperties = cfg.Bind(DetectionSection, "FlagUnknownProperties", true,
             "Flag players whose Photon custom properties contain keys the vanilla game never uses (often other mods; informational only).");
+        FlagAdbTweaks = cfg.Bind(DetectionSection, "FlagAdbTweaks", true,
+            "Flag Quest players who changed their headset's timing or hand prediction over ADB (swap interval, half refresh, prediction time and so on).");
 
         // Config migration. v1 shipped with a low-FPS default of 45; anything at or below 60 is bannable, so
         // move untouched v1 defaults up to the new 72 default.
@@ -237,77 +211,6 @@ public static class Settings
         MirrorToggleKey = cfg.Bind(DesktopSection, "MirrorToggleKey", KeyCode.F3,
             "Key that shows or hides the clickable desktop mirror of the floating menu.");
 
-        AiUrl = cfg.Bind(AiSection, "Url", "",
-            "OpenAI-compatible API base URL, e.g. https://api.openai.com/v1 or http://localhost:11434/v1. "
-            + "\"/chat/completions\" is added unless the URL already ends with it. Empty = AI off.");
-        AiApiKey = cfg.Bind(AiSection, "ApiKey", "",
-            "API key, sent as a Bearer token. Stored in plain text in this file. Leave empty for local servers that need none.");
-        AiModel = cfg.Bind(AiSection, "Model", "gpt-4o-mini",
-            "Model name sent with each request.");
-        AiProvider = cfg.Bind(AiSection, "Provider", 0,
-            new ConfigDescription("Who answers Ask AI and Jarvis: 0 = the OpenAI-compatible endpoint (Url, ApiKey, Model), "
-                + "1 = Claude Code installed on this PC, with its own sign-in (no key here). Jarvis's speech still uses the "
-                + "endpoint or the Jarvis speech settings.",
-                new AcceptableValueRange<int>(0, 1)));
-        ClaudeModel = cfg.Bind(AiSection, "ClaudeModel", "haiku",
-            "Model for Claude Code: haiku (fastest) or sonnet (smarter). Any model name Claude Code accepts works.");
-        ClaudePath = cfg.Bind(AiSection, "ClaudePath", "",
-            "Path to the claude program. Empty = find it (~/.local/bin/claude on Linux, claude.exe on Windows). "
-            + "Under Proton this is a Linux path.");
-
-        JarvisEnabled = cfg.Bind(JarvisSection, "Enabled", true,
-            "Voice assistant: hold (or tap) the Jarvis button, speak, and hear a spoken answer. Uses the AI endpoint.");
-        JarvisButton = cfg.Bind(JarvisSection, "Button", 3,
-            new ConfigDescription("Controller button that talks to Jarvis: 0 none, 1 X, 2 A, 3 left stick click, 4 right stick click. "
-                + "Hold it while you speak, or tap it once to start and again to stop.", new AcceptableValueRange<int>(0, 4)));
-        JarvisSpeakInMic = cfg.Bind(JarvisSection, "SpeakInMic", false,
-            "Also play Jarvis's voice into your microphone, so the players in your room hear it. Off: only you hear it.");
-        JarvisVolume = cfg.Bind(JarvisSection, "Volume", 1f,
-            new ConfigDescription("Volume of Jarvis's voice for you (0..1).", new AcceptableValueRange<float>(0f, 1f)));
-        JarvisVoice = cfg.Bind(JarvisSection, "Voice", "fable",
-            "Text-to-speech voice name, e.g. alloy, echo, fable, onyx, nova or shimmer for OpenAI.");
-        JarvisTtsModel = cfg.Bind(JarvisSection, "TtsModel", "tts-1",
-            "Text-to-speech model, sent to <url>/audio/speech.");
-        JarvisSttModel = cfg.Bind(JarvisSection, "SttModel", "whisper-1",
-            "Speech-to-text model, sent to <url>/audio/transcriptions.");
-        JarvisUrl = cfg.Bind(JarvisSection, "Url", "",
-            "Base URL for speech-to-text and text-to-speech. Empty = the AI Url. Use this when your chat endpoint has no audio API.");
-        JarvisApiKey = cfg.Bind(JarvisSection, "ApiKey", "",
-            "API key for Url above (plain text). Empty = the AI ApiKey.");
-        JarvisSpeechProvider = cfg.Bind(JarvisSection, "SpeechProvider", "auto",
-            "Speech API style: auto, openai, nvidia or windows. auto picks nvidia when the speech URL (or the AI Url) is an "
-            + "nvidia.com address, so NVIDIA NIM users get NVIDIA's own speech models with the same API key. When the speech "
-            + "service fails, Jarvis falls back to Windows' own offline speech recognizer and voices; windows uses only those "
-            + "(nothing is sent anywhere for speech). Not under Wine/Proton.");
-        JarvisNvidiaVoice = cfg.Bind(JarvisSection, "NvidiaVoice", "Magpie-Multilingual.EN-US.Aria",
-            "NVIDIA Magpie voice, e.g. Magpie-Multilingual.EN-US.Aria, .Mia or .Sofia; .Jason, .Leo or .Ray for a male voice.");
-        JarvisNvidiaTtsUrl = cfg.Bind(JarvisSection, "NvidiaTtsUrl",
-            "https://877104f7-e885-42b9-8de8-f6e4c6303969.invocation.api.nvcf.nvidia.com/v1/audio/synthesize",
-            "NVIDIA text-to-speech endpoint (Magpie TTS multilingual on build.nvidia.com).");
-        JarvisNvidiaSttUrl = cfg.Bind(JarvisSection, "NvidiaSttUrl",
-            "https://1598d209-5e27-4d3c-8079-4751568b1081.invocation.api.nvcf.nvidia.com/v1/audio/transcriptions",
-            "NVIDIA speech-to-text endpoint (Parakeet CTC 1.1B ASR on build.nvidia.com).");
-        JarvisLanguage = cfg.Bind(JarvisSection, "Language", "en-US",
-            "Language code for NVIDIA speech, e.g. en-US.");
-        JarvisActions = cfg.Bind(JarvisSection, "Actions", true,
-            "Let Jarvis change your colour and name and put on or take off cosmetics you own, when you ask it to. "
-            + "It uses the game's computer and wardrobe code, so the game's name check and ownership rules apply.");
-        JarvisWebSearch = cfg.Bind(JarvisSection, "WebSearch", true,
-            "Let Jarvis search the web to answer questions. Needs an AI model that supports tool calls.");
-        JarvisVision = cfg.Bind(JarvisSection, "Vision", true,
-            "Let Jarvis see what you see. When a question needs it, a picture of your view (taken as you ask) is sent to "
-            + "the AI endpoint. It shows whatever is in view, including other players' names and any visible room code.");
-        JarvisVisionModel = cfg.Bind(JarvisSection, "VisionModel", "",
-            "Model that looks at the picture, at the AI Url. Empty = auto: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning "
-            + "on NVIDIA (the Ultra models can't see), otherwise the AI model.");
-        JarvisSearchProvider = cfg.Bind(JarvisSection, "SearchProvider", "auto",
-            "auto, tavily, brave, searxng or wikipedia. auto: Tavily for a tvly- key, Brave for any other key, "
-            + "SearXNG when SearchUrl is set, else Wikipedia plus DuckDuckGo instant answers (no key, facts only).");
-        JarvisSearchKey = cfg.Bind(JarvisSection, "SearchKey", "",
-            "Tavily or Brave Search API key (plain text).");
-        JarvisSearchUrl = cfg.Bind(JarvisSection, "SearchUrl", "",
-            "Base URL of a SearXNG server with JSON output enabled, e.g. http://localhost:8888.");
-
         ShieldEnabled = cfg.Bind(ShieldSection, "Enabled", true,
             "Protects your game from crash, lag and kick attacks by mod menus. Only changes how your game treats what it receives; sends nothing.");
         ShieldBadEvents = cfg.Bind(ShieldSection, "BlockBadEvents", true,
@@ -354,7 +257,7 @@ public static class Settings
             "The trigger on a hand holding the camera by a handle takes a photo.");
         CameraTwistyUi = cfg.Bind(CameraSection, "TwistyUi", 1,
             new ConfigDescription("Where Twisty's nametags and tablet show in the camera's photos and videos: 0 never, 1 SELFIE and LOCK, "
-                + "2 every mode. Alerts and Jarvis's caption only ever show in 1ST, where they are part of what you see.", new AcceptableValueRange<int>(0, 2)));
+                + "2 every mode. Alerts only ever show in 1ST, where they are part of what you see.", new AcceptableValueRange<int>(0, 2)));
         if (ConfigVersion.Value < 3)
         {
             // 1.7.0's Camera.ShowTwistyUi (on = in every shot) became Camera.TwistyUi.

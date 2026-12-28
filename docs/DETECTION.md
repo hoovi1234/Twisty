@@ -28,6 +28,7 @@ Each flag has a severity: **Likely**, **Suspicious**, or **Info**. A player's ov
 | Speed | Suspicious | Jumps faster than the game allows: at least 5 of the last 8 within a minute, compared with the game mode's own jump limit for that player (taggers are faster); see [Movement checks](#movement-checks). Or synced velocity above 25 m/s (scaled) for 3 or more packets in a row. Ropes, hoverboards, moving surfaces, and being carried don't count. |
 | Flying | Suspicious | With nothing in reach, less than half of the fall gravity should cause, twice within 30 s: fly, low gravity and platform mods. Stays on for a minute. See [Movement checks](#movement-checks). |
 | Long arms | Suspicious | A hand is farther from the head than the game's own arm limit plus 20 cm (at least 1.2 m, at most 1.45 m, scale-corrected) for 1.5 s or more. |
+| ADB tweaks | Suspicious | A Quest player's headset runs with changed timing or hand prediction: swap interval, half refresh, prediction time, phase sync prediction, delay or padding, or headlock. Raised after 5 packets in a row say so; stays on for 30 s after they stop. Turn it off with **ADB FLAG** or `Detection.FlagAdbTweaks`. See [Headset changes](#headset-changes). |
 | Far tag | Suspicious | The master accepted a tag from more than about 6 m away, after allowing for latency. Checked from the tag broadcast every client receives. |
 | Tag spam | Suspicious | 4 tags within 1.5 s, the pattern of tag-aura and tag-all mods. Stays on for 30 s. |
 | Name spam | Suspicious | 3 name changes within 60 s, typical of mod-menu name changers. Stays on for 60 s. |
@@ -47,6 +48,17 @@ Whether something is in reach is worked out from your copy of the map. So these 
 Small boosts stay hidden: about 0.7 m/s over the limit looks the same as a player moving their head. So do long arms within the game's own arm limit.
 
 Every new flag is written to `BepInEx/LogOutput.log` with its reason, and so is a line per player who leaves with their fastest jump and longest reach. Useful when a flag looks wrong, or is missing.
+
+## Headset changes
+
+The game syncs 14 on/off marks for headset settings that aren't the default. Twisty reads those marks; it doesn't guess.
+
+- They say **that** a setting changed, not what it was set to.
+- CPU and GPU level, refresh rate and phase sync on its own are normal performance tuning, so they are shown but never flagged.
+- Only headsets send them. The PC version of the game always sends none, so PC players show `N/A`.
+- Like everything a player sends, a modded game can fake or hide them.
+
+**Predictions from mods.** Prediction mods push the hand ahead along its own movement, usually by 6 to 50 ms. The game sends only where the hands are, about ten times a second, and no hand speed. In a simulation of 400 players per amount, the best of three ways to measure it from that caught 1% of players at 6 and 12.5 ms, 8% at 25 ms and 50% at 50 ms, when set to wrongly accuse 1% of normal players. So Twisty shows no number for it.
 
 ## Quest cheaters
 

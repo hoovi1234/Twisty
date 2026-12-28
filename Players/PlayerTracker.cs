@@ -516,10 +516,11 @@ public sealed class PlayerTracker : MonoBehaviour
         if (container != null)
         {
             var stats = container.PlayerStats;
-            if (stats.FPS != info.AvgFps || stats.Ping != info.Ping)
+            if (stats.FPS != info.AvgFps || stats.Ping != info.Ping || stats.TargetFPS != info.TargetFps)
             {
                 info.AvgFps = stats.FPS;
                 info.Ping = stats.Ping;
+                info.TargetFps = stats.TargetFPS;
                 info.Version++;
             }
         }

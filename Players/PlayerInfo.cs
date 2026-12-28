@@ -35,6 +35,7 @@ public enum Suspicion
     SoundExploit = 1 << 24,
     RpcSpam = 1 << 25,
     Flying = 1 << 26,
+    AdbTweaks = 1 << 27,
 }
 
 public enum Severity
@@ -99,10 +100,10 @@ public static class SuspicionInfo
         Suspicion.BannableFps, Suspicion.TagSpam, Suspicion.NameSpam, Suspicion.ColorSpam,
         Suspicion.CosmeticMod, Suspicion.RareCosmetic, Suspicion.MenuEvent, Suspicion.DestroyExploit,
         Suspicion.CheatMenu, Suspicion.ModSpoof, Suspicion.Attack, Suspicion.PropertyHack,
-        Suspicion.SoundExploit, Suspicion.RpcSpam, Suspicion.Flying,
+        Suspicion.SoundExploit, Suspicion.RpcSpam, Suspicion.Flying, Suspicion.AdbTweaks,
     };
 
-    public const int Count = 27;
+    public const int Count = 28;
 
     public static Severity SeverityOf(Suspicion flag) => flag switch
     {
@@ -111,7 +112,8 @@ public static class SuspicionInfo
             or Suspicion.Attack or Suspicion.PropertyHack or Suspicion.SoundExploit => Severity.Likely,
         Suspicion.LowFps or Suspicion.FpsMismatch or Suspicion.Teleport or Suspicion.Speed
             or Suspicion.LongArms or Suspicion.FarTag or Suspicion.TagSpam or Suspicion.NameSpam
-            or Suspicion.ColorSpam or Suspicion.CosmeticMod or Suspicion.RpcSpam or Suspicion.Flying => Severity.Suspicious,
+            or Suspicion.ColorSpam or Suspicion.CosmeticMod or Suspicion.RpcSpam or Suspicion.Flying
+            or Suspicion.AdbTweaks => Severity.Suspicious,
         Suspicion.ModProperties or Suspicion.BadName or Suspicion.NoUserId or Suspicion.RareCosmetic => Severity.Info,
         _ => Severity.Clean,
     };
@@ -154,6 +156,7 @@ public static class SuspicionInfo
         Suspicion.SoundExploit => "SOUND EXPLOIT",
         Suspicion.RpcSpam => "RPC SPAM",
         Suspicion.Flying => "FLYING",
+        Suspicion.AdbTweaks => "ADB TWEAKS",
         _ => "",
     };
 
@@ -177,6 +180,7 @@ public static class SuspicionInfo
         Suspicion.Teleport => "Several long position jumps without the game's teleport or portal marker, or hidden far below the map, which is how mod menus make a player invisible. Heavy packet loss can cause false positives.",
         Suspicion.Speed => "Most of their jumps leave faster than the game allows in this mode, or they move faster than normal movement can for several packets in a row. Ropes, boards and being carried are ignored.",
         Suspicion.Flying => "Stayed up in the air, or fell far too slowly, with nothing in reach to hold on to. Fly, low gravity and platform mods do this. If their map differs from yours, a normal player could look like this.",
+        Suspicion.AdbTweaks => "Their headset's timing or hand prediction isn't the default. That takes developer mode and ADB, or a tweaking app. Players do it to move or tag better, but some only want smoother play. The game says which settings changed, not to what.",
         Suspicion.LongArms => "A hand is far beyond normal reach from the head for over a second, adjusted for player size.",
         Suspicion.FarTag => "The master accepted a tag from much farther away than a hand can reach, even allowing for lag.",
         Suspicion.TagSpam => "Many tags in a very short time. Tag-aura and tag-all mods do this; a big pile-up rarely gets this many.",
@@ -246,6 +250,18 @@ public sealed class PlayerInfo
 
     /// <summary>PlayerStats.Ping in ms, -1 unknown.</summary>
     public int Ping = -1;
+
+    /// <summary>The refresh rate their game aims for, -1 unknown. On a PC it is the monitor's, so only headsets show it.</summary>
+    public int TargetFps = -1;
+
+    /// <summary>Changed headset settings (<see cref="HeadsetTweaks"/>), -1 until a packet arrives.</summary>
+    public int Tweaks = -1;
+
+    /// <summary>True for players whose game never says anything about headset settings.</summary>
+    public bool OnPc => Platform.Platform is GTPlatform.Steam or GTPlatform.OculusPC or GTPlatform.PC;
+
+    /// <summary>Their headset's refresh rate for display, or -1 when it isn't known or means nothing (PC).</summary>
+    public int HeadsetHz => OnPc || TargetFps <= 0 ? -1 : TargetFps;
 
     // Detection
     public Suspicion Flags;
@@ -390,6 +406,12 @@ public sealed class PlayerInfo
 
     // Non-vanilla packet bits
     internal float NonVanillaUntil = -1f;
+
+    // Headset settings changed over ADB
+    internal int TweakStreak;
+    internal int TweakSeen;
+    internal int TweakReasonBits;
+    internal float TweaksUntil = -1f;
 
     // Teleport
     internal readonly float[] TeleportTimes = { -999f, -999f, -999f, -999f };

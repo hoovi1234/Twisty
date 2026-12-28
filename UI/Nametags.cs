@@ -19,7 +19,7 @@ public sealed class NametagManager : MonoBehaviour
 {
     public static NametagManager? Instance { get; private set; }
 
-    private const int MaskPlatform = 1, MaskFps = 2, MaskFlags = 4, MaskStyleShift = 4;
+    private const int MaskPlatform = 1, MaskFps = 2, MaskFlags = 4, MaskHz = 8, MaskStyleShift = 4;
 
     private readonly Dictionary<PlayerInfo, Nametag> _tags = new(16);
     private readonly List<Nametag> _active = new(16);
@@ -104,6 +104,7 @@ public sealed class NametagManager : MonoBehaviour
         int mask = (Get(Settings.NametagShowPlatform, true) ? MaskPlatform : 0)
                  | (Get(Settings.NametagShowFps, true) ? MaskFps : 0)
                  | (Get(Settings.NametagShowFlags, true) ? MaskFlags : 0)
+                 | (Get(Settings.NametagShowHz, false) ? MaskHz : 0)
                  | ((int)GlassTheme.Style << MaskStyleShift)
                  | (GlassTheme.FpsRedBelow << 8)     // threshold changes recolour the FPS text
                  | (GlassTheme.FpsAmberBelow << 18);
@@ -277,6 +278,7 @@ public sealed class NametagManager : MonoBehaviour
         private string? _lastPlatform;
         private int _lastFps = int.MinValue;
         private int _lastFpsClass = -1;
+        private int _lastHz = -1;
         private Severity _level;
         private float _nameW = -1f;
         private float _detailW = -1f;
@@ -451,7 +453,7 @@ public sealed class NametagManager : MonoBehaviour
                 UIKit.SetDotColor(_dot, c);
             }
 
-            // Detail line: "STEAM · 72 FPS".
+            // Detail line: "STEAM · 72 FPS", or "QUEST · 88/90 FPS" with the headset's refresh rate.
             bool detail = showPlatform || showFps;
             if (detail != _detailShown)
             {
@@ -464,12 +466,14 @@ public sealed class NametagManager : MonoBehaviour
                 string? platform = showPlatform ? info.Platform.Short : null;
                 int fps = showFps ? DisplayFps(info) : int.MinValue;
                 int fpsClass = showFps ? FpsClass(fps) : -1;
-                if (layoutDirty || fps != _lastFps || fpsClass != _lastFpsClass
+                int hz = showFps && (mask & MaskHz) != 0 ? info.HeadsetHz : -1;
+                if (layoutDirty || fps != _lastFps || fpsClass != _lastFpsClass || hz != _lastHz
                     || !string.Equals(platform, _lastPlatform, StringComparison.Ordinal))
                 {
                     _lastPlatform = platform;
                     _lastFps = fps;
                     _lastFpsClass = fpsClass;
+                    _lastHz = hz;
 
                     sb.Clear();
                     if (platform != null)
@@ -477,7 +481,7 @@ public sealed class NametagManager : MonoBehaviour
                     if (showPlatform && showFps)
                         sb.Append(GlassTheme.Separator);
                     if (showFps)
-                        AppendFps(sb, fps, fpsClass);
+                        AppendFps(sb, fps, fpsClass, hz);
                     _detail.SetText(sb);
                     _detailW = -1f;
                     layoutDirty = true;
@@ -609,7 +613,7 @@ public sealed class NametagManager : MonoBehaviour
         /// <summary>0 unknown, 1 good, 2 warn, 3 bad (thresholds follow the Low-FPS setting).</summary>
         private static int FpsClass(int fps) => fps < 0 ? 0 : fps >= GlassTheme.FpsAmberBelow ? 1 : fps >= GlassTheme.FpsRedBelow ? 2 : 3;
 
-        private static void AppendFps(StringBuilder sb, int fps, int fpsClass)
+        private static void AppendFps(StringBuilder sb, int fps, int fpsClass, int hz)
         {
             if (fpsClass == 0)
             {
@@ -619,6 +623,11 @@ public sealed class NametagManager : MonoBehaviour
 
             sb.Append(fpsClass == 1 ? FpsGoodOpen : fpsClass == 2 ? FpsWarnOpen : FpsBadOpen);
             AppendInt(sb, fps);
+            if (hz > 0)
+            {
+                sb.Append('/');
+                AppendInt(sb, hz);
+            }
             sb.Append(FpsClose);
         }
 

@@ -52,7 +52,6 @@ public class Plugin : BaseUnityPlugin
         AddComponentSafe<Recording.LocalMic>(_root);
         AddComponentSafe<HandCam.HandCamera>(_root);
         AddComponentSafe<Network.Share>(_root);
-        AddComponentSafe<Jarvis.JarvisController>(_root);
         AddComponentSafe<DesktopMenu>(_root);
         AddComponentSafe<Protection.CrashGuard>(_root);
         AddComponentSafe<Hud>(_root);

@@ -362,6 +362,8 @@ public sealed class Recorder : MonoBehaviour
                 json.WritePropertyName("reach"); json.WriteValue(Math.Round(p.ReachNow, 2));
                 json.WritePropertyName("fps"); json.WriteValue(p.HasPacket ? p.Fps : -1);
                 json.WritePropertyName("ping"); json.WriteValue(p.HasPacket ? p.Ping : -1);
+                json.WritePropertyName("headset"); json.WriteValue(p.Tweaks < 0 || (p.Tweaks == 0 && p.OnPc) ? "" : HeadsetTweaks.Names(p.Tweaks));
+                json.WritePropertyName("hz"); json.WriteValue(p.HeadsetHz);
                 json.WritePropertyName("flags");
                 json.WriteStartObject();
                 for (int f = 0; f < SuspicionInfo.All.Length; f++)
@@ -401,7 +403,7 @@ public sealed class Recorder : MonoBehaviour
         int flipSetting = Settings.VideoFlip != null ? Settings.VideoFlip.Value : 0;
         // ScreenCapture output is upside down on top-origin APIs (D3D/Vulkan) and the readback starts at the
         // bottom row; the two cancel out there. On OpenGL only the readback flip remains. A camera's render texture
-        // is never upside down, so its frames always need the flip (the same readback makes the Jarvis picture).
+        // is never upside down, so its frames always need the flip.
         bool autoFlip = _fromCamera || !SystemInfo.graphicsUVStartsAtTop;
         bool flip = flipSetting == 1 || (flipSetting == 0 && autoFlip);
 

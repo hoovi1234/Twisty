@@ -9,7 +9,6 @@ using GorillaLocomotion;
 using TMPro;
 using Twisty.Config;
 using Twisty.Input;
-using Twisty.Jarvis;
 using Twisty.Recording;
 using Twisty.UI;
 using UnityEngine;
@@ -126,7 +125,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     private RenderTexture? _drawnInto; // drawn last frame; copied to the screen next frame
     private readonly List<Renderer> _ownRenderers = new(96);
     private bool _deviceInShot;        // the device's renderers are on a layer the lens draws, for this one picture
-    private bool _uiHiddenForShot;     // alerts and Jarvis's caption are hidden for this one picture
+    private bool _uiHiddenForShot;     // alerts are hidden for this one picture
     private RenderTexture? _video;
     private RenderTexture? _photoRt;
     private RenderTexture? _photoOut;
@@ -493,17 +492,15 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     }
 
     /// <summary>
-    /// The camera may use this hand's X / A: it is on, and neither the record button nor Jarvis is bound to it
-    /// (they act on press, so they would fire on every hold).
+    /// The camera may use this hand's X / A: it is on, and the record button isn't bound to it
+    /// (that acts on press, so it would fire on every hold).
     /// </summary>
     internal static bool Usable(bool left)
     {
         if (Settings.CameraEnabled != null && !Settings.CameraEnabled.Value)
             return false;
         int binding = left ? 1 : 2;
-        if (Settings.RecordButton != null && Settings.RecordButton.Value == binding)
-            return false;
-        return !(Settings.JarvisEnabled != null && Settings.JarvisEnabled.Value && Settings.JarvisButton != null && Settings.JarvisButton.Value == binding);
+        return Settings.RecordButton == null || Settings.RecordButton.Value != binding;
     }
 
     // ------------------------------------------------------------------ grabbing
@@ -853,7 +850,7 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             Settings.RecordMic.Value = !Settings.RecordMic.Value;
     }
 
-    /// <summary>MUTE: the room stops hearing you; the recording, the meter and Jarvis still do.</summary>
+    /// <summary>MUTE: the room stops hearing you; the recording and the meter still do.</summary>
     private void ToggleMute()
     {
         VoiceTap.MuteOthers = !VoiceTap.MuteOthers;
@@ -1121,8 +1118,8 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
     /// <summary>
     /// Just before the lens draws. 1ST: the camera in your hands is part of what you see, so its renderers move to a
     /// layer the lens draws, for this one picture only (Twisty's UI layer stays out unless asked for). Other modes,
-    /// when Twisty's UI is in the shot: alerts and Jarvis's caption hang in front of your eyes (alerts draw over
-    /// everything), so they are hidden from it.
+    /// when Twisty's UI is in the shot: alerts hang in front of your eyes and draw over everything, so they
+    /// are hidden from it.
     /// </summary>
     private void OnBeginCamera(ScriptableRenderContext context, Camera cam)
     {
@@ -1146,7 +1143,6 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
             else if ((mask & ui) != 0)
             {
                 Hud.Instance?.HideFromCamera(true);
-                JarvisCaption.HideFromCamera(true);
                 _uiHiddenForShot = true;
             }
         }
@@ -1190,7 +1186,6 @@ public sealed class HandCamera : MonoBehaviour, Recorder.IFrameSource
         {
             _uiHiddenForShot = false;
             Hud.Instance?.HideFromCamera(false);
-            JarvisCaption.HideFromCamera(false);
         }
     }
 

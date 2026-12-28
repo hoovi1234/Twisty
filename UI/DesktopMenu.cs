@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using GorillaNetworking;
-using Twisty.Ai;
 using Twisty.Config;
 using Twisty.Network;
 using Twisty.Players;
@@ -19,14 +18,13 @@ namespace Twisty.UI;
 /// </summary>
 public sealed class DesktopMenu : MonoBehaviour
 {
-    private enum Tab { Lobby, Players, Ai, Jarvis, Record, Shield }
-    private static readonly string[] TabNames = { "Lobby", "Players", "AI", "Jarvis", "Record", "Shield" };
+    private enum Tab { Lobby, Players, Record, Shield }
+    private static readonly string[] TabNames = { "Lobby", "Players", "Record", "Shield" };
     private static readonly string[] ButtonNames = { "None", "X", "A", "L stick", "R stick" };
     private static readonly string[] HudCorners = { "Top left", "Top right", "Bottom left", "Bottom right" };
     private static readonly string[] HudLevels = { "Likely cheaters", "Suspicious too" };
     private static readonly string[] CameraModes = { "SELFIE", "1ST", "3RD" };
     private static readonly string[] CameraUiModes = { "Never", "SELFIE and LOCK", "Every mode" };
-    private static readonly string[] AiProviders = { "Your API endpoint", "Claude Code" };
 
     private const int WindowId = 0x7457;   // "tW"
     private const int MirrorWindowId = 0x7458;
@@ -39,16 +37,11 @@ public sealed class DesktopMenu : MonoBehaviour
     private Tab _tab;
     private Rect _rect = new(40, 40, 560, 600);
     private Vector2 _scroll;
-    private Vector2 _answerScroll;
     private string _roomCode = "";
     private const int PickSuper = 1000;
     private int _pickQueue = -1;   // a queue pressed in the Lobby tab, applied at the next layout pass
     private int _pickMode = -1;    // a game mode (or PickSuper) pressed there, likewise
-    private string _question = "";
-    private string _lobbyQuestion = "";
-    private string _aiUrl = "", _aiKey = "", _aiModel = "", _claudePath = "", _ffmpeg = "", _folder = "";
-    private string _jVoice = "", _jTts = "", _jStt = "", _jUrl = "", _jKey = "", _jAsk = "", _jSay = "";
-    private string _sProvider = "", _sKey = "", _sUrl = "", _jSpeech = "", _jNvVoice = "", _jVision = "";
+    private string _ffmpeg = "", _folder = "";
     private bool _fieldsLoaded;
     private string? _selectedKey;
     private bool _prevCursorVisible;
@@ -139,23 +132,8 @@ public sealed class DesktopMenu : MonoBehaviour
         if (_fieldsLoaded)
             return;
         _fieldsLoaded = true;
-        _aiUrl = Settings.AiUrl.Value;
-        _aiKey = Settings.AiApiKey.Value;
-        _aiModel = Settings.AiModel.Value;
-        _claudePath = Settings.ClaudePath.Value;
         _ffmpeg = Settings.FfmpegPath.Value;
         _folder = Settings.RecordingFolder.Value;
-        _jVoice = Settings.JarvisVoice.Value;
-        _jTts = Settings.JarvisTtsModel.Value;
-        _jStt = Settings.JarvisSttModel.Value;
-        _jUrl = Settings.JarvisUrl.Value;
-        _jKey = Settings.JarvisApiKey.Value;
-        _sProvider = Settings.JarvisSearchProvider.Value;
-        _jSpeech = Settings.JarvisSpeechProvider.Value;
-        _jNvVoice = Settings.JarvisNvidiaVoice.Value;
-        _jVision = Settings.JarvisVisionModel.Value;
-        _sKey = Settings.JarvisSearchKey.Value;
-        _sUrl = Settings.JarvisSearchUrl.Value;
     }
 
     private void OnDisable() => TabletController.MirrorWanted = false;
@@ -172,8 +150,6 @@ public sealed class DesktopMenu : MonoBehaviour
         {
             case Tab.Lobby: DrawLobby(); break;
             case Tab.Players: DrawPlayers(); break;
-            case Tab.Ai: DrawAi(); break;
-            case Tab.Jarvis: DrawJarvis(); break;
             case Tab.Record: DrawRecord(); break;
             case Tab.Shield: DrawShield(); break;
         }
@@ -334,7 +310,7 @@ public sealed class DesktopMenu : MonoBehaviour
         _scroll = GUILayout.BeginScrollView(_scroll, GUILayout.Height(170));
         foreach (PlayerInfo p in players)
         {
-            string key = AiClient.KeyFor(p);
+            string key = KeyFor(p);
             if (key == _selectedKey)
                 selected = p;
             string line = string.Format(CultureInfo.InvariantCulture, "{0,-12}  {1,-10}  {2,3} fps  {3,5} m/s  {4}",
@@ -359,6 +335,11 @@ public sealed class DesktopMenu : MonoBehaviour
             GUILayout.Label(string.Format(inv, "FPS {0} / avg {1} / min {2}   Ping {3} ms", selected.Fps, selected.AvgFps, selected.MinFps, selected.Ping));
             GUILayout.Label(string.Format(inv, "Speed {0:0.0} m/s (peak 10 s {1:0.0})   Reach {2:0.00} m (peak {3:0.00})",
                 selected.SpeedNow, selected.SpeedPeak.Get(t), selected.ReachNow, selected.ReachPeak.Get(t)));
+            bool silent = selected.Tweaks <= 0 && selected.OnPc;
+            GUILayout.Label("Headset changes (ADB): " + (silent ? "not known for PC players" : HeadsetTweaks.Names(Mathf.Max(0, selected.Tweaks)).ToLowerInvariant())
+                + (selected.HeadsetHz > 0 ? "   Refresh rate " + selected.HeadsetHz + " Hz" : ""), _wrap);
+            if (!silent)
+                GUILayout.Label("Hand predictions: " + (HeadsetTweaks.ChangesPredictions(selected.Tweaks) ? "changed" : "default"));
         }
         if (AccountAge.Get(selected.UserId, out DateTime created) == AccountAge.State.Ready)
             GUILayout.Label("Account created " + created.ToString("yyyy-MM-dd", inv));
@@ -379,250 +360,10 @@ public sealed class DesktopMenu : MonoBehaviour
         if (GUILayout.Button("Show on the menu") && tracker != null)
             tracker.Selected = selected;
         GUILayout.EndHorizontal();
-
-        GUILayout.Space(6);
-        GUILayout.Label("Ask the AI about " + selected.DisplayName + " (optional question)");
-        GUILayout.BeginHorizontal();
-        _question = GUILayout.TextField(_question, 300);
-        if (GUILayout.Button("Ask", GUILayout.Width(70)))
-            AiClient.AskAboutPlayer(selected, _question);
-        GUILayout.EndHorizontal();
-        DrawAnswer(AiClient.Get(AiClient.KeyFor(selected)));
     }
 
-    // ------------------------------------------------------------------ AI
-
-    private void DrawAi()
-    {
-        GUILayout.Label("Who answers (Ask AI and Jarvis)", _bold);
-        Settings.AiProvider.Value = GUILayout.Toolbar(Mathf.Clamp(Settings.AiProvider.Value, 0, 1), AiProviders);
-        bool claude = Ai.ClaudeCode.Selected;
-        if (claude)
-        {
-            GUILayout.Label("Uses Claude Code on this PC and its sign-in (your Claude plan), so there's no key to paste. "
-                + "Install it from claude.com/claude-code and run claude once to sign in.", _wrap);
-            GUILayout.Label("Model");
-            string model = Ai.ClaudeCode.Model;
-            int current = Array.IndexOf(Ai.ClaudeCode.Models, model.ToLowerInvariant());
-            int picked = GUILayout.Toolbar(current, Ai.ClaudeCode.ModelLabels);
-            if (picked != current && picked >= 0)
-                Settings.ClaudeModel.Value = Ai.ClaudeCode.Models[picked];
-            if (current < 0)
-                GUILayout.Label("Using \"" + model + "\" from the config file.", _wrap);
-            GUILayout.Label("Path to claude (empty = find it" + (Utilities.Wine.Detected ? "; a Linux path under Proton)" : ")"));
-            _claudePath = GUILayout.TextField(_claudePath, 300);
-            GUILayout.Space(6);
-        }
-
-        GUILayout.Label(claude ? "Endpoint for Jarvis's speech (optional)" : "OpenAI-compatible endpoint", _bold);
-        if (claude)
-            GUILayout.Label("Claude Code can't hear or talk: Jarvis's speech-to-text and voice still use this endpoint, or "
-                + "the Jarvis tab's own speech settings.", _wrap);
-        GUILayout.Label("Base URL (e.g. https://api.openai.com/v1, http://localhost:11434/v1)");
-        _aiUrl = GUILayout.TextField(_aiUrl, 300);
-        GUILayout.Label("API key (stored in plain text in the BepInEx config; empty for local servers)");
-        _aiKey = GUILayout.PasswordField(_aiKey, '*', 300);
-        if (!claude)
-        {
-            GUILayout.Label("Model");
-            _aiModel = GUILayout.TextField(_aiModel, 120);
-        }
-
-        bool dirty = _aiUrl != Settings.AiUrl.Value || _aiKey != Settings.AiApiKey.Value || _aiModel != Settings.AiModel.Value
-            || _claudePath != Settings.ClaudePath.Value;
-        GUILayout.BeginHorizontal();
-        GUI.enabled = dirty;
-        if (GUILayout.Button(dirty ? "Save" : "Saved"))
-        {
-            Settings.AiUrl.Value = _aiUrl.Trim();
-            Settings.AiApiKey.Value = _aiKey.Trim();
-            Settings.AiModel.Value = _aiModel.Trim();
-            Settings.ClaudePath.Value = _claudePath.Trim();
-        }
-        GUI.enabled = !dirty && Ai.AiClient.Get(Ai.AiClient.TestKey)?.State != Ai.AiClient.State.Asking;
-        if (GUILayout.Button("Test", GUILayout.Width(70)))
-            Ai.AiClient.Test();
-        GUI.enabled = true;
-        GUILayout.EndHorizontal();
-        Ai.AiClient.Answer? test = Ai.AiClient.Get(Ai.AiClient.TestKey);
-        if (test != null)
-            GUILayout.Label(test.State == Ai.AiClient.State.Asking ? "Testing... (" + (int)(Time.unscaledTime - test.AskedAt) + " s)"
-                : (test.State == Ai.AiClient.State.Done ? "Answered: " : "") + test.Text, _wrap);
-
-        GUILayout.Space(10);
-        GUILayout.Label("Ask about the whole lobby", _bold);
-        GUILayout.Label("Sends every player's name, numbers and flags (no user IDs or room code) to the AI picked above.", _wrap);
-        GUILayout.BeginHorizontal();
-        _lobbyQuestion = GUILayout.TextField(_lobbyQuestion, 300);
-        if (GUILayout.Button("Ask", GUILayout.Width(70)))
-            AiClient.AskAboutLobby(_lobbyQuestion);
-        GUILayout.EndHorizontal();
-        DrawAnswer(AiClient.Get(AiClient.LobbyKey));
-    }
-
-    private void DrawAnswer(AiClient.Answer? answer)
-    {
-        if (answer == null)
-            return;
-        string text = answer.State switch
-        {
-            AiClient.State.Asking => "Asking... (" + (int)(Time.unscaledTime - answer.AskedAt) + " s)",
-            _ => answer.Text,
-        };
-        _answerScroll = GUILayout.BeginScrollView(_answerScroll, GUILayout.Height(150));
-        GUILayout.Label(text, _wrap);
-        GUILayout.EndScrollView();
-    }
-
-    // ------------------------------------------------------------------ jarvis
-
-    private void DrawJarvis()
-    {
-        Jarvis.JarvisController? jarvis = Jarvis.JarvisController.Instance;
-        Settings.JarvisEnabled.Value = GUILayout.Toggle(Settings.JarvisEnabled.Value, " Jarvis voice assistant");
-        GUILayout.Label("Hold the button and speak, or tap it to start and tap again to stop. It answers in a voice only you "
-            + "hear. Answers come from the AI tab's choice (your endpoint or Claude Code); hearing and speaking use the "
-            + "speech settings below.", _wrap);
-
-        GUILayout.Label("Controller button");
-        Settings.JarvisButton.Value = GUILayout.Toolbar(Settings.JarvisButton.Value, ButtonNames);
-        if (Jarvis.JarvisController.ButtonConflict)
-            GUILayout.Label("That is also the record button (Record tab). Pick another one: Jarvis is off until you do.", _wrap);
-
-        Settings.JarvisSpeakInMic.Value = GUILayout.Toggle(Settings.JarvisSpeakInMic.Value,
-            " Also speak into my microphone (the players in your room hear Jarvis too)");
-        GUILayout.BeginHorizontal();
-        GUILayout.Label("Volume", GUILayout.Width(70));
-        Settings.JarvisVolume.Value = GUILayout.HorizontalSlider(Settings.JarvisVolume.Value, 0f, 1f);
-        GUILayout.EndHorizontal();
-
-        GUILayout.Space(6);
-        bool nvidia = Jarvis.JarvisController.UseNvidiaSpeech;
-        bool windowsOnly = string.Equals(Settings.JarvisSpeechProvider.Value.Trim(), "windows", StringComparison.OrdinalIgnoreCase);
-        GUILayout.Label(windowsOnly ? "Speech: Windows' offline recognizer and voices only"
-            : nvidia ? "Speech: NVIDIA (Parakeet speech-to-text, Magpie voice), same key as the AI tab"
-            : "Speech: OpenAI-compatible /audio/transcriptions and /audio/speech", _bold);
-        if (!windowsOnly)
-            GUILayout.Label(Jarvis.WindowsSpeech.Available ? "If that fails, Jarvis uses Windows' offline speech instead." : "No offline fallback here (Windows speech isn't available).", _wrap);
-        GUILayout.BeginHorizontal();
-        GUILayout.Label("Provider", GUILayout.Width(70));
-        _jSpeech = GUILayout.TextField(_jSpeech, 10, GUILayout.Width(80));
-        GUILayout.Label("auto, openai, nvidia or windows");
-        GUILayout.EndHorizontal();
-        GUILayout.BeginHorizontal();
-        GUILayout.Label("NV voice", GUILayout.Width(70));
-        _jNvVoice = GUILayout.TextField(_jNvVoice, 80);
-        GUILayout.EndHorizontal();
-        GUILayout.BeginHorizontal();
-        GUILayout.Label("Voice", GUILayout.Width(70));
-        _jVoice = GUILayout.TextField(_jVoice, 60);
-        GUILayout.Label("TTS", GUILayout.Width(35));
-        _jTts = GUILayout.TextField(_jTts, 60);
-        GUILayout.Label("STT", GUILayout.Width(35));
-        _jStt = GUILayout.TextField(_jStt, 60);
-        GUILayout.EndHorizontal();
-        GUILayout.Label("Separate speech URL and key (empty = the AI tab's), for when your chat endpoint has no audio API");
-        _jUrl = GUILayout.TextField(_jUrl, 300);
-        _jKey = GUILayout.PasswordField(_jKey, '*', 300);
-        bool dirty = _jVoice != Settings.JarvisVoice.Value || _jTts != Settings.JarvisTtsModel.Value || _jStt != Settings.JarvisSttModel.Value
-            || _jUrl != Settings.JarvisUrl.Value || _jKey != Settings.JarvisApiKey.Value
-            || _jSpeech != Settings.JarvisSpeechProvider.Value || _jNvVoice != Settings.JarvisNvidiaVoice.Value;
-        GUI.enabled = dirty;
-        if (GUILayout.Button(dirty ? "Save" : "Saved"))
-        {
-            Settings.JarvisVoice.Value = _jVoice.Trim();
-            Settings.JarvisTtsModel.Value = _jTts.Trim();
-            Settings.JarvisSttModel.Value = _jStt.Trim();
-            Settings.JarvisUrl.Value = _jUrl.Trim();
-            Settings.JarvisApiKey.Value = _jKey.Trim();
-            Settings.JarvisSpeechProvider.Value = _jSpeech.Trim().ToLowerInvariant();
-            Settings.JarvisNvidiaVoice.Value = _jNvVoice.Trim();
-        }
-        GUI.enabled = true;
-
-        GUILayout.Space(6);
-        GUILayout.Label("What Jarvis may do (needs a model with tool calls)", _bold);
-        Settings.JarvisActions.Value = GUILayout.Toggle(Settings.JarvisActions.Value,
-            " Change my colour and name, and put on or take off cosmetics I own");
-        Settings.JarvisVision.Value = GUILayout.Toggle(Settings.JarvisVision.Value,
-            " See what I see (sends a picture of my view to the AI when a question needs it)");
-        if (ClaudeCode.Selected)
-        {
-            GUILayout.Label("With Claude Code, the same Claude model looks at the picture.", _wrap);
-        }
-        else
-        {
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Vision model", GUILayout.Width(90));
-            _jVision = GUILayout.TextField(_jVision, 120);
-            if (_jVision != Settings.JarvisVisionModel.Value && GUILayout.Button("Save", GUILayout.Width(70)))
-                Settings.JarvisVisionModel.Value = _jVision.Trim();
-            GUILayout.EndHorizontal();
-            GUILayout.Label("Empty = " + Jarvis.JarvisController.VisionModel, _wrap);
-        }
-        Settings.JarvisWebSearch.Value = GUILayout.Toggle(Settings.JarvisWebSearch.Value, " Search the web");
-        GUILayout.Label("Search: provider (auto, tavily, brave, searxng, wikipedia), API key, SearXNG URL. Now using: "
-            + Jarvis.WebSearch.Provider, _wrap);
-        GUILayout.BeginHorizontal();
-        _sProvider = GUILayout.TextField(_sProvider, 20, GUILayout.Width(90));
-        _sKey = GUILayout.PasswordField(_sKey, '*', 200);
-        GUILayout.EndHorizontal();
-        _sUrl = GUILayout.TextField(_sUrl, 300);
-        bool searchDirty = _sProvider != Settings.JarvisSearchProvider.Value || _sKey != Settings.JarvisSearchKey.Value
-            || _sUrl != Settings.JarvisSearchUrl.Value;
-        GUI.enabled = searchDirty;
-        if (GUILayout.Button(searchDirty ? "Save search settings" : "Search settings saved"))
-        {
-            Settings.JarvisSearchProvider.Value = _sProvider.Trim().ToLowerInvariant();
-            Settings.JarvisSearchKey.Value = _sKey.Trim();
-            Settings.JarvisSearchUrl.Value = _sUrl.Trim();
-        }
-        GUI.enabled = true;
-
-        GUILayout.Space(6);
-        GUILayout.Label("Type to Jarvis", _bold);
-        GUILayout.BeginHorizontal();
-        _jAsk = GUILayout.TextField(_jAsk, 300);
-        GUI.enabled = jarvis != null;
-        if (GUILayout.Button("Ask", GUILayout.Width(70)))
-            jarvis!.Ask(_jAsk);
-        GUI.enabled = true;
-        GUILayout.EndHorizontal();
-
-        GUILayout.Space(6);
-        GUILayout.Label("Say it out loud", _bold);
-        GUILayout.Label(Settings.JarvisSpeakInMic.Value
-            ? "Speaks exactly what you type in Jarvis's voice, no AI. You hear it, and so does your room (Jarvis in mic is on)."
-            : "Speaks exactly what you type in Jarvis's voice, no AI. Only you hear it; turn on \"Also speak into my microphone\" above for your room to hear it too.", _wrap);
-        GUILayout.BeginHorizontal();
-        // Enter speaks too. Checked before the text field, which would otherwise take the key.
-        Event e = Event.current;
-        bool enter = e.type == EventType.KeyDown && (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
-            && GUI.GetNameOfFocusedControl() == "TwistySay";
-        GUI.SetNextControlName("TwistySay");
-        _jSay = GUILayout.TextField(_jSay, 600);
-        GUI.enabled = jarvis != null;
-        if ((GUILayout.Button("Speak", GUILayout.Width(70)) || enter) && jarvis != null && _jSay.Trim().Length > 0)
-        {
-            jarvis.Say(_jSay);
-            _jSay = "";
-            if (enter)
-                e.Use();
-        }
-        if (GUILayout.Button("Stop", GUILayout.Width(60)))
-            jarvis!.Stop();
-        GUI.enabled = true;
-        GUILayout.EndHorizontal();
-
-        if (jarvis != null)
-        {
-            GUILayout.Label("State: " + jarvis.State.ToString().ToUpperInvariant());
-            if (jarvis.LastHeard.Length > 0)
-                GUILayout.Label("You: " + jarvis.LastHeard, _wrap);
-            if (jarvis.LastAnswer.Length > 0)
-                GUILayout.Label("Jarvis: " + jarvis.LastAnswer, _wrap);
-        }
-    }
+    private static string KeyFor(PlayerInfo info) =>
+        !string.IsNullOrEmpty(info.UserId) ? info.UserId : "actor:" + info.ActorNumber.ToString(CultureInfo.InvariantCulture);
 
     // ------------------------------------------------------------------ shield
 
@@ -699,7 +440,7 @@ public sealed class DesktopMenu : MonoBehaviour
         GUI.enabled = true;
         Settings.RecordGameAudio.Value = GUILayout.Toggle(Settings.RecordGameAudio.Value, " Game sound in videos (what you hear)");
         Settings.RecordMic.Value = GUILayout.Toggle(Settings.RecordMic.Value, " Your mic in videos (in or out of a room, muted or not)");
-        Jarvis.VoiceTap.MuteOthers = GUILayout.Toggle(Jarvis.VoiceTap.MuteOthers, " Mute me for others (videos and Jarvis still hear you)");
+        VoiceTap.MuteOthers = GUILayout.Toggle(VoiceTap.MuteOthers, " Mute me for others (videos still hear you)");
         if (Settings.RecordMic.Value)
         {
             GUILayout.BeginHorizontal();
@@ -790,7 +531,7 @@ public sealed class DesktopMenu : MonoBehaviour
         Settings.CameraThirdPersonDistance.Value = Mathf.Round(GUILayout.HorizontalSlider(Settings.CameraThirdPersonDistance.Value, 0.5f, 4f) * 10f) / 10f;
         GUILayout.EndHorizontal();
         if (Settings.CameraEnabled.Value && (!HandCam.HandCamera.Usable(true) || !HandCam.HandCamera.Usable(false)))
-            GUILayout.Label("X or A is also the record or Jarvis button, so the camera skips that hand. Pick another button for them to use both.", _wrap);
+            GUILayout.Label("X or A is also the record button, so the camera skips that hand. Pick another record button to use both.", _wrap);
         Settings.CameraTriggerShutter.Value = GUILayout.Toggle(Settings.CameraTriggerShutter.Value, " The trigger on a hand holding the camera takes a photo");
         GUILayout.BeginHorizontal();
         GUILayout.Label("Nametags and tablet in shots", GUILayout.Width(190));

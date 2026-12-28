@@ -11,7 +11,6 @@ namespace Twisty.Utilities;
 /// </summary>
 internal static class Wine
 {
-    private static readonly char[] s_needQuotes = { ' ', '\t', '"' };
     private static int s_detected = -1;
 
     /// <summary>True under Wine or Proton. Cached after the first call.</summary>
@@ -55,33 +54,6 @@ internal static class Wine
         {
             HeapFree(GetProcessHeap(), 0, p);
         }
-    }
-
-    /// <summary>One command-line argument, quoted the way Windows (and Wine, for Linux programs) splits them.</summary>
-    internal static string Quote(string arg)
-    {
-        if (arg.Length > 0 && arg.IndexOfAny(s_needQuotes) < 0)
-            return arg;
-        var sb = new StringBuilder(arg.Length + 2).Append('"');
-        int slashes = 0;
-        foreach (char c in arg)
-        {
-            if (c == '\\')
-            {
-                slashes++;
-                continue;
-            }
-            if (c == '"')
-            {
-                sb.Append('\\', slashes * 2 + 1).Append('"');
-            }
-            else
-            {
-                sb.Append('\\', slashes).Append(c);
-            }
-            slashes = 0;
-        }
-        return sb.Append('\\', slashes * 2).Append('"').ToString();
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]

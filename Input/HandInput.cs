@@ -70,7 +70,7 @@ public static class HandInput
 
     /// <summary>
     /// Whether a bindable controller button is held right now: 0 none, 1 X, 2 A, 3 left stick click,
-    /// 4 right stick click (the values of the Recording.Button and Jarvis.Button settings).
+    /// 4 right stick click (the values of the Recording.Button setting).
     /// </summary>
     internal static bool BindingHeld(int binding)
     {

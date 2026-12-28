@@ -6,14 +6,12 @@
 
 The settings file is `BepInEx/config/com.hoovi1234.twisty.cfg`, created on first launch. The menu changes most of these settings in game. They cover:
 
-- **Nametags**: on/off, platform, FPS and flags shown, maximum distance, scale.
-- **Detection**: low-FPS threshold (default 72; also on the menu's Settings page in steps of 4), bannable-FPS threshold (default 60), how long FPS must stay low, and the mod-properties check. Configs from 1.0.0 that still have the old default of 45 move to 72 automatically.
+- **Nametags**: on/off, platform, FPS, headset refresh rate (`ShowHz`, off by default) and flags shown, maximum distance, scale.
+- **Detection**: low-FPS threshold (default 72; also on the menu's Settings page in steps of 4), bannable-FPS threshold (default 60), how long FPS must stay low, the mod-properties check, and the headset changes flag (`FlagAdbTweaks`, on by default). Configs from 1.0.0 that still have the old default of 45 move to 72 automatically.
 - **Environment**: forced time slot and forced weather. These are remembered between sessions.
 - **Tablet** (the menu): `Scale` (menu and camera size), `Haptics`, `UiSounds` (hover and click sounds, on by default), `StickCursor` (the thumbstick of the controller you opened the menu with moves a cursor on it, on by default), `FollowView` (a floating menu drifts back in front of you when you turn away, on by default), `Handheld` (held in a hand instead of floating, on by default), `HandLock` (a held menu turns with the hand, off by default) and `HandLockPlace` (the angle it is locked at, written when you switch HAND LOCK on).
 - **Theme**: `Style` (0 Twisty, 1 Sakuraa, 2 Wood; default 2), `AccentColor` (`#RRGGBB`, default `#EB2B36`), `SakuraaAccent` and `WoodAccent` (the same for the Sakuraa and Wood themes, defaults `#B45CD6` and `#EB2B36`) and `TextWeight` (0 normal, 1 bold, 2 heavy; default 1).
 - **Desktop**: `ToggleKey` (default `F2`) and `MirrorToggleKey` (default `F3`).
-- **AI**: `Provider` (0 your endpoint, 1 Claude Code), `Url`, `ApiKey` (plain text) and `Model` for the endpoint, and `ClaudeModel` (`haiku` or `sonnet`, or any model name Claude Code accepts) and `ClaudePath` (empty = find it) for Claude Code.
-- **Jarvis**: `Enabled`, `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick; default 3), `SpeakInMic`, `Volume`, `Voice`, `TtsModel`, `SttModel`, an optional separate `Url` and `ApiKey` for the speech APIs, `SpeechProvider`, `NvidiaVoice`, `NvidiaTtsUrl`, `NvidiaSttUrl`, `Language`, `Actions`, `WebSearch`, `SearchProvider` (auto, tavily, brave, searxng, wikipedia), `SearchKey` (plain text), `SearchUrl`, `Vision` and `VisionModel`.
 - **Recording**: `Button` (0 none, 1 X, 2 A, 3 left stick, 4 right stick), `Log`, `Video`, `FfmpegPath`, `Folder`, `VideoFps`, `VideoHeight`, `VideoFlip`, `GameAudio`, `MicAudio` and `MicVolume` (0.25 to 4, default 1).
 - **Shield**: `Enabled`, `BlockBadEvents`, `FloodLimit` (events per second per player, default 150), `BlockRemoteGrabs`, `AntiKick` and `CrashGuard`.
 - **Hud**: `Enabled`, `Corner` (0 top left, 1 top right, 2 bottom left, 3 bottom right), `LobbyCheck`, `CheaterAlerts`, `AttackAlerts` and `AlertLevel` (3 likely only, 2 suspicious too).

@@ -66,7 +66,7 @@ internal readonly struct ThemeLook
 /// <b>Styles.</b> <see cref="ApplyStyle"/> switches live between the glass, the flat Sakuraa look and Wood: the shared
 /// materials of the tablet, overlay and nametag bands swap texture and colours in place, and every panel takes its mesh for
 /// the style (<see cref="PanelMesh"/>: a nine-slice, or in Wood a board, a well or a cube from <see cref="WoodArt"/>).
-/// Band 0 (Jarvis's caption, alerts) stays glass and only takes the accent.
+/// Band 0 (alerts) stays glass and only takes the accent.
 /// </para>
 /// </summary>
 public static class GlassTheme
@@ -99,7 +99,7 @@ public static class GlassTheme
 
     // ------------------------------------------------------------------ render queues
 
-    // Bands: band 0 = the Jarvis caption and alerts (3000..3008), band 1 = tablet (3020..3028), band 2 = overlays on the
+    // Bands: band 0 = alerts (3000..3008), band 1 = tablet (3020..3028), band 2 = overlays on the
     // tablet such as the text peek (3040..3048), so each draws over the one below (draw order is queue-only; nothing
     // writes depth, but for the opaque nametags). The laser draws over all of them. Nametags are a band of their own,
     // because they follow the style, in band 0's queues. The menu's solid backs are a band as well (3050..3058): they are

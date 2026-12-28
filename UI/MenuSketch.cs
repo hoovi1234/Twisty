@@ -44,7 +44,7 @@ internal static class MenuSketch
     private static readonly string[] s_styles = { "TWISTY", "SAKURAA", "WOOD" };
     private static readonly string[] s_toggles =
     {
-        "NAMETAGS", "SHOW FPS", "SHOW PLATFORM", "SHOW FLAGS", "HAPTICS", "MOD-PROPS FLAG", "JARVIS", "JARVIS IN MIC",
+        "NAMETAGS", "SHOW FPS", "SHOW PLATFORM", "SHOW FLAGS", "SHOW HZ", "MOD-PROPS FLAG", "ADB FLAG", "HAPTICS",
         "UI SOUNDS", "FOLLOW VIEW", "STICK CURSOR", "SHARING",
     };
 
@@ -128,10 +128,15 @@ internal static class MenuSketch
             Bar(to, x + w * 0.5f - w * 0.22f, cellY - 0.003f, w * 0.44f);
             x += w + G;
         }
-        const float lineTop = cellY - cellH * 0.5f - 0.007f;
-        for (int i = 0; i < 4; i++)
+        const float sourceY = cellY - cellH * 0.5f - 0.006f, tweakY = sourceY - 0.0095f;
+        Bar(to, L, sourceY, 0.090f);
+        Label(to, "ADB", L, tweakY, 0.021f);
+        Bar(to, L + 0.021f, tweakY, 0.070f);
+        Label(to, "PREDS", R - 0.066f, tweakY, 0.030f);
+        Bar(to, R - 0.026f, tweakY, 0.026f);
+        for (int i = 0; i < 3; i++)
         {
-            float y = lineTop - i * 0.0125f;
+            float y = tweakY - 0.013f - i * 0.0105f;
             Dot(to, L + 0.0035f, y, 0.005f);
             Bar(to, L + 0.009f, y, 0.046f);
             Bar(to, L + 0.078f, y, 0.090f + 0.022f * (i * 3 % 4));
