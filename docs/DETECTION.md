@@ -58,7 +58,7 @@ The game syncs 14 on/off marks for headset settings that aren't the default. Twi
 - Only headsets send them. The PC version of the game always sends none, so PC players show `N/A`.
 - Like everything a player sends, a modded game can fake or hide them.
 
-**Predictions from mods.** Prediction mods push the hand ahead along its own movement, usually by 6 to 50 ms. The game sends only where the hands are, about ten times a second, and no hand speed. In a simulation of 400 players per amount, the best of three ways to measure it from that caught 1% of players at 6 and 12.5 ms, 8% at 25 ms and 50% at 50 ms, when set to wrongly accuse 1% of normal players. So Twisty shows no number for it.
+**Predictions from mods.** Prediction mods push the hand ahead along its own movement, usually by 6 to 50 ms. The game sends only where the hands are, about ten times a second, and no hand speed. In a simulation of 400 players per amount, the best of three ways to measure it from that caught 1% of players at 6 ms, 2% at 12.5 ms, 8% at 25 ms and 50% at 50 ms, when set to wrongly accuse 1% of normal players. So Twisty shows no number for it.
 
 ## Quest cheaters
 
